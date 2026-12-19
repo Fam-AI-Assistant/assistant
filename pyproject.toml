@@ -1,11 +1,24 @@
 [project]
-name = "home-assistant-for-your-mac"
+name = "assistant-for-your-mac"
 version = "0.1.0"
 description = "An assistant for your own Mac: talk to it, and it keeps its notes and settings with you."
 requires-python = ">=3.12,<3.13"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "AUTHORS"]
-dependencies = []
+# Exact where a newer one is known to break something. requirements.txt, made
+# from this, has every package at the version that was tested.
+dependencies = [
+    "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
+    "httpx>=0.28",
+    "kokoro==0.9.4",
+    "mlx-whisper==0.4.3",
+    "numpy>=2",
+    "pynput>=1.8.2",
+    "setuptools<81",
+    "sounddevice>=0.5.6",
+    "torch==2.14.0",
+    "webrtcvad-wheels>=2.0.14",
+]
 
 [tool.uv]
 package = false

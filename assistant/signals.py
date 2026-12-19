@@ -1,0 +1,198 @@
+# backtalk: talk to your Claude Code agent out loud.
+# Copyright (C) 2026 Jared Rhodenizer
+# Changes: Copyright (C) 2026 Project Maintainers
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The original author's notice is above (his-notice-kept: moved from backtalk/signals.py).
+# Changed 2026-12-19: the files moved into the assistant's own owner-only
+# folder and each is swapped in whole; the jobs list and the recent
+# conversation were added, and links to other programs taken out.
+"""The signal bus: small files the Mac's screen watches.
+
+The voice leaves notes and the screen reads them, so either can stop and start
+without the other. They're in state/ in the assistant's own folder:
+
+  voice_state     idle, listening, thinking or speaking
+  waveform.json   {ts, samples: [64 numbers]} while sound plays
+  thinking_pid    there while the thinking sound plays
+  direction.json  {ts, directions} what the reply asked the screen to do
+  reply_done.json {ts} a whole reply has been said
+  plan_use.json   {window: {utilization, resets_at}}, only with show_usage on
+  jobs.json       {items: [{id, description, status}]} what it's working on
+  said.json       {entries: [{from_assistant, text, ts}]} the last few lines
+
+Nothing here ever raises: the screen must never be able to stop the voice.
+"""
+import json
+import os
+import subprocess
+import threading
+import time
+
+import numpy as np
+
+from assistant import json_state, private_logs
+from assistant.config import CFG
+from assistant.vlog import log
+
+SAID_KEPT = 30
+WAVE_EVERY_S = 1.0 / 15                       # plenty for a screen to draw from
+_lock = threading.Lock()
+_last_wave = 0.0
+_plan: dict = {}
+_sound: subprocess.Popen | None = None
+_trouble = False
+
+
+def folder():
+    return private_logs.HOME / "state"
+
+
+def _put(name: str, text: str):
+    """Swapped in whole, so the screen never reads half of one. Not forced onto
+    the disk: these are worth nothing after a restart."""
+    global _trouble
+    tmp = None
+    try:
+        path = private_logs.owner_only(folder()) / name
+        tmp = path.with_name(f".{name}.{os.urandom(4).hex()}")
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        _trouble = False
+    except (OSError, ValueError) as e:
+        if not _trouble:                      # once, not fifteen times a second
+            _trouble = True
+            log(f"[signals] the screen can't be told anything ({type(e).__name__})")
+        try:
+            if tmp:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _put_json(name: str, data):
+    try:
+        _put(name, json.dumps(data))
+    except (TypeError, ValueError):
+        pass
+
+
+def set_state(name: str):
+    _put("voice_state", name)
+
+
+def feed_waveform(pcm: np.ndarray):
+    """One block of what's playing, cut down to 64 points.
+
+    Also says "speaking" again each time: this only runs while there's sound,
+    so if anything else writes over the state mid-speech it's right again
+    within a tenth of a second."""
+    global _last_wave
+    now = time.time()
+    if pcm.size == 0 or now - _last_wave < WAVE_EVERY_S:
+        return
+    _last_wave = now
+    at = np.linspace(0, pcm.size - 1, 64).astype(int)
+    _put_json("waveform.json", {"ts": now, "samples": pcm[at].astype(float).tolist()})
+    set_state("speaking")
+
+
+def direction(items):
+    """What the reply asked the screen to do, left as the sound carrying it
+    starts. The timing is the point: a screen change lands on the spoken word
+    rather than seconds before it, when the words were written."""
+    if items:
+        _put_json("direction.json", {"ts": time.time(), "directions": list(items)})
+
+
+def reply_done():
+    """The whole reply has been said, right to the end. Not left when somebody
+    interrupted it."""
+    _put_json("reply_done.json", {"ts": time.time()})
+
+
+def set_plan_use(window: str, utilization, resets_at):
+    """How much of the Claude plan one window has used, 0 to 1, or None if it
+    hasn't said. They come one at a time and the screen draws them together.
+    Only called with show_usage on."""
+    if window:
+        with _lock:
+            _plan[window] = {"utilization": utilization, "resets_at": resets_at}
+            _put_json("plan_use.json", _plan)
+
+
+def set_jobs(items: list[dict]):
+    """What's being worked on: a name and a status each, never a result."""
+    _put_json("jobs.json", {"items": [{k: i.get(k) for k in ("id", "description", "status")} for i in items]})
+
+
+def add_said(from_assistant: bool, text: str):
+    """One more line of the conversation, for the screen to show."""
+    if text.strip():
+        with _lock:
+            entries = recent_said(SAID_KEPT - 1)
+            entries.append({"from_assistant": from_assistant, "text": text.strip(), "ts": time.time()})
+            _put_json("said.json", {"entries": entries})
+
+
+def recent_said(limit: int = 8) -> list[dict]:
+    """The last few lines, oldest first."""
+    found = json_state.read(folder() / "said.json", {})
+    entries = found.get("entries") if isinstance(found, dict) else None
+    return entries[-limit:] if isinstance(entries, list) else []
+
+
+def clear():
+    """At the start: nothing from last time is still true."""
+    for name in ("waveform.json", "thinking_pid", "direction.json", "reply_done.json", "plan_use.json", "jobs.json",
+                 "said.json"):
+        try:
+            (folder() / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+    set_state("idle")
+
+
+def static_start():
+    """The thinking sound, if one is set."""
+    global _sound
+    static_stop()
+    sound = CFG["thinking_sound"]
+    if not sound or not os.path.exists(sound):
+        return
+    try:
+        _sound = subprocess.Popen(["/usr/bin/afplay", "-v", "0.35", sound],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    _put("thinking_pid", str(_sound.pid))
+
+
+def static_stop():
+    global _sound
+    playing, _sound = _sound, None
+    if playing is not None:
+        try:
+            playing.terminate()
+            playing.wait(timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        (folder() / "thinking_pid").unlink(missing_ok=True)
+    except OSError:
+        pass
