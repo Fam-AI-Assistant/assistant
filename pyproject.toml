@@ -1,0 +1,12 @@
+[project]
+name = "home-assistant-for-your-mac"
+version = "0.1.0"
+description = "An assistant for your own Mac: talk to it, and it keeps its notes and settings with you."
+requires-python = ">=3.12,<3.13"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "AUTHORS"]
+dependencies = []
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'darwin' and platform_machine == 'arm64'"]

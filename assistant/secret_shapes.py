@@ -1,0 +1,95 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Spots passwords, keys and tokens in ordinary text, by their shape.
+
+Used before anything is written to a note, put in a log, or read back from a
+log or the clipboard. Standard library only, so a hook can run it on its own.
+
+  found(text)         what kind of secret it looks like, or None
+  looks_secret(text)  the same, plus a single word shaped like a password
+  redact(text)        the text with each one blanked out
+
+Every log line goes through it, so no pattern may search from each place to
+the end of the text: that's what the limits like {0,500} are for.
+"""
+from __future__ import annotations
+
+import re
+
+BLANK = "[redacted]"
+
+_LINK = "a web address that signs someone in"
+_VALUE = "a password, key or token"
+_PASS = r"pass(?:word|wd|code|phrase)|pwd"
+_IS = r"[\"']?[ \t]*[:=][ \t]*"
+_QUOTED = r"\"(?P<v>[^\"\n]{4,})\"|'(?P<w>[^'\n]{4,})'"
+# A group called v, w or x is the secret itself; without one, it's the whole match.
+SHAPES = [(kind, re.compile(rx)) for kind, rx in (
+    ("a private key", r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----(?:[^-]*(?:-----END [A-Z ]{0,40}PRIVATE KEY-----)?)"),
+    ("an Anthropic key", r"\bsk-ant-[\w-]{20,}"),
+    ("an API key", r"\bsk-[\w-]{20,}|\bxox[a-z]-[\w-]{10,}|\b[sr]k_(?:live|test)_\w{16,}"),
+    ("a GitHub token", r"\bgh[a-z]_[A-Za-z0-9]{20,}|\bgithub_pat_\w{30,}"),
+    ("an AWS key", r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+    ("a Google key", r"\bAIza[\w-]{35}|\bya29\.[\w-]{20,}|(?<![A-Za-z0-9])1//[\w-]{30,}|\bGOCSPX-[\w-]{20,}"),
+    ("a Brave Search key", r"\bBSA[\w-]{25,}"),
+    ("a sign-in token", r"(?<![\w-])eyJ[\w-]{15,}\.eyJ[\w-]{15,}\.[\w-]{10,}"),
+    ("a sign-in token", r"(?i)\bbearer\s{1,20}(?P<v>[\w.~+/=-]{8,})"),
+    ("a sign-in token", rf"(?i)\bauthorization{_IS}[\"']?\w{{1,20}} (?P<v>[^\s\"',]{{6,}})"),
+    (_LINK, r"(?i)\bhttps?://[^\s/:@\"']{0,100}:(?P<v>[^\s/\"']{1,300})@"),
+    (_LINK, r"(?i)\bhttps?://[^\s\"'<>]{0,500}?[?&#](?:[a-z_]{0,20}token|code|key|api_?key|sig|signature|auth|"
+            r"password|otp|reset|session(?:id)?|ticket)=(?P<v>[^\s&#\"'<>]{6,})"),
+    (_LINK, r"(?i)\bhttps?://[^\s\"'<>]{0,500}?/(?:reset|reset-password|password-reset|verify|magic|login|signin|"
+            r"invite|activate|confirm)[/-](?P<v>[\w-]{16,})"),
+    # A password can hold spaces and any mark, so without quotes it runs to the end of the line.
+    (_VALUE, rf"(?i)(?:{_PASS}){_IS}(?:{_QUOTED}|(?P<x>[^\s\"'][^\n]{{3,}}))"),
+    (_VALUE, rf"(?i)(?:secret|token|api[_-]?key|access[_-]?key|(?<![a-z])key){_IS}"
+             rf"(?:{_QUOTED}|(?P<x>[^\s\"',;&]{{6,}}))"),
+    (_VALUE, rf"(?i)\b(?:{_PASS}|secret)\s{{1,9}}is:?\s{{1,9}}[\"']?"
+             r"(?P<v>(?=[^\s\"',;&]{0,200}[\d!@#$%^&*])[^\s\"',;&]{4,})"),
+    (_VALUE, rf"(?i)\bpin(?:[ \t]+(?:code|number))?(?:{_IS}|[ \t]+is:?[ \t]+)[\"']?(?P<v>\d{{4,12}})(?!\d)"),
+)]
+# A long run with capitals, small letters and digits, that isn't a path.
+_RUN = re.compile(r"(?<![\w+/=.@-])[\w+/=-]{32,}(?![\w+/=@-])")
+_UPPER, _LOWER, _DIGIT, _OTHER = (re.compile(r) for r in (r"[A-Z]", r"[a-z]", r"\d", r"[^A-Za-z0-9]"))
+
+
+def _random(run: str) -> bool:
+    return (not run.startswith("/") and run.count("/") <= 2
+            and all(r.search(run) for r in (_UPPER, _LOWER, _DIGIT)))
+
+
+def found(text: str) -> str | None:
+    text = str(text or "")
+    for kind, rx in SHAPES:
+        if rx.search(text):
+            return kind
+    return "a long random key" if any(_random(m.group()) for m in _RUN.finditer(text)) else None
+
+
+def looks_secret(text: str) -> str | None:
+    """A copied password is often one word with nothing around it. One made of
+    ordinary words still gets past."""
+    kind = found(text)
+    if kind:
+        return kind
+    word = str(text or "").strip()
+    if (not 8 <= len(word) <= 128 or re.search(r"\s", word) or "://" in word
+            or word.startswith(("/", "~", "./")) or re.fullmatch(r"[^@]+@[^@]+\.[A-Za-z]{2,}", word)):
+        return None
+    kinds = sum(bool(r.search(word)) for r in (_UPPER, _LOWER, _DIGIT, _OTHER))
+    return "what looks like a password" if kinds >= 3 else None
+
+
+def _blank(m: re.Match) -> str:
+    for name in ("v", "w", "x"):
+        if name in m.re.groupindex and m.group(name):
+            a, b = (i - m.start() for i in m.span(name))
+            return m.group()[:a] + BLANK + m.group()[b:]
+    return BLANK
+
+
+def redact(text: str) -> str:
+    text = str(text or "")
+    for _, rx in SHAPES:
+        text = rx.sub(_blank, text)
+    return _RUN.sub(lambda m: BLANK if _random(m.group()) else m.group(), text)

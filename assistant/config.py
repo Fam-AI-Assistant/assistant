@@ -1,0 +1,233 @@
+# backtalk: talk to your Claude Code agent out loud.
+# Copyright (C) 2026 Jared Rhodenizer
+# Changes: Copyright (C) 2026 Project Maintainers
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The original author's notice is above (his-notice-kept: moved from backtalk/config.py).
+# Changed 2026-12-19: the settings live in the assistant's own owner-only
+# folder, a wrong value falls back by itself, who's who moved to household.py,
+# and what the Mac-only copy doesn't have is gone.
+"""Settings: settings.json in the assistant's own folder, over the defaults here.
+
+How the machinery runs is in here: the voice, the microphone, the model. Who
+lives here and what each of them may do isn't: that's household.py, and nothing
+in this file can widen it.
+
+The assistant's character isn't here either. That's the CLAUDE.md in its notes
+folder. All this adds is how to talk when the words are going to be heard.
+"""
+import fcntl
+import json
+import os
+import shutil
+from pathlib import Path
+
+from assistant import json_state, private_logs
+
+REPO = Path(__file__).resolve().parent.parent
+HOME = private_logs.HOME
+
+DEFAULTS = {
+    # The notes folder. The CLAUDE.md there says who the assistant is, and
+    # every conversation runs from there, so it's the same one everywhere.
+    "agent_dir": "~/Assistant",
+    # The everyday model and the one for harder work. Full names on purpose: a
+    # short one like "sonnet" can quietly mean an older model. The quick one is
+    # most of what makes a spoken answer feel quick.
+    "model": "claude-sonnet-5-5",
+    "deep_model": "claude-opus-5-5",
+    # "" leaves the model's own; or low, medium, high, max.
+    "effort": "",
+    # Which Claude Code to run. "" is the one this Mac's owner installed and
+    # signed in to, which keeps itself up to date. There's no fallback to the
+    # one packed inside the SDK: it falls behind, and fails on new models
+    # without saying why.
+    "cli_path": "",
+    # "ask": it says what it wants to do and waits for a yes. Anything else
+    # said is a no, and so is silence. "bypassPermissions": it goes ahead. The
+    # walls in household.py and the owner's own proof hold either way.
+    "permission_mode": "ask",
+    # Which skills a conversation is told about: null for all, [] for none, or
+    # a list. Their descriptions can name things you'd rather not have on a
+    # shared screen. It decides what's mentioned, not what can be reached.
+    "visible_skills": None,
+    # "ptt": the microphone is open only while the talk key is held, so the
+    # room and its own voice can't set it off. "open": always listening. A
+    # video or another person can set that off, and headphones help.
+    "mic_mode": "ptt",
+    # The talk key: a name like "home", "f13" or "right_option", or one letter.
+    "ptt_key": "home",
+    # Which microphone, by name; "" is the Mac's own choice. Naming one stops a
+    # headset that connects for sound from taking over the microphone too. A
+    # name rather than a number: the numbers move whenever something connects.
+    "mic_device": "",
+    # Listening, on this Mac: tiny.en, base.en, small.en or medium.en.
+    "stt_model": "small.en",
+    # Speaking, on this Mac. The first letter of the voice is its accent (a
+    # American, b British). Speed 1.0 is its own pace; 0.7 to 1.5 sounds fine.
+    "voice": "bm_lewis",
+    "speed": 1.0,
+    # A better voice from ElevenLabs, on your own paid account: the words it
+    # speaks go to them. Its key is the saved secret "elevenlabs". If it fails,
+    # the voice on this Mac takes over.
+    "elevenlabs": {
+        "enabled": False,
+        "voice_id": "",
+        "voice_note": "",                     # for you: an id means nothing six months on
+        "model": "eleven_turbo_v2_5",
+        # Their samples are polished and the raw sound isn't. This brings it
+        # closer: a little presence and chest, evened out, never clipping.
+        # atempo is the pace.
+        "master": ("atempo=1.12,highpass=f=70,"
+                   "equalizer=f=3200:t=q:w=1.2:g=3.5,"
+                   "equalizer=f=140:t=q:w=1:g=1.5,"
+                   "acompressor=threshold=-18dB:ratio=2.5:attack=8:"
+                   "release=120:makeup=4dB,alimiter=limit=0.95"),
+    },
+    # Played while it thinks, so a long pause never sounds like a dead line.
+    # "" for silence.
+    "thinking_sound": "",
+    # Said at the start and the end; {name} and {key} are filled in. "" says
+    # nothing.
+    "greeting": "{name} here. Hold {key} and talk to me.",
+    "greeting_open_mic": "{name} here. I'm listening.",
+    "signoff": "Bye for now.",
+    # One more line of how-to-talk, for something that only matters aloud.
+    "discipline_append": "",
+    # Pick the last conversation back up at the next start. If it can't, it
+    # starts fresh and the log says so.
+    "resume_last_session": False,
+    # Show how much of the Claude plan is used on the Mac's screen. Off, nothing
+    # is collected for it: others can see that screen.
+    "show_usage": False,
+    # A page in this Mac's own browser to type into the same conversation.
+    "text_chat": {"enabled": True, "port": 8795},
+}
+CHOICES = {
+    "permission_mode": ("ask", "bypassPermissions"),
+    "mic_mode": ("ptt", "open"),
+    "effort": ("", "low", "medium", "high", "max"),
+}
+LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535)}
+
+# How to talk. The medium only, never the character.
+DISCIPLINE = (
+    "VOICE SESSION (your reply is spoken aloud through a TTS engine, "
+    "not displayed): you are SPEAKING, in your own voice and "
+    "personality; your CLAUDE.md is who you are. The TTS engine "
+    "PERFORMS your punctuation, so write like a performance, never "
+    "like a memo: contractions always, punchy conversational "
+    "sentences, and if a line could open a quarterly report, rewrite "
+    "it like you're telling a friend. Keep replies to a few short "
+    "sentences; go longer only when the question genuinely needs it. "
+    "No markdown, no lists, no code blocks, no emoji, no URLs. Say "
+    "numbers the way a human says them out loud, never raw figures "
+    "or symbols. Never speak a file path: say the file, not its "
+    "address. The same for web addresses and long ids: name the "
+    "thing. Skip any startup sequence and any welcome line; just "
+    "answer what was said."
+)
+
+def _merged(defaults: dict, user: dict, problems: list, at: str = "") -> dict:
+    """The defaults with the user's values over them. One that's the wrong kind
+    keeps its default and is named in `problems`; it never spoils the rest."""
+    out = json.loads(json.dumps(defaults))
+    for k, v in user.items():
+        if k not in defaults:
+            problems.append(f"{at}{k} isn't a setting")
+            continue
+        was = defaults[k]
+        if isinstance(was, dict):
+            if isinstance(v, dict):
+                out[k] = _merged(was, v, problems, f"{at}{k}.")
+                continue
+            ok = False
+        elif was is None:                     # visible_skills
+            ok = v is None or isinstance(v, list) and all(isinstance(s, str) for s in v)
+        elif isinstance(was, bool) or isinstance(v, bool):
+            ok = isinstance(was, bool) and isinstance(v, bool)
+        elif isinstance(was, float):
+            ok = isinstance(v, (int, float))
+        else:
+            ok = isinstance(v, type(was))
+        if ok and at + k in LIMITS:
+            ok = LIMITS[at + k][0] <= v <= LIMITS[at + k][1]
+        if not ok or at + k in CHOICES and v not in CHOICES[k]:
+            problems.append(f"{at}{k} has a value that doesn't fit")
+            continue
+        out[k] = v
+    return out
+
+
+def _saved() -> dict:
+    """What's in the file. Raises ValueError with the reason if it's no use."""
+    path = HOME / "settings.json"
+    try:
+        if not path.exists():
+            return {}
+        private = private_logs.is_private(path)
+        user = json_state.strict(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError(f"settings.json can't be read ({type(e).__name__})") from None
+    if not private:
+        raise ValueError("other accounts on this Mac can open settings.json")
+    if not isinstance(user, dict):
+        raise ValueError("settings.json isn't a list of settings")
+    return user
+
+
+def load() -> dict:
+    """The settings as they stand. Never raises; what was wrong is under
+    "problems", for the log and the self-check."""
+    problems = []
+    try:
+        user = _saved()
+    except ValueError as e:
+        user = {}
+        problems.append(f"{e}, so every setting is its default")
+    cfg = _merged(DEFAULTS, user, problems)
+    cfg["problems"] = problems
+    for k in ("agent_dir", "cli_path", "thinking_sound"):
+        if "\0" in cfg[k]:
+            problems.append(f"{k} has a value that doesn't fit")
+            cfg[k] = DEFAULTS[k]
+        cfg[k] = os.path.expanduser(cfg[k])
+    cfg["cli_path"] = cfg["cli_path"] or shutil.which("claude") or ""
+    sound = cfg["thinking_sound"]
+    cfg["thinking_sound"] = str(REPO / sound) if sound and not os.path.isabs(sound) else sound
+    return cfg
+
+
+def change(**values) -> None:
+    """Saves these settings and leaves the rest of the file alone. ValueError if
+    one doesn't fit, or if the file is already damaged: writing over it would
+    lose whatever else was in it."""
+    private_logs.owner_only(HOME)
+    with open(os.open(HOME / "settings.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)      # setup may be saving one at the same moment
+        user = _saved()
+        for k, v in values.items():           # one ElevenLabs setting leaves the others be
+            both = isinstance(v, dict) and isinstance(user.get(k), dict)
+            user[k] = {**user[k], **v} if both else v
+        problems = []
+        _merged(DEFAULTS, values, problems)
+        if problems:
+            raise ValueError("; ".join(problems))
+        private_logs.write(HOME / "settings.json", json.dumps(user, indent=1, ensure_ascii=False) + "\n")
+
+
+CFG = load()
