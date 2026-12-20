@@ -39,7 +39,10 @@ Every conversation belongs to one line, and the line decides what's in it:
                    breaks or takes too long is a no
   acting           asks the person first, and only a plain yes is one. The
                    owner can turn the asking off for their own line only
-  a background job has nobody to ask, so whatever would ask is refused
+  a background job has nobody to ask, so whatever would ask is refused, apart
+                   from the short list a job may do by itself (hooks.job_allows)
+  the front desk   never has the shell or files (lockdown.py), so its turns
+                   stay short and real work goes to a job (desk.py)
 """
 import asyncio
 import contextlib
@@ -213,11 +216,12 @@ def before_turn(session: str | None, prompt: str | None) -> str | None:
 
 class Brain:
     def __init__(self, line: str, *, servers: dict | None = None, ask=None, job: bool = False, aloud: bool = True,
-                 model: str = "", effort: str = "", resume: str | None = None, told: str = ""):
+                 model: str = "", effort: str = "", resume: str | None = None, told: str = "", desk: bool = False):
         """`servers` are this program's own tools, by their name in
         lockdown.SERVERS. `ask(question)` puts a question to the person and
-        gives back what they said. `told` is anything more to know at the start."""
-        self.line, self.job = line, job
+        gives back what they said. `told` is anything more to know at the start.
+        `desk` is the front desk's conversation: never the shell or files."""
+        self.line, self.job, self.desk = line, job, desk and not job
         # Full names on purpose: a short one can quietly mean an older model.
         self.model, self.effort = model or CFG["model"], effort or CFG["effort"]
         self.guard = web_guard.TurnGuard(line, job)
@@ -226,7 +230,7 @@ class Brain:
         self._servers = {}
         for name, server in (servers or {}).items():
             known = lockdown.SERVERS.get(name)
-            if known and household.may(line, known.feature) and name != "helpers":
+            if known and household.may(line, known.feature) and name != "helpers" and not (job and name == "desk"):
                 self._servers[name] = server
             else:
                 log(f"[brain] the {name} tools aren't for this line")
@@ -260,7 +264,7 @@ class Brain:
         if self._hidden:
             return HIDDEN
         tool, given = str(call["tool_name"]), call.get("tool_input") or {}
-        return (lockdown.refused(self.line, tool)
+        return (lockdown.refused(self.line, tool, self.desk)
                 or hooks.check(tool, given, str(call.get("cwd") or ""), job=self.job)
                 or (self.helpers.check(tool, given, call.get("agent_id")) if self.helpers else "")
                 or self.guard.check(tool, given, str(call.get("cwd") or "")))
@@ -294,6 +298,8 @@ class Brain:
         server = lockdown.split(tool)[0]
         if server == "spend" or tool in lockdown.ALWAYS + lockdown.WEB or server and not web_guard.action(tool, given):
             return PermissionResultAllow()
+        if self.job and hooks.job_allows(tool, given, CFG["agent_dir"]):
+            return PermissionResultAllow()    # the short list a job may do by itself (deferred.py)
         if self._ask is None:
             return PermissionResultDeny(message="That needs somebody's yes and there's nobody here to ask, so it isn't "
                                                 "done. Say what you'd have done.")
@@ -324,7 +330,7 @@ class Brain:
             # allowed in their own Claude Code isn't allowed to somebody talking in the room.
             setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],
             settings=json.dumps({"permissions": {"deny": [f"Read({secrets})", f"Edit({secrets})"]}}),
-            tools=lockdown.builtins(self.line), disallowed_tools=lockdown.denied(self.line),
+            tools=lockdown.builtins(self.line, self.desk), disallowed_tools=lockdown.denied(self.line, self.desk),
             mcp_servers=self._servers, strict_mcp_config=not owners,
             env=ENV | ({} if owners else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}),
             permission_mode="bypassPermissions" if free else "default", can_use_tool=self._permit,

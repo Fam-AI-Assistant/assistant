@@ -188,6 +188,35 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     return ""
 
 
+NOTE_KINDS = (".md", ".txt", ".csv", ".canvas")
+
+
+def job_allows(tool: str, given: dict, cwd: str = "") -> bool:
+    """What a background job may do with nobody there to say yes: read, run a
+    command that only looks, and write or change a note: a plain text file of
+    a note's kind inside the notes folder, never a hidden one or one in a
+    hidden folder (git's settings, a tool's settings and the like run things
+    later), and never one of the rules files. check() has already said no to
+    anything closed; this only decides what needs no yes. Searching the web
+    needs no yes anywhere, so it isn't decided here."""
+    given = given or {}
+    if tool in READS + SEARCHES:
+        return True
+    if tool == "Bash":
+        return only_looks(str(given.get("command") or ""))
+    if tool in CHANGES:
+        cwd = cwd or config.CFG["agent_dir"]
+        path = str(given.get("file_path") or given.get("notebook_path") or "")
+        notes = _real(config.CFG["agent_dir"], "/")
+        real = _real(path, cwd)
+        if not path or not _inside(real, notes) or real == notes or rules_file(path, cwd) \
+                or _inside(real, _real(str(private_logs.HOME), "/")):
+            return False
+        inside = Path(real[len(notes):].lstrip("/")).parts
+        return not any(part.startswith(".") for part in inside) and real.endswith(NOTE_KINDS)
+    return False
+
+
 def stamp(now: datetime | None = None) -> str:
     """The time, put in front of every turn, so nobody guesses at "tonight"."""
     now = now or datetime.now().astimezone()

@@ -45,6 +45,7 @@ SERVERS = {
     "spend": Server("paid", outside=False, acts="paid", looks=re.compile(r"check_\w+")),
     "usage": Server("usage", outside=False),
     "helpers": Server("jobs", outside=False),     # a background job's size check (fanout_guard.py)
+    "desk": Server("jobs", outside=False),        # the front desk's own: hand off, list, cancel (desk_tools.py)
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
@@ -98,27 +99,35 @@ def _owners_own(line: str | None) -> bool:
     return household.tier(line) == household.OWNER and not household.shared(line)
 
 
-def builtins(line: str | None) -> list[str]:
-    """The built-in tools this line has. The rest don't exist there."""
+def builtins(line: str | None, desk: bool = False) -> list[str]:
+    """The built-in tools this line has. The rest don't exist there. The front
+    desk (`desk`) never has the shell or files, whoever's line it is: its turns
+    stay short, and the work goes to a background job."""
     out = list(ALWAYS)
     if _owners_own(line):
         out += WEB if household.may(line, "web_search") else ()
-        out += FILES if household.may(line, "files") else ()
+        out += FILES if household.may(line, "files") and not desk else ()
     return out
 
 
-def denied(line: str | None) -> list[str]:
+def denied(line: str | None, desk: bool = False) -> list[str]:
     """Everything named here that this line doesn't have, to hide it as well."""
-    have = builtins(line)
+    have = builtins(line, desk)
     out = [t for t in ALWAYS + WEB + FILES if t not in have]
     return out + [f"mcp__{name}" for name, s in SERVERS.items() if not household.may(line, s.feature)]
 
 
-def refused(line: str | None, tool: str) -> str:
+DESK = ("The front desk doesn't do that itself. If it's for the owner's line, hand it to a background job with "
+        "dispatch; otherwise say it can't be done here.")
+
+
+def refused(line: str | None, tool: str, desk: bool = False) -> str:
     """Why this line can't use this tool right now, or ""."""
+    if desk and tool in FILES:
+        return DESK
     server = server_for(tool)
     if server is None:
-        ok = tool in builtins(line)
+        ok = tool in builtins(line, desk)
     elif server.feature is None:
         ok = _owners_own(line)
     else:
