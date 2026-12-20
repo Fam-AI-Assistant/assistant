@@ -6,7 +6,9 @@ Used before anything is written to a note, put in a log, or read back from a
 log or the clipboard. Standard library only, so a hook can run it on its own.
 
   found(text)         what kind of secret it looks like, or None
-  looks_secret(text)  the same, plus a single word shaped like a password
+  in_a_note(text)     the same, but it lets a note say where one is kept
+  surely(text)        only the kinds nothing else looks like, for commands and code
+  looks_secret(text)  found, plus a single word shaped like a password
   redact(text)        the text with each one blanked out
 
 Every log line goes through it, so no pattern may search from each place to
@@ -63,6 +65,30 @@ def found(text: str) -> str | None:
     for kind, rx in SHAPES:
         if rx.search(text):
             return kind
+    return "a long random key" if any(_random(m.group()) for m in _RUN.finditer(text)) else None
+
+
+def surely(text: str) -> str | None:
+    """Found, leaving out the ones code is full of: "token=" and web addresses."""
+    return next((kind for kind, rx in SHAPES if kind not in (_VALUE, _LINK) and rx.search(str(text or ""))), None)
+
+
+_WHERE = re.compile(r"\b(?:in|on|under|inside|with|from|see|ask|kept|saved|stored|manager|keychain|remember)\b", re.I)
+
+
+def in_a_note(text: str) -> str | None:
+    """Found, but "password: it's in the password manager" is how a note should
+    say it, so after a word like "password" the rest has to look like one."""
+    text = str(text or "")
+    for kind, rx in SHAPES:
+        for m in rx.finditer(text):
+            if kind != _VALUE:
+                return kind
+            value = next(m.group(g) for g in ("v", "w", "x") if g in rx.groupindex and m.group(g))
+            first = value.split()[0].strip(".,;:()'\u2019\"")
+            if _DIGIT.search(first) or re.search(r"[^\w'\u2019-]", first) or not _WHERE.search(value) and (
+                    re.match(rf"(?i)(?:{_PASS})", m.group())):
+                return kind
     return "a long random key" if any(_random(m.group()) for m in _RUN.finditer(text)) else None
 
 

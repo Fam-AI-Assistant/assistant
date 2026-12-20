@@ -1,0 +1,218 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Checks made on a tool call before it runs, whatever it's for.
+
+  the Keychain        closed to the shell (keychain_guard.py)
+  saved secrets       nothing reads, searches or changes that folder
+  the private folder  settings, who may do what, money records: only this
+                      program changes them, never a conversation
+  how it behaves      a conversation doesn't touch the hooks and permissions,
+                      and a background job doesn't touch the boot file or this
+                      program either
+  notes and commands  nothing that looks like a password or key goes in one
+  paid services       only through the program, which asks the owner first
+
+Every conversation carries these inside it (brain.py). The owner's own typed
+Claude Code sessions in the notes folder run this file as a command instead,
+from the settings boot_file.py puts there. Those are the owner at the keyboard,
+so they may change the settings; the secrets stay closed there too.
+
+A shell command is judged by its text. That stops accidents and the plain ways
+in, not somebody set on hiding what they're doing.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from assistant import config, keychain_guard, private_logs, secret_shapes
+
+READS, CHANGES = ("Read",), ("Write", "Edit", "MultiEdit", "NotebookEdit")
+SEARCHES = ("Grep", "Glob")
+
+SECRETS = ("Saved passwords and keys are closed to you, and to any search that would pass through them. If something "
+           "needs one, say which; the owner puts it in from setup. If you were only searching, start in a smaller "
+           "folder.")
+PRIVATE = ("That folder holds the settings, who may do what and the money records. Only the program changes it. Say "
+           "what should change; the owner does it from setup, or with their own yes.")
+RULES = ("The hooks and permissions in .claude aren't changed from a conversation. Say what should change, and the "
+         "owner can do it in their own Claude Code session.")
+JOB_RULES = ("A background job doesn't change how the assistant behaves. Say in your report what you'd change, and "
+             "the owner decides.")
+NOTE = ("That has what looks like {} in it. Those never go in a note or a command. Write where it's kept instead "
+        "(\"it's in the password manager, under Wi-Fi\").")
+PAID = ("That service costs money, so it's only used through the program, which asks the owner first. Ask to spend, "
+        "and wait for the answer.")
+
+_BOOT = ("claude.md", "claude.local.md")
+_PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
+# Commands that go through everything below where they start.
+_SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync|du|chmod|chown|rm|mv)\b|"
+                     r"\b(?:e|f)?grep\b[^\n;&|]*\s-(?:\w*[rR]|-recursive|-dereference)|"
+                     r"\b(?:cp|ls|scp)\b[^\n;&|]*\s-\w*[rRa]|\*\*", re.I)
+_PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
+_LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
+
+
+def only_looks(command: str) -> bool:
+    """Every part of it only reads. Anything that isn't plainly so isn't."""
+    quiet = re.sub(r"\d?>\s*/dev/null|\d>&\d", " ", command)
+    return not re.search(r"[><`]|\$\(", quiet) and all(
+        _LOOKING.match(part) for part in re.split(r"[\n;&|]+", quiet) if part.strip())
+
+
+def rules_file(path: str, cwd: str = "") -> bool:
+    """One of the files that say how the assistant behaves, its own program among them."""
+    real = _real(str(path or ""), cwd or config.CFG["agent_dir"])
+    return (Path(str(path or "")).name.lower() in _BOOT or os.path.basename(real) in _BOOT or hooks_file(path)
+            or hooks_file(real) or _inside(real, _real(str(config.REPO), "/")))
+
+
+def changes_rules(command: str, cwd: str = "") -> bool:
+    """A command that may change one of them."""
+    if only_looks(command):
+        return False
+    cwd = cwd or config.CFG["agent_dir"]
+    repo = _real(str(config.REPO), "/")
+    return (bool(re.search(r"\bclaude\.(?:local\.)?md\b|\.claude(?:/|\b(?!\.))", command, re.I))
+            or _inside(_real(".", cwd), repo) or _touches(command, cwd, repo)[0])
+
+
+def hooks_file(path: str) -> bool:
+    return ".claude" in (part.lower() for part in Path(str(path or "")).parts)
+
+
+def _real(path: str, cwd: str) -> str:
+    """The whole path, links followed, in one case: the Mac's disk doesn't mind which."""
+    return os.path.realpath(os.path.join(cwd, os.path.expanduser(path))).casefold()
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def _words(command: str) -> list[str]:
+    """Everything in a command that could be a path, with the home folder written out."""
+    home = str(Path.home())
+    command = re.sub(r"\$\{?ASSISTANT_HOME\}?", lambda _: str(private_logs.HOME), command.replace("\\\n", " "))
+    command = re.sub(r"\$\{?HOME\}?(?!\w)|(?<![\w/.])~(?=[/\s\"')]|$)", lambda _: home, command)
+    return [w.replace("\\", "") for w in re.split(r"[\s\"'`;&|()<>=,{}]+", command) if w]
+
+
+def _could_match(pattern: str, path: str) -> bool:
+    """A name with * or ? in it could be this path, or a folder on the way to it."""
+    for want, name in zip(pattern.split("/"), path.split("/")):
+        if name.startswith(".") and not want.startswith(".") or not fnmatch.fnmatchcase(name, want):
+            return False
+    return True
+
+
+def _touches(command: str, cwd: str, folder: str) -> tuple[bool, bool]:
+    """(it names something in this folder, it would pass through it)."""
+    sweeping, program = bool(_SWEEPS.search(command)), bool(_PROGRAMS.search(command))
+    named, over = False, sweeping and _inside(folder, _real(".", cwd))
+    for w in _words(command):
+        if re.search(r"[*?\[]", w):
+            fixed = re.split(r"[*?\[]", w)[0].rpartition("/")
+            rest, w = w[len(fixed[0] + fixed[1]):], fixed[0] or fixed[1] or "."
+            named = named or _could_match(f"{_real(w, cwd).rstrip('/')}/{rest.casefold()}", folder)
+        path = _real(w, cwd)
+        named = named or _inside(path, folder)
+        # In a program a "/" on its own is mostly a sum; in quotes it's the whole disk.
+        passing = sweeping or program and (w != "/" or bool(re.search(r"[\"']/[\"']", command)))
+        over = over or passing and _inside(folder, path)
+    return named, over
+
+
+def _new_text(given: dict) -> str:
+    edits = given.get("edits") if isinstance(given.get("edits"), list) else []
+    return "\n".join(str(e.get(k) or "") for e in [given, *edits] if isinstance(e, dict)
+                     for k in ("content", "new_string", "new_source"))
+
+
+def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool = False) -> str:
+    """Why this call doesn't run, or "". `typed` is the owner's own session at
+    the keyboard; `job` is a background job."""
+    cwd = cwd or config.CFG["agent_dir"]
+    home = _real(str(private_logs.HOME), cwd)
+    secrets = home + "/secrets"
+    why = keychain_guard.check(given)
+    if why:
+        return why
+    if tool == "Bash":
+        command = str(given.get("command") or "")
+        named, over = _touches(command, cwd, secrets)
+        if named or over or re.search(re.escape(Path(home).name) + r"\b.*\bsecrets\b", command, re.I | re.S):
+            return SECRETS
+        if _PAID.search(command):
+            return PAID
+        kind = secret_shapes.surely(command)
+        if kind:
+            return NOTE.format(kind)
+        looking = only_looks(command)
+        if not typed and not looking:
+            if _touches(command, cwd, home)[0]:
+                return PRIVATE
+            if re.search(r"\.claude(?:/|\b(?!\.))", command, re.I):
+                return RULES
+            if job and changes_rules(command, cwd):
+                return JOB_RULES
+        return ""
+    if tool in READS + CHANGES + SEARCHES:
+        path = str(given.get("file_path") or given.get("notebook_path") or given.get("path") or ".")
+        real = _real(path, cwd)
+        if _inside(real, secrets) or tool in SEARCHES and _inside(secrets, real):
+            return SECRETS
+        if tool in SEARCHES:
+            pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
+            start = _real(os.path.join(real, re.split(r"[*?\[{]", pattern)[0] or "."), cwd)
+            if (pattern.startswith(("/", "~")) or ".." in pattern) and (
+                    _inside(start, secrets) or _inside(secrets, os.path.dirname(start)) or _inside(secrets, start)):
+                return SECRETS
+    if tool in CHANGES:
+        if not typed:
+            if _inside(real, home):
+                return PRIVATE
+            if hooks_file(path) or hooks_file(real):
+                return RULES
+            if job and rules_file(path, cwd):
+                return JOB_RULES
+        kind = secret_shapes.in_a_note(_new_text(given)) if _inside(real, _real(config.CFG["agent_dir"], cwd)) else None
+        if kind:
+            return NOTE.format(kind)
+    return ""
+
+
+def stamp(now: datetime | None = None) -> str:
+    """The time, put in front of every turn, so nobody guesses at "tonight"."""
+    now = now or datetime.now().astimezone()
+    return f"Right now it's {now:%A, %B} {now.day}, {now.year} at {now.hour % 12 or 12}:{now:%M %p %Z}."
+
+
+def main() -> int:
+    """A hook in the owner's own Claude Code. A 2 stops the call. If the check
+    itself breaks it says so and lets them carry on: they're at the keyboard,
+    and may be there to mend it."""
+    try:
+        call = json.load(sys.stdin)
+        if call.get("hook_event_name") == "UserPromptSubmit":
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                     "additionalContext": stamp()}}))
+            return 0
+        why = check(str(call.get("tool_name") or ""), call.get("tool_input") or {}, str(call.get("cwd") or ""), typed=True)
+    except Exception as e:
+        print(f"The assistant's safety check broke ({type(e).__name__}), so this wasn't checked.", file=sys.stderr)
+        return 1
+    if why:
+        print(why, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

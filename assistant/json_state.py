@@ -163,3 +163,38 @@ def told(path: Path | str) -> None:
 
 def settled(path: Path | str) -> None:
     (_keep(Path(path)) / "trouble.json").unlink(missing_ok=True)
+
+
+# ---- logs of small records, one to a line
+
+def append_log(path: Path | str, record: dict, days: int) -> None:
+    """Adds a record with its time, and drops the ones older than `days`.
+    Never raises: a log that can't be kept is no reason to stop."""
+    path, now = Path(path), time.time()
+    try:
+        private_logs.append(path, json.dumps({"at": round(now), **record}, ensure_ascii=False))
+        first = read_log(path, 1, newest=False)
+        if first and now - first[0]["at"] > (days + 1) * 86400:      # tidied about once a day
+            keep = [r for r in read_log(path) if now - r["at"] <= days * 86400]
+            private_logs.write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+    except (OSError, ValueError, TypeError) as e:
+        from assistant.vlog import log
+        log(f"[records] {path.name} wasn't written ({type(e).__name__})")
+
+
+def read_log(path: Path | str, most: int = 0, newest: bool = True) -> list[dict]:
+    """The records, oldest first. `most` keeps only that many of the newest (or
+    the oldest). Lines that make no sense are left out."""
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                with contextlib.suppress(ValueError, RecursionError):
+                    r = json.loads(line)
+                    if isinstance(r, dict) and isinstance(r.get("at"), (int, float)):
+                        out.append(r)
+                        if most and not newest and len(out) == most:
+                            return out
+    except OSError:
+        return []
+    return out[-most:] if most else out

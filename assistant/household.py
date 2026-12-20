@@ -213,6 +213,13 @@ def shared(line_id: str | None) -> bool:
     return line(line_id).person is None
 
 
+def folder(line_id: str | None) -> Path:
+    """Where one line's own records are kept, apart from every other line's. A
+    name no line could have isn't made into a folder."""
+    ok = isinstance(line_id, str) and _ID.fullmatch(line_id)
+    return private_logs.HOME / "lines" / (line_id if ok else "_nobody")
+
+
 def owner() -> Person | None:
     return next((p for p in load().people.values() if p.tier == OWNER), None)
 

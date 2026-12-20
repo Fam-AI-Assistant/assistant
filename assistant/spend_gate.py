@@ -1,0 +1,205 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Nothing that costs money runs until the owner has said yes to it.
+
+  1. Something paid is wanted, so a request is written down: what for, which
+     service, how many uses and the most it can come to.
+  2. The owner answers, in their own words on their own line. The program
+     hears those words itself, before the model does, and writes down the yes
+     or no. The model can ask; it has no way to answer.
+  3. The paid tool uses the request up, one use at a time, never past the
+     number or the amount. A yes is good for a day.
+
+At the shared Mac nobody can answer, since anybody could be talking there. The
+owner's proof at the Mac will be the second way to say yes.
+
+If the records can't be read, nothing is spent.
+"""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import math
+import os
+import re
+import secrets
+import time
+
+from assistant import household, json_state, lockdown, private_logs, yes_words
+
+SERVICES = {"brave-search": "Brave web searches past the free ones"}
+GOOD_FOR_S = 24 * 3600                        # a question nobody answered, and a yes nobody used
+JUST_ASKED_S = 1800                           # how long "yes, spend it" can still mean that one
+MOST_USES = 100
+MOST_DOLLARS = 100
+KEPT_S = 90 * 24 * 3600
+WAITING, YES, NO, LAPSED, USED = "waiting", "yes", "no", "lapsed", "used up"
+
+_SPEND = re.compile(r"\b(?:and |to )?(?:spend|pay(?: for)?|buy|charge)(?: (?:it|that|this|the money))?\b", re.I)
+_NO = re.compile(r"(?:no|nope|nah|don't|do not|not now|never mind|cancel|skip)\b", re.I)
+
+
+class Refused(Exception):
+    """Why nothing is spent, in words for the person."""
+
+
+@contextlib.contextmanager
+def _records():
+    """The requests, held by one at a time. What's changed in the list is saved."""
+    try:
+        folder = private_logs.owner_only(private_logs.HOME / "spend")
+        with open(os.open(folder / "lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            found, now = json_state.load_list(folder / "requests.json"), time.time()
+            before = [dict(r) for r in found]
+            for r in found:
+                since = r["asked"] if r["state"] == WAITING else r["answered"]
+                if r["state"] in (WAITING, YES) and not 0 <= now - since <= GOOD_FOR_S:
+                    r["state"] = LAPSED
+            yield found
+            keep = [r for r in found if now - r["asked"] < KEPT_S]
+            if keep != before:
+                json_state.save_list(folder / "requests.json", keep)
+    except (OSError, KeyError, TypeError) as e:
+        raise Refused(f"the money records can't be used ({type(e).__name__}), so nothing is spent") from None
+
+
+def ask(what: str, dollars: float, service: str, line: str, uses: int = 1) -> dict:
+    """Writes a request down. Telling the owner about it is the caller's."""
+    what = " ".join(str(what or "").split())[:300]
+    if not household.may(line, "paid"):
+        raise Refused("this line doesn't have anything that costs money")
+    if service not in SERVICES:
+        raise Refused("that isn't a paid service this program uses")
+    if not what:
+        raise Refused("say what the money is for")
+    try:
+        dollars, uses = math.ceil(round(float(dollars) * 100, 6)) / 100, int(uses)
+    except (TypeError, ValueError, OverflowError):
+        raise Refused("say the most it can cost, in dollars") from None
+    if not 0 < dollars <= MOST_DOLLARS or not 1 <= uses <= MOST_USES:
+        raise Refused(f"a request is for up to {MOST_DOLLARS} dollars and {MOST_USES} uses")
+    r = {"id": secrets.token_hex(4), "what": what, "most": dollars, "service": service, "uses": uses, "used": 0,
+         "spent": 0.0, "line": line, "asked": time.time(), "state": WAITING, "answered": None}
+    with _records() as all_:
+        all_.append(r)
+    return dict(r)
+
+
+def get(request: str) -> dict | None:
+    with _records() as all_:
+        return next((dict(r) for r in all_ if r["id"] == request), None)
+
+
+def waiting() -> list[dict]:
+    with _records() as all_:
+        return [dict(r) for r in all_ if r["state"] == WAITING]
+
+
+def describe(r: dict) -> str:
+    return (f"up to ${r['most']:.2f} on {SERVICES.get(r['service'], 'a paid service')}"
+            + (f", {r['uses']} uses" if r["uses"] > 1 else "") + f", for: {r['what']}")
+
+
+# ---- the owner's answer ------------------------------------------------------------------
+
+def _answer(words: str, plain: bool) -> bool | None:
+    """Yes, no, or neither. `plain` is when a bare yes is clear enough: they're
+    answering this very question."""
+    rest, named = _SPEND.subn(" ", words)
+    if not named and not plain or yes_words.is_question(words):
+        return None
+    rest = " ".join(re.sub(r"[^\w' ]+", " ", rest.replace("\u2019", "'")).split())
+    if _NO.match(rest):
+        return False
+    return True if yes_words.is_yes(rest) or named and not rest else None
+
+
+def heard(line: str, words: str, about: str = "") -> dict | None:
+    """The owner's words, handed over by their own line before the model sees
+    them. `about` is the request they're replying to, if they are. Returns the
+    request they answered, or None if this wasn't an answer."""
+    if household.tier(line) != household.OWNER or household.shared(line):
+        return None
+    yes = _answer(str(words or ""), plain=bool(about))
+    if yes is None:
+        return None
+    with _records() as all_:
+        now = time.time()
+        meant = [r for r in all_ if r["state"] == WAITING
+                 and (r["id"] == about if about else now - r["asked"] <= JUST_ASKED_S)]
+        if len(meant) != 1:                   # with two waiting, "yes, spend it" could mean either
+            return None
+        meant[0].update(state=YES if yes else NO, answered=now)
+        return dict(meant[0])
+
+
+# ---- using it up ----------------------------------------------------------------------------
+
+_NOT_YES = {WAITING: "the owner hasn't answered yet", NO: "the owner said no", LAPSED: "that yes or question ran out",
+            USED: "that request is used up"}
+
+
+def use(request: str, service: str, dollars: float) -> None:
+    """One use, before it's made. Raises Refused unless the owner said yes to
+    this service and there's enough of that yes left."""
+    with _records() as all_:
+        r = next((r for r in all_ if r["id"] == request), None)
+        if r is None or r["service"] != service:
+            raise Refused("there's no request for that")
+        if r["state"] != YES:
+            raise Refused(_NOT_YES.get(r["state"], "the owner hasn't said yes"))
+        if not dollars >= 0 or r["spent"] + dollars > r["most"] + 1e-9:
+            raise Refused("it would come to more than the owner said yes to")
+        r["used"] += 1
+        r["spent"] = round(r["spent"] + dollars, 6)
+        if r["used"] >= r["uses"]:
+            r["state"] = USED
+
+
+def approved(service: str, line: str, dollars: float) -> str:
+    """A request of this line's for this service with this much yes left, or ""."""
+    with _records() as all_:
+        return next((r["id"] for r in all_ if (r["service"], r["line"], r["state"]) == (service, line, YES)
+                     and r["spent"] + dollars <= r["most"] + 1e-9), "")
+
+
+# ---- the model's side: asking, and looking -------------------------------------------------------
+
+def server(line: str, tell_owner):
+    """The tools for one line. `tell_owner(request)` gets the question to the
+    owner, and says whether it got there."""
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+
+    def reply(text: str) -> dict:
+        return {"content": [{"type": "text", "text": text}]}
+
+    @tool("ask_to_spend", "Ask the owner before anything that costs money. It only asks: nothing is spent until they "
+          "answer, and only their own words count.", {
+              "type": "object", "required": ["what", "most_dollars", "service"], "properties": {
+                  "what": {"type": "string", "description": "What it's for, in plain words."},
+                  "most_dollars": {"type": "number", "description": "The most it can come to."},
+                  "service": {"type": "string", "enum": list(SERVICES)},
+                  "uses": {"type": "integer", "description": "How many times it may be used. 1 if left out."}}})
+    async def ask_to_spend(given):
+        if lockdown.refused(line, "mcp__spend__ask_to_spend"):
+            return reply("Not asked: this line doesn't have that.")
+        try:
+            r = ask(given.get("what"), given.get("most_dollars"), given.get("service"), line, given.get("uses") or 1)
+        except Refused as e:
+            return reply(f"Not asked: {e}.")
+        told = await tell_owner(r)
+        return reply(f"Request {r['id']}: {describe(r)}. " + ("The owner has been asked." if told else
+                     "The question did NOT reach the owner, so say it to them now, if this is them.")
+                     + " Nothing is spent until they say yes.")
+
+    @tool("check_spending", "Whether the owner has answered a request to spend.", {
+        "type": "object", "required": ["request"], "properties": {"request": {"type": "string"}}})
+    async def check_spending(given):
+        try:
+            r = get(str(given.get("request") or ""))
+        except Refused as e:
+            return reply(f"Can't tell: {e}.")
+        return reply(f"{r['id']}: {r['state']}, {describe(r)}." if r and r["line"] == line else "There's no such request.")
+
+    return create_sdk_mcp_server(name="spend", version="1.0.0", tools=[ask_to_spend, check_spending])

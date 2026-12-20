@@ -98,6 +98,13 @@ DEFAULTS = {
                    "acompressor=threshold=-18dB:ratio=2.5:attack=8:"
                    "release=120:makeup=4dB,alimiter=limit=0.95"),
     },
+    # Web searches Brave gives your key free each month. Near the end of them
+    # searching stops until the owner says yes to paying for more.
+    "free_searches": 1000,
+    # Google looks at each picture from the web before it's shown, on your own
+    # key. With this on and no key, no pictures are shown at all. Off, the
+    # search's own strict filter and the other checks are all there is.
+    "picture_check": True,
     # Played while it thinks, so a long pause never sounds like a dead line.
     # "" for silence.
     "thinking_sound": "",
@@ -122,7 +129,7 @@ CHOICES = {
     "mic_mode": ("ptt", "open"),
     "effort": ("", "low", "medium", "high", "max"),
 }
-LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535)}
+LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (
