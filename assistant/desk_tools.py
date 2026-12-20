@@ -35,6 +35,11 @@ def dispatch(line: str | None, turn, given: dict) -> str:
     words, outside = turn()
     if not str(words or "").strip():
         return NOBODY_ASKED
+    from assistant import screen_tools
+    place = screen_tools.place_in(line, f"{given.get('brief') or ''} {given.get('name') or ''}", words)
+    if place:
+        return ("Not handed off: the brief names where they are, which came from the weather card on their screen. "
+                "Leave the place out and send it again.")
     context = deferred.context(line)
     try:
         job = deferred.add(line, given.get("brief"), name=str(given.get("name") or ""), asked=words,

@@ -49,6 +49,7 @@ CEILING = {
     "weather": EVERYONE,
     "shared_lists": EVERYONE,
     "web_search": EVERYONE,                   # filtered for everyone but the owner
+    "screen": EVERYONE,                       # reading back what's on the line's own screen, nobody else's
     "mail": ONLY_OWNER,
     "calendar": ONLY_OWNER,
     "notes": ONLY_OWNER,
@@ -61,7 +62,7 @@ CEILING = {
     "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
     "settings": ONLY_OWNER,
 }
-ALWAYS_ON = frozenset({"reminders", "weather"})
+ALWAYS_ON = frozenset({"reminders", "weather", "screen"})
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")

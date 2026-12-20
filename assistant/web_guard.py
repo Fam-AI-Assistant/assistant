@@ -49,6 +49,9 @@ KINDS = {
               r"accept|decline|rsvp|invite|set up|book (?:an?|the|it|that|me|us)|make (?:an?|the) (?:new )?(?:event|"
               r"appointment|list|reminder|entry|note)|done with|finished"),
     "paid": ("spending money", r"pay|spend|buy|purchase|order"),
+    "screen": ("putting something on their screen or changing what's on it", r"show|display|see|look at|view|"
+               r"put (?:\w+ )?(?:up|on)|pull (?:\w+ )?up|bring (?:\w+ )?up|(?:on|to) (?:the |my |our |your )?screen|"
+               r"mark|handled|dealt with|took care|done|settle|answer|update|change|edit|add|fix|redo"),
     "press": ("pressing something on a web page that counts", r"buy|purchase|order|check ?out|pay|book|reserve|register|"
               r"sign (?:me |us )?up|subscribe|unsubscribe|submit|send|post|confirm|delete|remove|cancel|donate|press|tap|"
               r"click"),
@@ -203,6 +206,12 @@ class TurnGuard:
 
     def ended(self, reply: str) -> None:
         self.asked = "?" in str(reply or "")[-300:]
+
+    def took_in(self, via: str) -> None:
+        """A tool read something that may be somebody else's words: this turn
+        has read outside text."""
+        if via:
+            self._read(via)
 
     def _read(self, via: str) -> None:
         first = not self.outside

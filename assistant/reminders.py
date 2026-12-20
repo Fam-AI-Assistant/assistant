@@ -323,7 +323,8 @@ def runner_problem(now: float | None = None) -> str:
         at = float(got.get("at") or 0) if isinstance(got, dict) else 0.0
     except (TypeError, ValueError):
         at = 0.0
-    return "" if 0 <= now - at <= HEARTBEAT_S else "the reminder runner isn't running"
+    # the beat is kept to a tenth of a second, so one just written can read a moment ahead of now
+    return "" if -1 <= now - at <= HEARTBEAT_S else "the reminder runner isn't running"
 
 
 def problems(r: dict, now: float | None = None) -> list[str]:

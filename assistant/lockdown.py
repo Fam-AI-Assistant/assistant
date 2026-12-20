@@ -51,6 +51,11 @@ SERVERS = {
     # was read before; setting and cancelling are plans.
     "reminders": Server("reminders", outside=True, acts="plans", looks=re.compile(r"list_\w+|reminder_done")),
     "messages": Server("reminders", outside=True, acts="plans", looks=re.compile(r"(?:list|open)_\w+|mark_read")),
+    # screen_tools.py. A read marks the turn itself when what it read may be somebody else's words, so the server
+    # doesn't; putting something on the screen or changing a document is its own kind of action.
+    "screen": Server("screen", outside=False),
+    "documents": Server("documents", outside=False, acts="screen"),
+    "drafts": Server("documents", outside=False),     # a background job's: saves a document, never puts it up
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }

@@ -84,7 +84,7 @@ class AGoodFile(Case):
         for entry in d["lines"].values():
             entry["on"] = sorted(hh.CEILING)
         hh.save(d)
-        everyones = {"reminders", "weather", "shared_lists", "web_search"}
+        everyones = {"reminders", "weather", "shared_lists", "web_search", "screen"}
         for lid in LINES:
             self.assertEqual({f for f in hh.CEILING if hh.may(lid, f)},
                              set(hh.CEILING) if lid == "sam-phone" else everyones, lid)
