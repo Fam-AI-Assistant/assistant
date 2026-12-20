@@ -33,7 +33,15 @@ goes back in the queue, once, if it hadn't changed anything yet; one that
 had is left for the person, since doing it twice might do harm.
 
 Each line's jobs are kept in that line's own folder, one file each, so one
-line never reads another's.
+line never reads another's. The folder is the line and the person who has it
+(household.folder): a line handed to someone else has none of the last
+person's jobs, and a job that ends after its line changed hands is kept for
+the person who asked, never told to the new one. `who` below is that person
+(household.binding), where a caller already knows it.
+
+Nothing that looks like a password or key is kept in a job: what was asked,
+the brief, the conversation it came from, its report and its error all go
+through the same blanking as everything else kept for a line (json_state).
 """
 from __future__ import annotations
 
@@ -49,7 +57,7 @@ import time
 from pathlib import Path
 
 from assistant import config, flight_recorder, household, hooks, job_names, json_state, lockdown, notice_memory, \
-    private_logs, usage_gate
+    private_logs, secret_shapes, usage_gate
 from assistant.vlog import log
 
 WAITING, RUNNING, PAUSED, DONE, BLOCKED, FAILED, CANCELLED = (
@@ -85,26 +93,32 @@ _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_LOCK = threading.Lock()
 
 
-def _folder(line: str | None) -> Path:
-    return household.folder(line) / "jobs"
+def _folder(line: str | None, who: str | None = None) -> Path:
+    return household.folder(line, who) / "jobs"
+
+
+def kept_words(words: str) -> str:
+    """Their words as a job keeps them: trimmed, with anything secret blanked."""
+    return secret_shapes.cut(str(words or "").strip(), WORDS_MAX)
 
 
 @contextlib.contextmanager
-def _held(line: str | None):
+def _held(line: str | None, who: str | None = None):
     """One change to a line's jobs at a time, across threads and programs."""
+    folder = _folder(line, who)
     with _LOCKS_LOCK:
-        mine = _LOCKS.setdefault(str(line), threading.Lock())
+        mine = _LOCKS.setdefault(str(folder), threading.Lock())
     with mine:
-        folder = private_logs.owner_only(_folder(line))
+        folder = private_logs.owner_only(folder)
         with open(os.open(folder / ".lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             yield folder
 
 
-def _path(line: str | None, job_id: str) -> Path:
+def _path(line: str | None, job_id: str, who: str | None = None) -> Path:
     if not isinstance(job_id, str) or not _ID.fullmatch(job_id):
         raise Refused("there's no job by that name")
-    return _folder(line) / f"{job_id}.json"
+    return _folder(line, who) / f"{job_id}.json"
 
 
 def _read(path: Path) -> dict | None:
@@ -118,38 +132,37 @@ def _read(path: Path) -> dict | None:
     return job if isinstance(job, dict) and job.get("id") == path.stem else None
 
 
-def jobs(line: str | None) -> list[dict]:
+def jobs(line: str | None, who: str | None = None) -> list[dict]:
     """This line's jobs, in the order they were asked for."""
-    folder = _folder(line)
+    folder = _folder(line, who)
     if not folder.is_dir():
         return []
     found = [j for p in folder.glob("*.json") if _ID.fullmatch(p.stem) for j in [_read(p)] if j]
     return sorted(found, key=lambda j: (float(j.get("asked_at") or 0), j["id"]))
 
 
-def get(line: str | None, job_id: str) -> dict | None:
+def get(line: str | None, job_id: str, who: str | None = None) -> dict | None:
     try:
-        return _read(_path(line, job_id))
+        return _read(_path(line, job_id, who))
     except Refused:
         return None
 
 
-def update(line: str | None, job_id: str, change) -> dict | None:
+def update(line: str | None, job_id: str, change, who: str | None = None) -> dict | None:
     """Reads the job, lets `change(job)` alter it, saves it: one locked step.
-    The job as saved, or None if there's no such job."""
-    path = _path(line, job_id)
-    with _held(line):
+    The job as saved (blanked where it had to be), or None if there's no such job."""
+    path = _path(line, job_id, who)
+    with _held(line, who):
         job = _read(path)
         if job is None:
             return None
         change(job)
         job["updated_at"] = time.time()
-        json_state.write(path, job)
-        return dict(job)
+        return dict(json_state.write(path, job))
 
 
-def _set(line: str | None, job_id: str, **fields) -> dict | None:
-    return update(line, job_id, lambda j: j.update(fields))
+def _set(line: str | None, job_id: str, who: str | None = None, **fields) -> dict | None:
+    return update(line, job_id, lambda j: j.update(fields), who)
 
 
 def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outside: str = "", context: str = "",
@@ -160,28 +173,31 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
     what outside text that conversation had read. Refused if this line has no
     jobs, or there's no brief, or nobody's words asked for it."""
     now = time.time() if now is None else now
-    brief = " ".join(str(brief or "").split())[:BRIEF_MAX]
-    asked = str(asked or "").strip()[:WORDS_MAX]
+    brief = secret_shapes.cut(" ".join(str(brief or "").split()), BRIEF_MAX)
+    said_now = says_run_now(line, asked)      # before anything is blanked out of it
+    asked = kept_words(asked)
     if not household.may(line, "jobs"):
         raise Refused("this line doesn't have background jobs")
     if not brief:
         raise Refused("say what the job is")
     if not asked:
         raise Refused("nothing the person said asked for it, so it doesn't start")
-    with _held(line) as folder:
-        open_ = [j for j in jobs(line) if j.get("state") in (WAITING, RUNNING, PAUSED)]
+    who = household.binding(line)
+    with _held(line, who) as folder:
+        open_ = [j for j in jobs(line, who) if j.get("state") in (WAITING, RUNNING, PAUSED)]
         if any(j.get("brief") == brief for j in open_):
             raise Refused("that job is already waiting or running")
         if len(open_) >= MOST_WAITING:
             raise Refused(f"{MOST_WAITING} jobs are already waiting; let some finish first")
-        job = {"id": secrets.token_hex(6), "line": line, "name": job_names.clean(name), "brief": brief,
-               "asked": asked, "outside": str(outside or "")[:60], "context": str(context or "")[-CONTEXT_MAX:],
+        job = {"id": secrets.token_hex(6), "line": line, "who": who, "name": job_names.clean(name), "brief": brief,
+               "asked": asked, "outside": str(outside or "")[:60],
+               "context": secret_shapes.cut(context, CONTEXT_MAX, tail=True),
                "model": config.CFG["deep_model" if deep else "model"], "effort": config.CFG["effort"],
                "state": WAITING, "asked_at": now, "updated_at": now, "started_at": None, "ended_at": None,
                "runs": 0, "restarts": 0, "limit_pauses": 0, "paused_until": None, "first_write_at": None,
-               "said_now_at": now if says_run_now(line, asked) else None, "cancel_asked": False, "result": "",
+               "said_now_at": now if said_now else None, "cancel_asked": False, "result": "",
                "error": "", "needs_you": False, "delivered": False}
-        json_state.write(folder / f"{job['id']}.json", job)
+        job = json_state.write(folder / f"{job['id']}.json", job)
     flight_recorder.record(line, "job taken", job_names.label(job))
     return dict(job)
 
@@ -255,14 +271,14 @@ def _urgent(job: dict) -> bool:
     return job.get("state") in (FAILED, BLOCKED) or bool(job.get("needs_you"))
 
 
-def undelivered(line: str | None) -> list[dict]:
+def undelivered(line: str | None, who: str | None = None) -> list[dict]:
     """Finished jobs the person hasn't been told about: trouble first, then in
     the order they were asked for."""
-    done = [j for j in jobs(line) if j.get("state") in ENDED and not j.get("delivered")]
+    done = [j for j in jobs(line, who) if j.get("state") in ENDED and not j.get("delivered")]
     return sorted(done, key=lambda j: (not _urgent(j), float(j.get("asked_at") or 0)))
 
 
-def take(line: str | None, job_id: str) -> dict | None:
+def take(line: str | None, job_id: str, who: str | None = None) -> dict | None:
     """Claims one finished job for telling. Whoever claims it first tells it;
     anyone else gets None."""
     got = {}
@@ -271,14 +287,14 @@ def take(line: str | None, job_id: str) -> dict | None:
         if j.get("state") in ENDED and not j.get("delivered"):
             j["delivered"] = True
             got["it"] = True
-    saved = update(line, job_id, change)
+    saved = update(line, job_id, change, who)
     return saved if got else None
 
 
-def put_back(line: str | None, job_id: str) -> None:
+def put_back(line: str | None, job_id: str, who: str | None = None) -> None:
     """It was claimed but never told: it waits to be told again."""
     with contextlib.suppress(Refused, OSError):
-        _set(line, job_id, delivered=False)
+        _set(line, job_id, who, delivered=False)
 
 
 def _clock(ts) -> str:
@@ -458,15 +474,15 @@ def _stopped_partway(job: dict, now: float) -> None:
                          "It was stopped partway twice, so it wasn't started again.")
 
 
-def recover(now: float | None = None, lines=None) -> list[dict]:
+def recover(now: float | None = None, lines=None, who: str | None = None) -> list[dict]:
     """Every job left running by a runner that's gone (a restart, a crash).
     Returns the jobs it changed."""
     now = time.time() if now is None else now
     out = []
     for line in household.load().lines if lines is None else lines:
-        for j in jobs(line):
+        for j in jobs(line, who):
             if j.get("state") == RUNNING:
-                saved = update(line, j["id"], lambda job: _stopped_partway(job, now))
+                saved = update(line, j["id"], lambda job: _stopped_partway(job, now), who)
                 if saved:
                     out.append(saved)
                     flight_recorder.record(line, "job left running", f"{job_names.label(saved)}: {saved['state']}")
@@ -474,19 +490,48 @@ def recover(now: float | None = None, lines=None) -> list[dict]:
 
 
 def prune(now: float | None = None) -> int:
-    """Forgets jobs that ended and were told about over a month ago."""
+    """Forgets jobs that ended and were told about over a month ago, whoever
+    on the line they were for."""
     now = time.time() if now is None else now
     gone = 0
     for line in household.load().lines:
-        if not _folder(line).is_dir():
-            continue
-        with _held(line):
-            for j in jobs(line):
-                if j.get("state") in ENDED and j.get("delivered") and now - float(j.get("ended_at") or now) \
-                        > KEPT_DAYS * 86400:
-                    _path(line, j["id"]).unlink(missing_ok=True)
-                    gone += 1
+        for who in household.kept_bindings(line):
+            if not _folder(line, who).is_dir():
+                continue
+            with _held(line, who):
+                for j in jobs(line, who):
+                    if j.get("state") in ENDED and j.get("delivered") and now - float(j.get("ended_at") or now) \
+                            > KEPT_DAYS * 86400:
+                        _path(line, j["id"], who).unlink(missing_ok=True)
+                        gone += 1
     return gone
+
+
+def left_behind(line: str | None, now: float | None = None) -> list[dict]:
+    """Open jobs of somebody who no longer has this line. They won't run on
+    it now, so they end, kept for that person (told only if the line comes back
+    to them) and never told to whoever has it. Nothing is done while the
+    household file can't be used. The jobs it ended."""
+    if household.load().problem:
+        return []
+    now = time.time() if now is None else now
+    current, out = household.binding(line), []
+
+    def end(j):
+        if j.get("state") in (WAITING, PAUSED, RUNNING):
+            j.update(state=FAILED, ended_at=now, delivered=False, needs_you=bool(j.get("first_write_at")),
+                     error="The line went to someone else before it finished, so it was stopped.")
+    for who in household.kept_bindings(line):
+        if who == current:
+            continue
+        for j in jobs(line, who):
+            if j.get("state") in (WAITING, PAUSED, RUNNING):
+                saved = update(line, j["id"], end, who)
+                if saved:
+                    out.append(saved)
+    if out:
+        log(f"[jobs] {len(out)} job(s) of someone who no longer has a line were stopped and kept for them")
+    return out
 
 
 def _say(line: str | None, text: str) -> None:
@@ -565,29 +610,31 @@ class Runner:
         house = await asyncio.to_thread(household.load)
         waiting, paused = [], []
         for line in house.lines:
-            mine = await asyncio.to_thread(jobs, line)
+            await asyncio.to_thread(left_behind, line, now)
+            who = await asyncio.to_thread(household.binding, line)
+            mine = await asyncio.to_thread(jobs, line, who)
             if any(j.get("state") == RUNNING for j in mine):
-                await asyncio.to_thread(recover, now, [line])
-                mine = await asyncio.to_thread(jobs, line)
+                await asyncio.to_thread(recover, now, [line], who)
+                mine = await asyncio.to_thread(jobs, line, who)
             for j in mine:
                 if j.get("state") == PAUSED:
                     if float(j.get("paused_until") or 0) > now:
                         paused.append(j)
                         continue
                     j = await asyncio.to_thread(update, line, j["id"], lambda job: job.update(
-                        state=WAITING, paused_until=None) if job.get("state") == PAUSED else None) or {}
+                        state=WAITING, paused_until=None) if job.get("state") == PAUSED else None, who) or {}
                 if j.get("state") == WAITING:
-                    waiting.append((line, j))
+                    waiting.append((line, j, who))
         if paused:
             return "paused"                   # the plan's limit is the whole plan's: nothing else starts
         if not waiting:
             return "idle"
-        line, job = min(waiting, key=lambda lj: (float(lj[1].get("asked_at") or 0), lj[1]["id"]))
+        line, job, who = min(waiting, key=lambda lj: (float(lj[1].get("asked_at") or 0), lj[1]["id"]))
         if not await asyncio.to_thread(household.may, line, "jobs"):
             await asyncio.to_thread(update, line, job["id"], lambda j: j.update(
                 state=FAILED, ended_at=now, delivered=False,
                 error="This line no longer has background jobs, so it didn't start.") if j.get("state") == WAITING
-                else None)
+                else None, who)
             return "dropped"
         if not job.get("said_now_at") and await asyncio.to_thread(household.is_quiet):
             return "quiet"
@@ -601,7 +648,7 @@ class Runner:
                 await self._notice(line, "plan:" + str(standing.get("level")),
                                    await asyncio.to_thread(usage_gate.to_tell, standing, now))
             return "held"
-        return await self._run(line, job["id"])
+        return await self._run(line, job["id"], who)
 
     def _servers(self, line) -> dict:
         try:
@@ -619,7 +666,11 @@ class Runner:
         from assistant import brain
         return brain.Brain(line, aloud=False, **how)
 
-    async def _run(self, line, jid: str) -> str:
+    async def _run(self, line, jid: str, who: str | None = None) -> str:
+        """Runs one job. `who` is the person whose job it is: everything about
+        it is kept with them, and if the line changes hands while it runs, it
+        ends quietly in their records and nobody else is told."""
+        who = who or await asyncio.to_thread(household.binding, line)
         started = {}
 
         def start(j):
@@ -627,7 +678,7 @@ class Runner:
                 return
             started["now_at"] = j.get("said_now_at")
             j.update(state=RUNNING, started_at=time.time(), runs=j.get("runs", 0) + 1, error="", said_now_at=None)
-        job = await asyncio.to_thread(update, line, jid, start)
+        job = await asyncio.to_thread(update, line, jid, start, who)
         if job is None or job.get("state") != RUNNING or not started:
             return "idle"
         name = job_names.label(job)
@@ -640,7 +691,7 @@ class Runner:
             if getattr(brain, "helpers", None):
                 brain.helpers.said_now_at = started["now_at"]       # its helpers, for this run only
             await brain.start()
-            result = await self._through(line, jid, brain, job, watch)
+            result = await self._through(line, jid, brain, job, watch, who)
         except Exception as e:
             log(f"[jobs] {name} broke ({type(e).__name__})")
             result = {"state": FAILED, "error": f"It couldn't run ({type(e).__name__})."}
@@ -651,9 +702,12 @@ class Runner:
                     await brain.stop()
         if result["state"] != PAUSED:
             result.setdefault("ended_at", time.time())
-        saved = await asyncio.to_thread(update, line, jid, lambda j: self._ended(j, result, watch.wrote_at))
+        saved = await asyncio.to_thread(update, line, jid, lambda j: self._ended(j, result, watch.wrote_at), who)
         if saved is None:
             return result["state"]
+        if await asyncio.to_thread(household.binding, line) != who:
+            log("[jobs] a job's line changed hands while it ran; it's kept for whoever asked, and nobody is told")
+            return saved["state"]
         flight_recorder.record(line, "job " + {DONE: "finished", BLOCKED: "stopped short", FAILED: "didn't finish",
                                                CANCELLED: "stopped as asked", PAUSED: "paused"}[saved["state"]],
                                name, alert=saved["state"] == FAILED)
@@ -681,7 +735,7 @@ class Runner:
             result["needs_you"] = True
         j.update({"delivered": False, **result})
 
-    async def _through(self, line, jid, brain, job, watch) -> dict:
+    async def _through(self, line, jid, brain, job, watch, who=None) -> dict:
         """Runs the job's one turn, watching for a cancel and the time limit,
         and saving the moment it first changes something."""
         sentences: list[str] = []
@@ -698,10 +752,10 @@ class Runner:
                 if watch.wrote_at and not saved_write:
                     saved_write = True
                     await asyncio.to_thread(update, line, jid, lambda j: j.update(
-                        first_write_at=j.get("first_write_at") or watch.wrote_at))
+                        first_write_at=j.get("first_write_at") or watch.wrote_at), who)
                 if task.done():
                     break
-                now_job = await asyncio.to_thread(get, line, jid)
+                now_job = await asyncio.to_thread(get, line, jid, who)
                 if now_job is None or now_job.get("cancel_asked"):
                     stopped = "cancel"
                 elif time.monotonic() - started > MOST_RUN_S:
@@ -717,11 +771,11 @@ class Runner:
                     await task
         if not stopped and task.exception():
             raise task.exception()
-        said = watch.last_words() or " ".join(sentences).strip()
+        said = secret_shapes.cut(watch.last_words() or " ".join(sentences).strip(), RESULT_MAX)
         if stopped == "cancel":
-            return {"state": CANCELLED, "result": said[:RESULT_MAX]}
+            return {"state": CANCELLED, "result": said}
         if stopped == "time":
-            return {"state": FAILED, "result": said[:RESULT_MAX],
+            return {"state": FAILED, "result": said,
                     "error": f"It was still going after {MOST_RUN_S // 3600} hours, so it was stopped."}
         err = getattr(brain, "error", None)
         if err and err.get("kind") == "limit":
@@ -731,11 +785,11 @@ class Runner:
         if err:
             what = ("Claude Code isn't signed in, so it couldn't run. Sign in again in Claude Code."
                     if err.get("kind") == "sign-in" else f"It stopped partway ({err.get('kind')}).")
-            return {"state": FAILED, "result": said[:RESULT_MAX], "error": what}
+            return {"state": FAILED, "result": said, "error": what}
         why = blocked_reason(said, watch.tools_ok, watch.refused)
         if why:
-            return {"state": BLOCKED, "result": said[:RESULT_MAX], "error": f"It stopped short: {why}."}
-        return {"state": DONE, "result": said[:RESULT_MAX], "error": ""}
+            return {"state": BLOCKED, "result": said, "error": f"It stopped short: {why}."}
+        return {"state": DONE, "result": said, "error": ""}
 
 
 # ---- from the command line ------------------------------------------------------------------------------

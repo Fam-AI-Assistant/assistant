@@ -11,6 +11,10 @@ on a line that has jobs.
 Its conversation lasts the day: the session is saved in the line's own folder
 with the date, so a restart picks the same conversation up again, and a new
 day starts fresh (with the last couple of hours carried in, as brain.py does).
+It's that person's conversation, not the line's: when the line is handed to
+someone else, or their tier changes, the desk starts over for whoever has it
+now, with only their tools, and the last person's conversation, jobs and
+notices stay in their own folder (household.folder).
 
 Some things are decided in code from the person's own words on their own
 line, never by the model:
@@ -73,27 +77,31 @@ def instruction(line: str | None) -> str:
 
 # ---- the day's conversation ----------------------------------------------------------------------
 
-def _state_file(line: str | None):
-    return household.folder(line) / "desk.json"
+def _state_file(line: str | None, bound: str | None = None):
+    return household.folder(line, bound) / "desk.json"
 
 
 def today(now: float | None = None) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(time.time() if now is None else now))
 
 
-def todays_session(line: str | None, now: float | None = None) -> str | None:
-    """Today's conversation on this line, to carry on with; None on a new day."""
-    got = json_state.read(_state_file(line), {})
-    if not isinstance(got, dict) or got.get("day") != today(now):
+def todays_session(line: str | None, now: float | None = None, bound: str | None = None) -> str | None:
+    """Today's conversation on this line with whoever has it now (`bound`,
+    household.binding), to carry on with; None on a new day or a new person."""
+    bound = bound or household.binding(line)
+    got = json_state.read(_state_file(line, bound), {})
+    if not isinstance(got, dict) or got.get("day") != today(now) or got.get("who") != bound:
         return None
     sid = got.get("session")
     return sid if isinstance(sid, str) and _SID.fullmatch(sid) else None
 
 
-def _keep(line: str | None, session: str | None) -> None:
+def _keep(line: str | None, session: str | None, bound: str) -> None:
+    """Kept with the person the conversation was had with, whoever has the line
+    by the time it's written."""
     if session and _SID.fullmatch(session):
         try:
-            json_state.write(_state_file(line), {"day": today(), "session": session})
+            json_state.write(_state_file(line, bound), {"day": today(), "session": session, "who": bound})
         except OSError as e:
             log(f"[desk] today's conversation wasn't saved ({type(e).__name__})")
 
@@ -179,7 +187,9 @@ class Desk:
         self._servers.pop("desk", None)       # only ever the desk's own, made below
         self.brain: brain_mod.Brain | None = None
         self.day = ""
+        self.bound = ""                       # whose conversation it is (household.binding)
         self.told: list[str] = []             # jobs the last tell_results claimed
+        self.told_to = ""                     # ...from whose records
 
     def _turn(self) -> tuple[str, str]:
         guard = self.brain.guard if self.brain else None
@@ -190,13 +200,14 @@ class Desk:
         if household.may(self.line, "jobs"):
             servers["desk"] = desk_tools.server(self.line, self._turn, self.wake)
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud, model=CFG["model"],
-                               resume=resume, told=instruction(self.line), desk=True)
+                               resume=resume, told=instruction(self.line), desk=True, bound=self.bound)
 
     async def start(self) -> None:
         if self.brain:
             await self.brain.stop()
         self.day = today()
-        self.brain = self._make(todays_session(self.line))
+        self.bound = household.binding(self.line)
+        self.brain = self._make(todays_session(self.line, bound=self.bound))
         await self.brain.start()
 
     async def stop(self) -> None:
@@ -204,8 +215,9 @@ class Desk:
             await self.brain.stop()
 
     async def _ready(self) -> None:
-        if not self.brain or self.day != today():
-            await self.start()                # a new day, a new conversation
+        now = await asyncio.to_thread(household.binding, self.line)
+        if not self.brain or self.day != today() or self.bound != now:
+            await self.start()                # a new day, or someone else's line now: a new conversation
 
     def _front(self, words: str, says_now: bool) -> str:
         """The program's note in front of a turn, decided from their own words."""
@@ -223,8 +235,8 @@ class Desk:
 
     def _after(self, words: str, since: float) -> None:
         """Run it now, said in a turn that handed nothing off, is for the next waiting job."""
-        handed = any(j.get("asked_at", 0) >= since and j.get("asked") == words.strip()[:deferred.WORDS_MAX]
-                     for j in deferred.jobs(self.line))
+        asked = deferred.kept_words(words)    # as a job keeps them
+        handed = any(j.get("asked_at", 0) >= since and j.get("asked") == asked for j in deferred.jobs(self.line))
         if not handed and deferred.run_now(self.line, words) and self.wake:
             self.wake()
 
@@ -242,25 +254,30 @@ class Desk:
         finally:
             if says_now:
                 await asyncio.to_thread(self._after, words, since)
-            await asyncio.to_thread(_keep, self.line, self.brain.session)
+            await asyncio.to_thread(_keep, self.line, self.brain.session, self.brain.bound)
 
-    def _claim(self) -> list[dict]:
-        return [j for j in (deferred.take(self.line, j["id"]) for j in deferred.undelivered(self.line)) if j]
+    def _claim(self, bound: str) -> list[dict]:
+        return [j for j in (deferred.take(self.line, j["id"], who=bound)
+                            for j in deferred.undelivered(self.line, who=bound)) if j]
 
     async def tell_results(self) -> str:
         """What to say about the line's finished jobs, or "" if none. Each one
         is claimed here, so it's told once; if it never got said, `not_told()`
-        puts it back."""
-        claimed = await asyncio.to_thread(self._claim)
+        puts it back. Only the person who asked for a job is told it."""
+        self.told_to = await asyncio.to_thread(household.binding, self.line)   # whoever has the line now
+        claimed = await asyncio.to_thread(self._claim, self.told_to)
         self.told = [j["id"] for j in claimed]
         if not claimed:
             return ""
         words, why = "", ""
         try:
             await self._ready()
+            if self.bound != self.told_to:    # the line changed hands just now: theirs stay theirs
+                await asyncio.to_thread(self.not_told)
+                return ""
             words = " ".join([s async for s in self.brain.ask(results_text(claimed), own_words="",
                                                               outside="a background job's report")]).strip()
-            await asyncio.to_thread(_keep, self.line, self.brain.session)
+            await asyncio.to_thread(_keep, self.line, self.brain.session, self.brain.bound)
             why = ("it didn't answer" if self.brain.error else "") or (
                 spoken_problem(words, len(claimed)) if self.aloud else "" if words else "there are no words")
         except asyncio.CancelledError:
@@ -276,5 +293,5 @@ class Desk:
     def not_told(self) -> None:
         """The words from tell_results never reached anyone."""
         for job_id in self.told:
-            deferred.put_back(self.line, job_id)
+            deferred.put_back(self.line, job_id, who=self.told_to or None)
         self.told = []

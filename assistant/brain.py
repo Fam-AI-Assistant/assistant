@@ -182,14 +182,18 @@ def trouble(msg) -> dict | None:
 
 # ---- picking a conversation up again ------------------------------------------------------------------
 
-def _session_file(line):
-    return household.folder(line) / "session.json"
+def _session_file(line, bound: str | None = None):
+    return household.folder(line, bound) / "session.json"
 
 
-def last_session(line: str) -> str | None:
-    """This line's last conversation, to carry on with."""
-    got = json_state.read(_session_file(line), {})
-    sid = got.get("session") if isinstance(got, dict) else None
+def last_session(line: str, bound: str | None = None) -> str | None:
+    """This line's last conversation, to carry on with, if it was with whoever
+    has the line now (`bound`, household.binding)."""
+    bound = bound or household.binding(line)
+    got = json_state.read(_session_file(line, bound), {})
+    if not isinstance(got, dict) or got.get("who") != bound:
+        return None
+    sid = got.get("session")
     return sid if isinstance(sid, str) and re.fullmatch(r"[0-9a-f-]{36}", sid) else None
 
 
@@ -216,12 +220,16 @@ def before_turn(session: str | None, prompt: str | None) -> str | None:
 
 class Brain:
     def __init__(self, line: str, *, servers: dict | None = None, ask=None, job: bool = False, aloud: bool = True,
-                 model: str = "", effort: str = "", resume: str | None = None, told: str = "", desk: bool = False):
+                 model: str = "", effort: str = "", resume: str | None = None, told: str = "", desk: bool = False,
+                 bound: str | None = None):
         """`servers` are this program's own tools, by their name in
         lockdown.SERVERS. `ask(question)` puts a question to the person and
         gives back what they said. `told` is anything more to know at the start.
-        `desk` is the front desk's conversation: never the shell or files."""
+        `desk` is the front desk's conversation: never the shell or files.
+        `bound` is whose line it was when `resume` was read (household.binding);
+        a conversation is only ever carried on with the person it was had with."""
         self.line, self.job, self.desk = line, job, desk and not job
+        self.bound = bound or household.binding(line)
         # Full names on purpose: a short one can quietly mean an older model.
         self.model, self.effort = model or CFG["model"], effort or CFG["effort"]
         self.guard = web_guard.TurnGuard(line, job)
@@ -251,6 +259,7 @@ class Brain:
         self._unchecked = False               # a cut copy is only checked when it's first used
         self._unfinished = False              # something may still be coming from the turn before
         self._prompt: str | None = None       # this turn's own id
+        self._copied: str | None = None
         self.session: str | None = None
         self.started_as = ""                  # "fresh", "resumed", "cut" or "copy"
         self.error: dict | None = None        # why the last turn didn't end well
@@ -365,9 +374,34 @@ class Brain:
         on anybody else's line it never comes out."""
         return self._hide.sub("a private address", sentence) if self._hide else sentence
 
+    def _forget(self, now: str) -> None:
+        """The line has someone else now, or their tier changed: what this
+        conversation was is theirs no longer. Nothing of it is carried on (it
+        stays in its own folder), and only the tools the line has now are kept."""
+        log(f"[brain] {self.line} has someone else now; it starts a new conversation")
+        self.bound = now
+        self._resume = self._cut = self._copied = self.session = None
+        self._unfinished = self.catch_up = False
+        if CFG["resume_last_session"] and not self.job:
+            self._resume = last_session(self.line, now)     # theirs, if they had one: a line coming back
+        self.guard = web_guard.TurnGuard(self.line, self.job)
+        self._servers = {name: server for name, server in self._servers.items()
+                         if (known := lockdown.SERVERS.get(name)) and household.may(self.line, known.feature)}
+
+    async def _still_theirs(self) -> None:
+        """Before anything is said on an open conversation: if the line changed
+        hands since it began, it's let go and the next start is a new one."""
+        now = await asyncio.to_thread(household.binding, self.line)
+        if now != self.bound:
+            await self.stop()
+            self._forget(now)
+
     async def start(self) -> None:
         """Opens the conversation: the old one if there's one to carry on and it
         will, else a new one."""
+        now = household.binding(self.line)
+        if now != self.bound:
+            self._forget(now)
         if not CFG["cli_path"] or not os.path.exists(CFG["cli_path"]):
             raise NoBrain("Claude Code isn't installed on this Mac, or the settings point to the wrong place")
         for name in NOT_THE_PLAN:
@@ -504,7 +538,7 @@ class Brain:
         self._unfinished = False
         if CFG["resume_last_session"] and not self.job and self.session:
             with contextlib.suppress(OSError):
-                json_state.write(_session_file(self.line), {"session": self.session})
+                json_state.write(_session_file(self.line, self.bound), {"session": self.session, "who": self.bound})
 
     async def command(self, text: str, timeout: float = 90, stop=None) -> str | None:
         """One of Claude Code's own commands, like /effort. What it said, or None
@@ -520,6 +554,7 @@ class Brain:
     async def _command(self, text: str, timeout: float = 90, stop=None, kind: str = "command") -> str | None:
         if not _COMMAND.fullmatch(text):      # it goes in bare, so nothing anybody said can be in it
             raise ValueError("not one of Claude Code's commands")
+        await self._still_theirs()
         if not self._client:
             await self.start()
         self._prompt = None
@@ -572,8 +607,11 @@ class Brain:
         if not self._may_hide():
             return "busy"
         before = self.meter.size
-        self._hidden = True
+        self._hidden = True                   # before anything waits, so no turn can start under it
         try:
+            await self._still_theirs()
+            if not self._client:              # someone else's line now: nothing of the old one to compact
+                return "error"
             said = await self._command("/compact", timeout, lambda: self.wanted or bool(stop and stop()), "compact")
         except Exception as e:
             log(f"[brain] compacting broke off ({type(e).__name__})")
@@ -607,6 +645,7 @@ class Brain:
             return "busy"
         self._hidden = True
         try:
+            await self._still_theirs()
             if not self._client:
                 await self.start()
             self._prompt = str(uuid.uuid4())
@@ -639,6 +678,7 @@ class Brain:
         await self._wait_for_hidden()
         self._busy += 1
         try:
+            await self._still_theirs()
             await (self.reset() if self._client else self.start())
             self.error = self.limit_ends = None
             self.meter.turn("job" if self.job else "ask")

@@ -128,14 +128,16 @@ def rows(lines=None, days: float | None = None, now: float | None = None) -> lis
     """Every line's records (or these lines'), oldest first, each with its "line"."""
     now = time.time() if now is None else now
     try:
-        names = sorted(p.name for p in (private_logs.HOME / "lines").iterdir()) if lines is None else list(lines)
+        names = sorted(p.name for p in private_logs.records().iterdir()) if lines is None else list(lines)
     except OSError:
         names = []
     found = []
     for name in names:
-        for r in json_state.read_log(path(name)):
-            if days is None or now - r["at"] <= days * 86400:
-                found.append({**r, "line": name})
+        # Each person who has had the line keeps their own folder in it; the plan counts them all.
+        for f in sorted(household.folder(name).parent.glob("*/usage.jsonl")):
+            for r in json_state.read_log(f):
+                if days is None or now - r["at"] <= days * 86400:
+                    found.append({**r, "line": name})
     return sorted(found, key=lambda r: r["at"])
 
 

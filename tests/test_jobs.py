@@ -12,11 +12,12 @@ import unittest
 from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
-from tests.test_brain import Claude, Conversation, done, words
+from tests.test_brain import SID as brain_SID, Claude, Conversation, done, words
 from tests.test_walls import HOUSE, OWNER, Case
 
 from claude_agent_sdk import AssistantMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 
+from assistant import brain as brain_mod
 from assistant import (
     config, deferred, desk, desk_tools, flight_recorder, hooks, household as hh, job_names, json_state, lockdown,
     notice_memory, private_logs, usage_gate)
@@ -289,7 +290,7 @@ class FakeBrain:
             yield s
 
 
-class Running(Case, unittest.IsolatedAsyncioTestCase):
+class RunnerCase(Case, unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         super().setUp()
         self.script, self.brains, self.finished, self.told = {}, [], [], []
@@ -309,6 +310,8 @@ class Running(Case, unittest.IsolatedAsyncioTestCase):
         self.runner = deferred.Runner(make_brain=make, done=self.finished.append, tell=tell,
                                       servers=lambda line: {"search": "S", "desk": "D"})
 
+
+class Running(RunnerCase):
     async def test_nothing_to_do(self):
         self.assertEqual(await self.runner.step(), "idle")
 
@@ -612,7 +615,7 @@ class JobsAndTheDeskInTheConversation(Conversation):
             self.assertEqual(await self.call(free, "Bash", command="ls"), lockdown.DESK)
 
 
-class Desk(Conversation):
+class DeskCase(Conversation):
     def setUp(self):
         super().setUp()
         p = mock.patch.object(usage_gate, "assess", return_value=dict(OK))
@@ -632,6 +635,8 @@ class Desk(Conversation):
         Claude.script = list(script)
         return [s async for s in d.ask(text, **kw)]
 
+
+class Desk(DeskCase):
     def test_what_its_told(self):
         self.assertIn("call dispatch", desk.instruction(OWNER))
         self.assertIn("aren't on this line", desk.instruction("mac"))
@@ -799,6 +804,283 @@ class Lists(Case):
         self.assertIn("Bash", lockdown.builtins(OWNER))
         # Searching the web needs no yes anywhere (brain._permit lets it through first), so it isn't the job list's.
         self.assertEqual(hooks.job_allows("WebSearch", {}), False)
+
+
+
+# ---- a line handed to somebody else, and what's kept --------------------------------------------------
+
+def handed(line, person):
+    """The household with this line given to someone else."""
+    d = copy.deepcopy(HOUSE)
+    d["lines"][line]["person"] = person
+    hh.save(d)
+
+
+class AHandedOnLine(Case):
+    """The owner's phone given to a child keeps none of the owner's conversation."""
+
+    def fill(self):
+        from assistant import transcript
+        transcript.append(OWNER, False, "what's on my calendar for the dentist")
+        transcript.append(OWNER, True, "The dentist is at nine on Tuesday.")
+        json_state.write(hh.folder(OWNER) / "desk.json", {"day": desk.today(), "session": SESSION,
+                                                          "who": hh.binding(OWNER)})
+        notice_memory.claim(OWNER, "held:a", "Gutter quotes is waiting")
+        return add()
+
+    def test_nothing_of_the_last_persons_carries_over(self):
+        from assistant import transcript
+        job = self.fill()
+        self.assertEqual(desk.todays_session(OWNER), SESSION)
+        handed(OWNER, "robin")
+        self.assertEqual(hh.binding(OWNER), "robin.kid")
+        self.assertEqual(transcript.recent(OWNER), [])
+        self.assertEqual(transcript.catch_up(OWNER), "")
+        self.assertIsNone(desk.todays_session(OWNER))
+        self.assertEqual(deferred.jobs(OWNER), [])
+        self.assertIsNone(deferred.get(OWNER, job["id"]))
+        self.assertEqual(deferred.undelivered(OWNER), [])
+        self.assertEqual(notice_memory.told_lately(OWNER), "")
+        self.assertEqual(deferred.context(OWNER), "")
+        handed(OWNER, "sam")                  # kept apart, not thrown away: it's theirs again when it's theirs
+        self.assertEqual(len(transcript.recent(OWNER)), 2)
+        self.assertEqual(deferred.get(OWNER, job["id"])["id"], job["id"])
+
+    def test_a_new_tier_for_the_same_person_starts_over_too(self):
+        from assistant import transcript
+        transcript.append("alex-phone", False, "what's for dinner")
+        d = copy.deepcopy(HOUSE)
+        d["people"]["alex"]["tier"] = "kid"
+        hh.save(d)
+        self.assertEqual(transcript.recent("alex-phone"), [])
+
+    def test_a_saved_conversation_says_whose_it_is(self):
+        json_state.write(hh.folder(OWNER) / "desk.json", {"day": desk.today(), "session": SESSION})
+        self.assertIsNone(desk.todays_session(OWNER))               # nobody's: not carried on
+        json_state.write(hh.folder(OWNER) / "desk.json", {"day": desk.today(), "session": SESSION,
+                                                          "who": "robin.kid"})
+        self.assertIsNone(desk.todays_session(OWNER))
+        json_state.write(hh.folder(OWNER) / "session.json", {"session": SESSION, "who": "robin.kid"})
+        from assistant import brain
+        self.assertIsNone(brain.last_session(OWNER))
+        json_state.write(hh.folder(OWNER) / "session.json", {"session": SESSION, "who": hh.binding(OWNER)})
+        self.assertEqual(brain.last_session(OWNER), SESSION)
+
+    def test_every_line_and_person_has_its_own_folder(self):
+        folders = {hh.folder(line) for line in ("mac", OWNER, "alex-phone", "robin-tablet", "jo-phone")}
+        self.assertEqual(len(folders), 5)
+        self.assertEqual(hh.binding("mac"), "shared")
+        self.assertEqual(hh.binding("nobody"), "nobody")
+        self.assertEqual(hh.folder("../x").parent.name, "_nobody")
+        hh.path().write_text("{oops")         # a broken file: nobody's records are opened
+        self.assertEqual(hh.binding(OWNER), "nobody")
+
+    def test_usage_still_counts_every_holder(self):
+        from assistant import usage_log
+        json_state.append_log(usage_log.path(OWNER), {"kind": "ask"}, 30)
+        handed(OWNER, "robin")
+        json_state.append_log(usage_log.path(OWNER), {"kind": "ask"}, 30)
+        self.assertEqual(usage_log.summary(lines=[OWNER])[OWNER]["asks"], 2)
+        self.assertEqual(usage_log.summary()[OWNER]["asks"], 2)
+
+
+SESSION = "99999999-8888-7777-6666-555555555555"
+
+
+class AHandedOnLineMidConversation(DeskCase):
+    async def test_the_desk_starts_over_for_the_new_person(self):
+        d = await self.desk()
+        await self.say(d, "hello", [words("Hi. "), done()])
+        self.assertIn("desk", Claude.made[-1].options.mcp_servers)
+        before = len(Claude.made)
+        handed(OWNER, "robin")
+        await self.say(d, "hi, it's me now", [words("Hi. "), done()])
+        self.assertEqual(len(Claude.made), before + 1)                  # a new conversation
+        now = Claude.made[-1]
+        self.assertIsNone(now.options.resume)
+        self.assertNotIn("desk", now.options.mcp_servers)               # and the kid's own tools
+        self.assertNotIn("dispatch", now.options.system_prompt["append"])
+        self.assertFalse(Claude.made[before - 1].open)                  # the owner's was let go
+
+    async def test_the_conversation_itself_starts_over(self):
+        from assistant import transcript
+        transcript.append(OWNER, False, "what time is the dentist")
+        b = brain_mod.Brain(OWNER)
+        await b.start()
+        Claude.script = [[words("Hi. "), done()]]
+        [s async for s in b.ask("hello")]
+        self.assertTrue(b.session)
+        before = len(Claude.made)
+        handed(OWNER, "robin")
+        Claude.script = [[words("Hi. "), done()]]
+        [s async for s in b.ask("hello again")]
+        self.assertEqual(len(Claude.made), before + 1)
+        self.assertIsNone(Claude.made[-1].options.resume)
+        self.assertNotIn("dentist", Claude.made[-1].said[-1]["message"]["content"])
+
+    async def test_results_are_only_told_to_whoever_asked(self):
+        job = add()
+        deferred._set(OWNER, job["id"], state=deferred.DONE, ended_at=time.time(), result="Your mail is sorted.")
+        handed(OWNER, "robin")
+        d = await self.desk()
+        self.assertEqual(await d.tell_results(), "")
+
+
+# ---- nothing that looks like a password is kept -----------------------------------------------------
+
+PASS = "made-up-pass-9"
+
+
+class NothingSecretIsKept(Case):
+    def kept(self):
+        return "".join(p.read_text() for p in private_logs.HOME.rglob("*") if p.is_file())
+
+    def test_a_job_keeps_no_password(self):
+        from assistant import transcript
+        transcript.append(OWNER, False, f"the wifi password: {PASS}")
+        job = add(f"Sign in to the router with password: {PASS} and check it", asked=f"use password: {PASS}",
+                  context=f"They: password: {PASS}")
+        self.assertNotIn(PASS, self.kept())
+        self.assertNotIn(PASS, repr(job))
+        self.assertIn("[redacted]", deferred.get(OWNER, job["id"])["brief"])
+        with self.assertRaises(deferred.Refused):                       # still the same job, once it's blanked
+            add(f"Sign in to the router with password: {PASS} and check it", asked="again")
+
+    def test_a_result_and_what_hears_it_keep_none(self):
+        job = add()
+        saved = deferred._set(OWNER, job["id"], state=deferred.DONE, result=f"Done. The new password: {PASS}")
+        self.assertNotIn(PASS, repr(saved))
+        self.assertNotIn(PASS, self.kept())
+
+    def test_notices_keep_none(self):
+        notice_memory.claim(OWNER, "k", f"The code changed, password: {PASS}")
+        notice_memory.answer(OWNER, f"that's fine, password: {PASS}")
+        self.assertNotIn(PASS, self.kept())
+
+    def test_anything_kept_for_a_line_goes_through_the_same_blanking(self):
+        json_state.write(hh.folder(OWNER) / "anything.json", {"a": [{"b": f"token: {PASS}"}], "n": 3})
+        json_state.append_log(hh.folder(OWNER) / "anything.jsonl", {"t": f"password: {PASS}"}, 30)
+        self.assertNotIn(PASS, self.kept())
+        self.assertEqual(json_state.read(hh.folder(OWNER) / "anything.json", {})["n"], 3)
+        json_state.write(private_logs.HOME / "settings-like.json", {"key_name": "kept as it is"})
+        self.assertEqual(json_state.read(private_logs.HOME / "settings-like.json", {})["key_name"], "kept as it is")
+
+
+class NothingSecretIsKeptByTheRunner(RunnerCase):
+    async def test_the_report_is_kept_blanked(self):
+        add()
+        self.script["say"] = [f"Done. The router password: {PASS}"]
+        await self.runner.step()
+        self.assertNotIn(PASS, self.finished[0]["result"])              # what hears it, too
+        self.assertNotIn(PASS, "".join(p.read_text() for p in private_logs.HOME.rglob("*") if p.is_file()))
+
+
+class NothingSecretIsKeptAtTheDesk(DeskCase):
+    async def test_run_it_now_still_finds_its_own_job(self):
+        older = add("Plan the garden", name="Garden plan")
+        d = await self.desk()
+        Claude.script = [[words("On it. "), done()]]
+        async for _ in d.ask(f"sign in with password: {PASS} and run it now"):
+            desk_tools.dispatch(OWNER, d._turn, {"brief": "Sign in to the router", "name": "Router"})
+        self.assertTrue(deferred.find(OWNER, "router")["said_now_at"])
+        self.assertIsNone(deferred.get(OWNER, older["id"])["said_now_at"])
+
+
+
+class AHandedOnLineAfterwards(RunnerCase):
+    """What the reader found: jobs and records the last person left behind."""
+
+    async def test_their_waiting_jobs_stop_and_stay_theirs(self):
+        job = add()
+        handed(OWNER, "robin")
+        self.assertEqual(await self.runner.step(), "idle")
+        self.assertEqual(self.brains, [])                               # it never ran on the kid's line
+        self.assertEqual(self.finished, [])                             # and nobody was told
+        kept = deferred.get(OWNER, job["id"], who="sam.owner")
+        self.assertEqual((kept["state"], kept["delivered"]), (deferred.FAILED, False))
+        handed(OWNER, "sam")
+        self.assertEqual([j["id"] for j in deferred.undelivered(OWNER)], [job["id"]])
+
+    async def test_a_broken_file_stops_nobodys_jobs(self):
+        job = add()
+        hh.path().write_text("{oops")
+        self.assertEqual(deferred.left_behind(OWNER), [])
+        hh.save(HOUSE)
+        self.assertEqual(deferred.get(OWNER, job["id"])["state"], deferred.WAITING)
+
+    async def test_handed_on_mid_job_is_kept_for_whoever_asked(self):
+        job = add()
+        self.script["say"] = ["Done."]
+        made = self.runner.make_brain
+
+        def moved(line, **how):
+            handed(OWNER, "robin")            # while it's running
+            return made(line, **how)
+        self.runner.make_brain = moved
+        await self.runner.step()
+        self.assertEqual(self.finished, [])
+        self.assertEqual(deferred.get(OWNER, job["id"], who="sam.owner")["state"], deferred.DONE)
+        self.assertEqual(deferred.jobs(OWNER), [])
+
+    def test_the_last_persons_records_are_kept_no_longer_than_the_conversation(self):
+        from assistant import transcript
+        transcript.append(OWNER, False, "what's on my calendar")
+        notice_memory.claim(OWNER, "k", "something")
+        handed(OWNER, "robin")
+        transcript.append(OWNER, False, "can I have a snack")
+        old = hh.folder(OWNER, "sam.owner")
+        self.assertEqual(transcript.forget_earlier(), 0)                # not yet
+        self.assertTrue(old.is_dir())
+        later = time.time() + 91 * 86400
+        hh.path().write_text("{oops")
+        self.assertEqual(transcript.forget_earlier(later), 0)           # a broken file touches nothing
+        hh.save(dict(HOUSE, lines={**HOUSE["lines"], OWNER: {**HOUSE["lines"][OWNER], "person": "robin"}}))
+        for f in old.rglob("*"):
+            if f.is_file():
+                os.utime(f, (later - 91 * 86400, later - 91 * 86400))
+        with mock.patch.object(transcript.time, "time", return_value=later):
+            transcript.forget_earlier(later)
+        self.assertFalse(old.exists())
+        self.assertEqual(len(transcript.recent(OWNER)), 1)              # the one who has it now keeps theirs
+
+
+class TheReadersOtherFindings(DeskCase):
+    async def test_telling_results_with_none_starts_nothing(self):
+        d = desk.Desk(OWNER, wake=self.wake)
+        self.assertEqual(await d.tell_results(), "")
+        self.assertEqual(Claude.made, [])
+
+    async def test_a_moment_the_file_cant_be_read_doesnt_lose_the_day(self):
+        d = await self.desk()
+        await self.say(d, "hello", [words("Hi. "), done()])
+        hh.path().write_text("{oops")
+        await self.say(d, "hello?", [words("Hi. "), done()])
+        self.assertIsNone(Claude.made[-1].options.resume)              # nobody's, while it can't be read
+        hh.save(HOUSE)
+        await self.say(d, "hello again", [words("Hi. "), done()])
+        self.assertEqual(Claude.made[-1].options.resume, brain_SID)     # theirs again
+
+    async def test_compacting_is_hidden_before_it_waits(self):
+        b = brain_mod.Brain(OWNER)
+        await b.start()
+        seen = []
+
+        async def check():
+            seen.append(b._hidden)
+        with mock.patch.object(b, "_still_theirs", side_effect=check):
+            Claude.script = [[done("compacted")]]
+            await b.compact()
+        self.assertEqual(seen[:1], [True])
+
+    def test_blanking_then_cutting_holds(self):
+        from assistant import secret_shapes
+        long = "x" * (deferred.WORDS_MAX - 12) + f" password: {PASS} and run it now"
+        kept = deferred.kept_words(long)
+        self.assertNotIn(PASS, kept)
+        self.assertEqual(secret_shapes.scrub(kept), kept)
+        for n in range(len(long) - 40, len(long)):
+            once = secret_shapes.cut(long, n)
+            self.assertEqual(secret_shapes.redact(once), once, n)
 
 
 if __name__ == "__main__":

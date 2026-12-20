@@ -16,7 +16,8 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_walls import OWNER, Case
 
 from assistant import (
-    browse_gate, config, credentials, json_state, pictures, private_logs, reading_page, safe_web, spend_gate, web_search)
+    browse_gate, config, credentials, household, json_state, pictures, private_logs, reading_page, safe_web, spend_gate,
+    web_search)
 
 PUBLIC, PRIVATE = ["93.184.215.14"], ["192.0.2.1"]        # the second is set aside for examples, so it isn't public
 LONG = "This sentence is long enough to be a paragraph on a page. "
@@ -399,7 +400,7 @@ class Browser(Web):
 
     def test_the_log_has_sites_and_nothing_else(self):
         self.go("https://www.example.com/private?name=sam")
-        got = json_state.read_log(private_logs.HOME / "lines" / OWNER / "browser.jsonl")
+        got = json_state.read_log(household.folder(OWNER) / "browser.jsonl")
         self.assertEqual((got[-1]["site"], got[-1]["ok"]), ("example.com", True))
         self.assertNotIn("private", json.dumps(got))
 
@@ -462,7 +463,7 @@ class Browser(Web):
         self.assertFalse(browse_gate.reading("mac"))
         with mock.patch.object(browse_gate.time, "time", return_value=time.time() + 4000):
             self.assertFalse(browse_gate.reading(OWNER))
-        private_logs.write(private_logs.HOME / "lines" / OWNER / "browser.json", "{oops")
+        private_logs.write(household.folder(OWNER) / "browser.json", "{oops")
         self.assertTrue(browse_gate.reading(OWNER))
         browse_gate.closed(OWNER)
         self.assertFalse(browse_gate.reading(OWNER))

@@ -10,6 +10,8 @@ log or the clipboard. Standard library only, so a hook can run it on its own.
   surely(text)        only the kinds nothing else looks like, for commands and code
   looks_secret(text)  found, plus a single word shaped like a password
   redact(text)        the text with each one blanked out
+  scrub(value)        redact on every string inside a record (its keys are left)
+  cut(text, most)     redact, cut to `most`, and redact what the cut left
 
 Every log line goes through it, so no pattern may search from each place to
 the end of the text: that's what the limits like {0,500} are for.
@@ -115,7 +117,29 @@ def _blank(m: re.Match) -> str:
 
 
 def redact(text: str) -> str:
+    """Blank before cutting, never after: a cut can leave half a key that no
+    longer looks like one."""
     text = str(text or "")
     for _, rx in SHAPES:
         text = rx.sub(_blank, text)
     return _RUN.sub(lambda m: BLANK if _random(m.group()) else m.group(), text)
+
+
+def cut(text: str, most: int, tail: bool = False) -> str:
+    """Blanked, then cut to `most` characters (the last ones with `tail`), then
+    blanked again, since a cut can leave half a blank that grows back the next
+    time: what comes out is the same however often it's blanked."""
+    text = redact(text)
+    return redact(text[-most:] if tail else text[:most])
+
+
+def scrub(value):
+    """A record with redact on every string in it, however deep. Keys are the
+    program's own names and are left as they are."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: scrub(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [scrub(v) for v in value]
+    return value

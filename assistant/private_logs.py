@@ -20,6 +20,13 @@ HOME = Path(os.environ.get("ASSISTANT_HOME") or Path.home() / ".assistant")
 OPEN = stat.S_IRWXG | stat.S_IRWXO
 
 
+def records() -> Path:
+    """Where each line's own records are kept (household.folder). Anything
+    json_state writes in here has whatever looks like a password or key blanked
+    first, whoever wrote it."""
+    return HOME / "lines"
+
+
 def owner_only(folder: Path | str) -> Path:
     """Makes the folder if it's missing and closes it to everyone else, and
     every folder above it up to HOME. Raises if one is a link or someone

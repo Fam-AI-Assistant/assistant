@@ -5,6 +5,12 @@
 read/write are for things that can be made again. load_list/save_list are for
 the ones that can't (reminders, messages): a file that won't open is never
 taken for an empty one, because the next save would make that true.
+
+Anything written into a line's own records (private_logs.records: the
+conversation, jobs, notices, the timeline, saved sessions) goes through the
+one blanking first (secret_shapes.scrub), whoever wrote it, so nothing that
+looks like a password or key is kept there. Writers that cut text short blank
+it before they cut.
 """
 from __future__ import annotations
 
@@ -17,7 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from assistant import private_logs
+from assistant import private_logs, secret_shapes
 
 
 def strict(text: str) -> Any:
@@ -45,8 +51,18 @@ def read(path: Path | str, default: Any) -> Any:
         return default
 
 
-def write(path: Path | str, data: Any) -> None:
+def _kept(path: Path | str, data: Any) -> Any:
+    """What may be kept at this path: blanked if it's in a line's records."""
+    root = os.path.realpath(private_logs.records())
+    here = os.path.realpath(path)
+    return secret_shapes.scrub(data) if here.startswith(root + os.sep) else data
+
+
+def write(path: Path | str, data: Any) -> Any:
+    """Saves it, and gives back what was saved."""
+    data = _kept(path, data)
     private_logs.write(path, json.dumps(data, indent=1, ensure_ascii=False))
+    return data
 
 
 class Unreadable(OSError):
@@ -122,7 +138,8 @@ def load_list(path: Path | str) -> list[dict]:
 
 def save_list(path: Path | str, data: list[dict]) -> None:
     """Saves it twice: the list, and the copy that stands in if it's lost."""
-    path, raw = Path(path), json.dumps(data, ensure_ascii=False).encode("utf-8")
+    path = Path(path)
+    raw = json.dumps(_kept(path, data), ensure_ascii=False).encode("utf-8")
     private_logs.write_bytes(path, raw)
     private_logs.write_bytes(_spare(path), raw)
 
@@ -175,7 +192,7 @@ def append_log(path: Path | str, record: dict, days: int) -> None:
     being added. Never raises: a log that can't be kept is no reason to stop."""
     path, now = Path(path), time.time()
     try:
-        line = json.dumps({"at": round(now, 1), **record}, ensure_ascii=False)
+        line = json.dumps({"at": round(now, 1), **_kept(path, record)}, ensure_ascii=False)
         private_logs.owner_only(path.parent)
         held = path.with_name(f".{path.name}-writer")
         with open(os.open(held, os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
@@ -188,6 +205,29 @@ def append_log(path: Path | str, record: dict, days: int) -> None:
     except (OSError, ValueError, TypeError) as e:
         from assistant.vlog import log
         log(f"[records] {path.name} wasn't written ({type(e).__name__})")
+
+
+def tidy_log(path: Path | str, days: int, now: float | None = None) -> None:
+    """Drops a log's records older than `days`, for a log nothing adds to any
+    more (append_log tidies the others as it goes); an emptied log goes."""
+    path, now = Path(path), time.time() if now is None else now
+    if not path.exists():
+        return
+    try:
+        held = path.with_name(f".{path.name}-writer")
+        with open(os.open(held, os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            records = read_log(path)
+            keep = [r for r in records if now - r["at"] <= days * 86400]
+            if not keep:
+                path.unlink(missing_ok=True)
+            elif len(keep) != len(records):
+                private_logs.write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        if not path.exists():
+            held.unlink(missing_ok=True)
+    except (OSError, ValueError, TypeError) as e:
+        from assistant.vlog import log
+        log(f"[records] {path.name} wasn't tidied ({type(e).__name__})")
 
 
 def read_log(path: Path | str, most: int = 0, newest: bool = True) -> list[dict]:

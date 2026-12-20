@@ -65,6 +65,7 @@ ALWAYS_ON = frozenset({"reminders", "weather"})
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+_BOUND = re.compile(rf"nobody|shared|{_ID.pattern}\.(?:{'|'.join(TIERS)})")
 
 
 class Problem(ValueError):
@@ -213,11 +214,37 @@ def shared(line_id: str | None) -> bool:
     return line(line_id).person is None
 
 
-def folder(line_id: str | None) -> Path:
-    """Where one line's own records are kept, apart from every other line's. A
+def binding(line_id: str | None) -> str:
+    """Whose this line's records are right now: the person and their tier
+    ("sam.owner"), "shared" for the Mac, or "nobody" for a line that isn't in
+    the file (or any line, while the file can't be used). A line handed to
+    someone else, or a person given another tier, is a new binding."""
+    here = load().lines.get(line_id or "")
+    if here is None:
+        return "nobody"
+    return f"{here.person.id}.{here.person.tier}" if here.person else "shared"
+
+
+def folder(line_id: str | None, bound: str | None = None) -> Path:
+    """Where one line's own records are kept, apart from every other line's and
+    from whoever had the line before: lines/<line>/<binding>. So a phone handed
+    from one person to another starts with nothing of the last one's (their
+    conversation, saved sessions, jobs and notices stay where they were, and
+    come back only if the line goes back to them). `bound` is a binding taken
+    earlier, for a record that must land with the person it was made for. A
     name no line could have isn't made into a folder."""
     ok = isinstance(line_id, str) and _ID.fullmatch(line_id)
-    return private_logs.HOME / "lines" / (line_id if ok else "_nobody")
+    bound = bound if isinstance(bound, str) and _BOUND.fullmatch(bound) else binding(line_id)
+    return private_logs.records() / (line_id if ok else "_nobody") / bound
+
+
+def kept_bindings(line_id: str | None) -> list[str]:
+    """Everyone this line has kept records for (household.binding names), the
+    one who has it now included if they have any."""
+    try:
+        return sorted(p.name for p in folder(line_id).parent.iterdir() if p.is_dir() and _BOUND.fullmatch(p.name))
+    except OSError:
+        return []
 
 
 def owner() -> Person | None:
