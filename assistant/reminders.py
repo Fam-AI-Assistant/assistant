@@ -1,0 +1,767 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Reminders: the one way the assistant reminds anyone of anything.
+
+Every reminder goes on one list and one runner sends them all, so no reminder
+ever has a script of its own that could quietly fail. It's set only once the
+runner is running and every way it'll go out is ready; otherwise it isn't set,
+and whoever asked hears why.
+
+Two kinds, and the person setting it says which:
+  family     For the household. It shows on the Mac's screen and in its alert
+             panel, and, when the owner sets it, in the Messages of each named
+             grown-up's phone line too.
+  personal   For one grown-up, somewhere only they see it: their own phone
+             (once the phone connection is built), or, for the owner, email.
+             Never the Mac's shared screen. With nowhere private to send it,
+             it isn't set, and a family reminder is offered instead.
+
+Nothing goes privately to a child's or a guest's own line: whether the
+assistant messages them directly is for the household's own setup to decide,
+when it's built. A family reminder can still name them; it shows on the Mac.
+
+Gentle unless asked otherwise: it goes once, and a one-time reminder nobody
+has opened by the same time the next day goes once more, then it's done.
+Urgent, only when asked for: it comes back every five minutes until someone
+opens it, six times at most, and then the owner hears nobody did. Opening it
+is reading it in Messages or the alert panel, or saying it's done. An email
+can't be seen being opened, so one goes once, whichever kind it is.
+
+What goes wrong is never silent: a reminder that couldn't go out, went out
+late, was missed while the assistant wasn't running, or that nobody opened,
+is an alert to the owner (alerts.py).
+
+Who may set what: the owner's own line, either kind, for anyone in the
+household. Every other line, the Mac's included: family reminders, and a
+grown-up's line a personal one for its own person. Each line sees the
+reminders it set, the personal ones for its own person and every family one,
+and may cancel the ones it set; the owner sees and cancels them all.
+
+Every change of a reminder is one locked step from a fresh read, and only if
+it's still in the state the step expects, so a cancel a second before it goes
+out wins, and a repeating one gets exactly one next time. A send is claimed
+before anything goes, and each way it reached is saved as it happens, so one
+cut off partway is picked up, twice at most and within the hour, without
+showing anywhere twice.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fcntl
+import os
+import re
+import secrets
+import time
+from datetime import date, datetime, timedelta
+
+from assistant import alerts, household, json_state, messages, packets, private_logs, secret_shapes
+from assistant.vlog import log
+
+FAMILY, PERSONAL = "family", "personal"
+RECEIVE = (household.OWNER, household.ADULT)   # whose own lines a reminder may go to
+EVERY = ("day", "weekday", "week")
+SCHEDULED, FIRING, WAITING = "scheduled", "firing", "waiting"
+OPEN = (SCHEDULED, FIRING, WAITING)           # waiting: a gentle one, for its next-day go
+REPEAT_EVERY_S = 5 * 60
+MOST_REPEATS = 6
+LATE_OK_S = 60 * 60                           # later than this, a missed one isn't sent
+LATE_SAYS_S = 3 * 60                          # sent this late is said to be late
+HEARTBEAT_S = 3 * 60                          # the runner must have looked this recently
+TICK_S = 30
+MOST_RECOVERIES = 2
+RECOVER_FOR_S = 60 * 60
+TROUBLE_AFTER_S = 2 * 60                      # a list unreadable this long is told
+TEXT_MAX, TITLE_MAX = 300, 60
+KEPT_DAYS = 30                                # finished ones; open ones are never dropped
+MOST_OPEN = 200
+_EVERYONE = re.compile(r"every ?(?:one|body)|all(?: of us)?|us|the (?:whole )?(?:family|household|house)|both of us")
+_ME = ("me", "myself", "i")
+
+
+# ---- the list ---------------------------------------------------------------------------------------
+
+def _folder():
+    return private_logs.owner_only(private_logs.HOME / "reminders")
+
+
+def path():
+    return private_logs.HOME / "reminders" / "reminders.json"
+
+
+@contextlib.contextmanager
+def _held():
+    with open(os.open(_folder() / "reminders.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield path()
+
+
+def _save(f, items: list[dict], now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    json_state.save_list(f, [r for r in items if r.get("status") in OPEN
+                             or now - float(r.get("ended") or r.get("due") or 0) <= KEPT_DAYS * 86400])
+
+
+def everything() -> list[dict]:
+    """Every reminder kept. json_state.Unreadable if the list can't be read."""
+    with _held() as f:
+        return json_state.load_list(f)
+
+
+def _row(rid: str) -> dict | None:
+    return next((dict(r) for r in everything() if r.get("id") == rid), None)
+
+
+def _note(r: dict, what: str) -> None:
+    r.setdefault("history", []).append(f"{time.strftime('%m-%d %H:%M:%S')} {what}")
+    r["history"] = r["history"][-40:]
+
+
+def _move(rid: str, expect: tuple, when=None, note: str = "", **fields) -> dict | None:
+    """Changes a reminder only if, read fresh under the lock, it's in one of
+    `expect` and `when(it)` holds. The fresh reminder, or None: then stop."""
+    with _held() as f:
+        items = json_state.load_list(f)
+        r = next((x for x in items if x.get("id") == rid), None)
+        if r is None or r.get("status") not in expect or (when and not when(r)):
+            return None
+        r.update(fields)
+        if note:
+            _note(r, note)
+        _save(f, items)
+        return dict(r)
+
+
+def _reached(rid: str, where: str, **fields) -> None:
+    """Saves how far one way of sending got, whatever state the reminder is in
+    now: a send that landed just after a cancel still happened."""
+    with _held() as f:
+        items = json_state.load_list(f)
+        for r in items:
+            if r.get("id") == rid:
+                r.setdefault("sent", {}).setdefault(where, {}).update(fields)
+                _save(f, items)
+                return
+
+
+ONE_TIME_ONLY = ("fired", "fired_for", "ended", "sent", "sending", "repeats", "recoveries", "late", "again_at",
+                 "went_again", "last_go", "history", "status")
+
+
+def _next_time(due: float, every: str, now: float) -> float:
+    """The same time of day on the next day, weekday or week after `due` that's
+    still ahead of now (a daylight-saving change keeps the time of day)."""
+    d = datetime.fromtimestamp(due)
+    while True:
+        d += timedelta(days=7 if every == "week" else 1)
+        while every == "weekday" and d.weekday() >= 5:
+            d += timedelta(days=1)
+        if d.timestamp() > now:
+            return d.timestamp()
+
+
+def _end(rid: str, expect: tuple, status: str, what: str, when=None, now: float | None = None) -> dict | None:
+    """Ends a reminder under _move's rule. A repeating one's next time is made
+    in the same save, once, and never after a cancel."""
+    now = time.time() if now is None else now
+    with _held() as f:
+        items = json_state.load_list(f)
+        r = next((x for x in items if x.get("id") == rid), None)
+        if r is None or r.get("status") not in expect or (when and not when(r)):
+            return None
+        r.update(status=status, ended=round(now, 1))
+        r.pop("sending", None)
+        _note(r, what)
+        if r.get("every") and status != "cancelled" and not any(x.get("after") == rid for x in items):
+            nxt = {k: v for k, v in r.items() if k not in ONE_TIME_ONLY}
+            nxt.update(id=secrets.token_hex(4), status=SCHEDULED, due=_next_time(r["due"], r["every"], now),
+                       after=rid, history=[])
+            _note(nxt, f"the next one after {rid}")
+            items.append(nxt)
+        _save(f, items, now)
+        return dict(r)
+
+
+# ---- when and who ------------------------------------------------------------------------------------
+
+_CLOCK = re.compile(r"(?P<h>\d{1,2})(?::(?P<m>[0-5]\d))?\s*(?P<ap>a\.?m\.?|p\.?m\.?)?")
+_IN = re.compile(r"in\s+(?P<n>\d{1,4}|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|forty-five)\s*"
+                 r"(?P<u>min(?:ute)?s?|hours?|hrs?|days?)")
+_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ten": 10, "fifteen": 15,
+          "twenty": 20, "thirty": 30, "forty-five": 45}
+
+
+def _on(day: date, h: int, m: int = 0) -> float:
+    return datetime(day.year, day.month, day.day, h, m).timestamp()
+
+
+def _clock_on(text: str, day: date) -> float | None:
+    s = text.replace("o'clock", "").strip()
+    if s in ("noon", "midday"):
+        return _on(day, 12)
+    if s == "midnight":
+        return _on(day, 0)
+    m = _CLOCK.fullmatch(s)
+    if not m:
+        return None
+    h, mins, ap = int(m["h"]), int(m["m"] or 0), (m["ap"] or "").replace(".", "")
+    if ap:
+        if not 1 <= h <= 12:
+            return None
+        h = h % 12 + (12 if ap == "pm" else 0)
+    elif h > 23 or 1 <= h <= 12:              # "6" or "6:45" could be morning or evening: they say which
+        return None
+    return _on(day, h, mins)
+
+
+def parse_time(text, now: float | None = None) -> float | None:
+    """When, from "6:45 am", "18:30", "noon", "tomorrow 7 pm", "in 20 minutes"
+    or "2026-12-24 08:00". A time of day alone is its next one. None if it
+    can't tell."""
+    now = time.time() if now is None else now
+    s = " ".join(re.sub(r"\bat\b", " ", str(text or "").lower()).split())
+    if not s or len(s) > 40:
+        return None
+    m = _IN.fullmatch(s)
+    if m:
+        n = int(m["n"]) if m["n"].isdigit() else _WORDS[m["n"]]
+        unit = 60 if m["u"].startswith("m") else 3600 if m["u"].startswith("h") else 86400
+        return now + n * unit
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}[ t]\d{1,2}:\d{2}", s):
+        with contextlib.suppress(ValueError):
+            return datetime.fromisoformat(s.replace("t", " ")).timestamp()
+        return None
+    today = datetime.fromtimestamp(now).date()
+    for word, days in (("today ", 0), ("tonight ", 0), ("tomorrow ", 1)):
+        if s.startswith(word):
+            return _clock_on(s[len(word):], today + timedelta(days=days))
+    at = _clock_on(s, today)
+    if at is None:
+        return None
+    return at if at > now + 30 else _clock_on(s, today + timedelta(days=1))
+
+
+def _called(word: str, house: household.Household) -> list[household.Person]:
+    return [p for p in house.people.values()
+            if word in (p.id, p.name.lower(), p.name.split()[0].lower(), *(c.lower() for c in p.called))]
+
+
+def resolve(line: str | None, who) -> tuple[list[str], str]:
+    """The people a reminder is for, by their ids in the household file, or
+    ([], why not)."""
+    house = household.load()
+    here = house.lines.get(line or "")
+    if isinstance(who, str):
+        who = re.split(r",|\band\b|&", who)
+    out = []
+    for w in who if isinstance(who, (list, tuple)) else []:
+        w = " ".join(str(w).split()).lower()
+        if not w:
+            continue
+        if w in _ME:
+            if here is None or here.person is None:
+                return [], "Anybody could be talking at the Mac, so say who it's for by name."
+            out.append(here.person.id)
+        elif _EVERYONE.fullmatch(w):
+            out += sorted(house.people)
+        else:
+            found = _called(w, house)
+            if len(found) != 1:
+                return [], ("Nobody in the household is called that." if not found
+                            else "More than one person could be meant; say which.")
+            out.append(found[0].id)
+    out = list(dict.fromkeys(out))
+    return (out, "") if out else ([], "Say who the reminder is for.")
+
+
+def _clock(ts: float) -> str:
+    d, today = datetime.fromtimestamp(ts), datetime.now().date()
+    said = d.strftime("%-I:%M %p").replace(":00 ", " ")
+    if d.date() == today:
+        return said
+    if d.date() == today + timedelta(days=1):
+        return f"tomorrow at {said}"
+    return d.strftime("%A, %B %-d, at ") + said
+
+
+def _names(ids: list[str]) -> str:
+    house = household.load()
+    names = [house.people[i].name.split()[0] if i in house.people else "someone" for i in ids]
+    return " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+# ---- where it goes ----------------------------------------------------------------------------------
+
+def _own_lines(person: str) -> list[str]:
+    """This person's own lines, if they're someone a reminder may go to privately."""
+    house = household.load()
+    p = house.people.get(person)
+    if p is None or p.tier not in RECEIVE:
+        return []
+    return sorted(lid for lid, ln in house.lines.items() if ln.person and ln.person.id == person)
+
+
+def _private_way(person: str) -> str:
+    """How a personal reminder reaches this person with nobody else seeing it:
+    "phone", "email", or "" for no way yet."""
+    if any(alerts.can_push(line) for line in _own_lines(person)):
+        return "phone"
+    owner = household.owner()
+    if owner and owner.id == person and alerts.email_ready():
+        return "email"
+    return ""
+
+
+def _heartbeat():
+    return private_logs.HOME / "reminders" / "heartbeat.json"
+
+
+def runner_problem(now: float | None = None) -> str:
+    now = time.time() if now is None else now
+    got = json_state.read(_heartbeat(), {})
+    try:
+        at = float(got.get("at") or 0) if isinstance(got, dict) else 0.0
+    except (TypeError, ValueError):
+        at = 0.0
+    return "" if 0 <= now - at <= HEARTBEAT_S else "the reminder runner isn't running"
+
+
+def problems(r: dict, now: float | None = None) -> list[str]:
+    """What would stop this reminder going out, checked the way the runner
+    will send it. Nothing is set until this is empty."""
+    out = [why for why in (runner_problem(now),) if why]
+    if r["scope"] == PERSONAL and not _private_way(r["who"][0]):
+        owner = household.owner()
+        out.append(f"{_names(r['who'])} has nowhere private to get a reminder yet ("
+                   + ("email alerts aren't on" if owner and owner.id == r["who"][0] else "their phone isn't connected")
+                   + "). A family reminder shows on the Mac's screen instead")
+    return out
+
+
+# ---- setting one --------------------------------------------------------------------------------
+
+def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool = False, every: str | None = None,
+        title: str = "", now: float | None = None) -> dict:
+    """Sets one reminder from `line`. {"ok", "id", "said"}: `said` is the plain
+    sentence to tell them. Nothing is set unless every check passes."""
+    now = time.time() if now is None else now
+
+    def no(why: str) -> dict:
+        return {"ok": False, "said": why}
+
+    house = household.load()
+    here = house.lines.get(line or "")
+    if here is None or not household.may(line, "reminders"):
+        return no("Reminders can't be set from here.")
+    scope = str(scope or "").strip().lower()
+    if scope not in (FAMILY, PERSONAL):
+        return no("Ask whether it's a family reminder, shown on the Mac's screen, or a personal one, just for "
+                  "one person.")
+    people, why = resolve(line, who)
+    if not people:
+        return no(why)
+    owners_line = here.person is not None and here.person.tier == household.OWNER
+    if scope == PERSONAL:
+        if len(people) != 1:
+            return no("A personal reminder is for one person. For more than one, make it a family reminder.")
+        if not owners_line and (here.person is None or people != [here.person.id]):
+            return no("From here a personal reminder can only be for this line's own person. A family reminder "
+                      "shows on the Mac's screen instead.")
+        if house.people[people[0]].tier not in RECEIVE:
+            return no("A personal reminder can only go to a grown-up for now. A family reminder shows on the Mac's "
+                      "screen instead.")
+    text = secret_shapes.redact(" ".join(str(text or "").split()))[:TEXT_MAX]
+    if not text:
+        return no("Say what the reminder should say.")
+    due = parse_time(at, now)
+    if due is None:
+        return no("I couldn't tell when. Say a time like 6:45 PM, tomorrow at 8 AM, or in 20 minutes.")
+    if due < now + 30:
+        return no("That time has already gone by.")
+    if due > now + 400 * 86400:
+        return no("That's more than a year away.")
+    every = str(every or "").strip().lower() or None
+    if every not in (None, *EVERY):
+        return no("A reminder can repeat every day, every weekday or every week.")
+    if every == "weekday" and datetime.fromtimestamp(due).weekday() >= 5:
+        due = _next_time(due, "weekday", due)                     # the first one is a weekday too
+    r = {"id": secrets.token_hex(4), "created": round(now, 1), "set_on": line, "set_by": household.binding(line),
+         "by_owner": owners_line, "scope": scope, "who": people, "text": text, "due": due, "every": every,
+         "title": " ".join(secret_shapes.redact(str(title or "")).split())[:TITLE_MAX] or "Reminder",
+         "urgent": bool(urgent), "status": SCHEDULED, "history": []}
+    trouble = problems(r, now)
+    if trouble:
+        return no("It isn't set: " + "; ".join(trouble) + ".")
+    _note(r, f"set for {_clock(due)} from {line}")
+    try:
+        with _held() as f:
+            items = json_state.load_list(f)
+            if sum(x.get("status") in OPEN for x in items) >= MOST_OPEN:
+                return no("There are already too many reminders waiting. Cancel some first.")
+            items.append(r)
+            _save(f, items, now)
+    except OSError:
+        return no("I can't read the reminder list right now, so nothing was set. Nothing was erased.")
+    way = describe_way(r)
+    if urgent and _opens_seen(r):
+        how = "urgent: it comes back every five minutes until someone opens it"
+    elif not _opens_seen(r):
+        how = "it goes once"
+    else:
+        how = "gentle: it goes once" + ("" if every else ", and once more tomorrow if nobody opens it")
+    repeat = f", every {every}" if every else ""
+    return {"ok": True, "id": r["id"],
+            "said": f"Reminder set for {_names(people)}, {_clock(due)}{repeat}, {way}: \"{text}\" ({how})."}
+
+
+def describe_way(r: dict) -> str:
+    """Where it'll show, in words."""
+    if r["scope"] == PERSONAL:
+        return "by email" if _private_way(r["who"][0]) == "email" else "to their phone"
+    copied = [p for p in r["who"] if _own_lines(p)] if r.get("by_owner") else []
+    if not copied:
+        return "on the Mac's screen"
+    whose = " and ".join(f"{_names([p])}'s" for p in copied)
+    return f"on the Mac's screen and in {whose} Messages"
+
+
+def _opens_seen(r: dict) -> bool:
+    """Whether opening it can be seen: on the Mac or a phone, but not an email."""
+    return r["scope"] == FAMILY or _private_way(r["who"][0]) == "phone"
+
+
+# ---- what a line sees and may change ------------------------------------------------------------------
+
+def _owners_line(line: str | None) -> bool:
+    ln = household.load().lines.get(line or "")
+    return bool(ln and ln.person and ln.person.tier == household.OWNER)
+
+
+def _sees(line: str | None, r: dict) -> bool:
+    if _owners_line(line):
+        return True
+    ln = household.load().lines.get(line or "")
+    if ln is None:
+        return False
+    for_them = ln.person is not None and r["scope"] == PERSONAL and r["who"] == [ln.person.id]
+    return r["scope"] == FAMILY or for_them or _set_here(line, r)
+
+
+def _set_here(line: str | None, r: dict) -> bool:
+    return r.get("set_on") == line and r.get("set_by") == household.binding(line)
+
+
+def upcoming(line: str | None) -> list[dict]:
+    """The open reminders this line may see, soonest first."""
+    return sorted((r for r in everything() if r.get("status") in OPEN and _sees(line, r)), key=lambda r: r["due"])
+
+
+def describe(r: dict) -> str:
+    rep = f", every {r['every']}" if r.get("every") else ""
+    return (f"{r['id']}: {_clock(r['due'])}{rep}, {r['scope']}, for {_names(r['who'])}"
+            + (", urgent" if r.get("urgent") else "") + f": \"{r['text']}\"")
+
+
+def _find(line: str | None, ref: str, items: list[dict]) -> dict | None:
+    ref = str(ref or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{3,8}", ref):
+        return None
+    hits = [r for r in items if r.get("status") in OPEN and r["id"].startswith(ref) and _sees(line, r)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def cancel(line: str | None, ref: str, now: float | None = None) -> str:
+    """Cancels an open reminder, and a repeating one's series with it. Found and
+    changed in one locked step, so a send that hasn't started never goes."""
+    now = time.time() if now is None else now
+    try:
+        with _held() as f:
+            items = json_state.load_list(f)
+            r = _find(line, ref, items)
+            if r is None:
+                return "No reminder of yours matches that. List them to see their numbers."
+            if not (_owners_line(line) or _set_here(line, r)):
+                return "Only whoever set that reminder, or the owner, can cancel it."
+            going = bool(r.get("sending"))
+            r.update(status="cancelled", every=None, ended=round(now, 1))
+            r.pop("sending", None)
+            _note(r, f"cancelled from {line}")
+            _save(f, items, now)
+    except OSError:
+        return "I can't read the reminder list right now, so nothing changed."
+    return (f"Cancelled the {_clock(r['due'])} reminder: \"{r['text']}\"."
+            + (" It was going out right then, so it may still show once." if going else ""))
+
+
+def done(line: str | None, ref: str) -> str:
+    """Someone says they've seen it: it stops coming back."""
+    try:
+        r = _find(line, ref, everything())
+    except OSError:
+        return "I can't read the reminder list right now, so nothing changed."
+    if r is None:
+        return "No reminder of yours matches that."
+    if r["status"] == SCHEDULED:
+        return "That one hasn't gone out yet. Cancel it if it isn't needed."
+    if _end(r["id"], (FIRING, WAITING), "acknowledged", f"marked done from {line}") is None:
+        return "That reminder has already finished."
+    return f"Marked done: \"{r['text']}\"."
+
+
+# ---- sending --------------------------------------------------------------------------------------
+
+def _packet(r: dict) -> dict:
+    who = ("the owner" if r.get("by_owner") else "someone at the Mac" if r.get("set_on") == household.MAC
+           else "a person on their own line")
+    return packets.make(f"A {r['scope']} reminder for {_names(r['who'])}, due {_clock(r['due'])}.", origin="person",
+                        sender="reminders", why=f"Its words are what {who} asked for when setting it.",
+                        source="a reminder")
+
+
+def _late(r: dict, now: float) -> str:
+    at = float(r.get("fired_for") or r["due"])
+    return f" (late: this was for {_clock(at)})" if now - at > LATE_SAYS_S else ""
+
+
+def _go(r: dict, now: float, again: str = "") -> None:
+    """Every way this reminder goes that hasn't already gone, each saved the
+    moment it happens. `again` is a repeat: the notification only, since the
+    entry it went with is still there, unread."""
+    rid, sent, late = r["id"], r.get("sent") or {}, _late(r, now)
+    title = r["title"] + (f" ({again})" if again else "")
+    heading = f"{household.assistant_name()}: {title}"
+    if r["scope"] == FAMILY:
+        mac = sent.get("mac") or {}
+        if again:
+            alerts.notify(heading, r["text"])
+            return
+        if not mac.get("shown"):
+            if not mac.get("message"):
+                _reached(rid, "mac", message=messages.record(household.MAC, title, r["text"] + late,
+                                                             packet=_packet(r), tag=f"reminder:{rid}"))
+            _reached(rid, "mac", shown=alerts.notify(heading, r["text"] + late), at=round(now, 1))
+        if r.get("by_owner"):
+            for person in r["who"]:
+                for line in _own_lines(person):
+                    if not (sent.get(line) or {}).get("message"):
+                        _reached(rid, line, message=messages.record(line, title, r["text"] + late, packet=_packet(r),
+                                                                    tag=f"reminder:{rid}"))
+        return
+    person = r["who"][0]
+    if again or (sent.get(person) or {}).get("went"):
+        return
+    way = _private_way(person)
+    for line in _own_lines(person):
+        if not (sent.get(line) or {}).get("message"):
+            _reached(rid, line, message=messages.record(line, title, r["text"] + late, packet=_packet(r),
+                                                        tag=f"reminder:{rid}"))
+    # "phone" is pushed once the phone connection is built; until then can_push is never true
+    went = way == "email" and alerts.email_owner(heading, r["text"] + late)
+    _reached(rid, person, went=bool(went), at=round(now, 1), way=way)
+
+
+def _got_there(r: dict) -> bool:
+    sent = r.get("sent") or {}
+    if r["scope"] == FAMILY:
+        return bool((sent.get("mac") or {}).get("shown"))
+    return bool((sent.get(r["who"][0]) or {}).get("went"))
+
+
+def _opened(r: dict) -> bool:
+    """Someone read it in Messages or the alert panel."""
+    lines = household.load().lines
+    for where, how in (r.get("sent") or {}).items():
+        line = household.MAC if where == "mac" else where
+        if how.get("message") and line in lines and messages.is_read(line, how["message"]):
+            return True
+    return False
+
+
+def _tell(r: dict, title: str, says) -> None:
+    """Tells the owner about this reminder. `says(what)` words it around how
+    the reminder is named: its own words for the owner's own channels, and for
+    a personal one only "a personal reminder for <name>" on the Mac's shared
+    screen, since its words are that person's alone."""
+    full = says(f"\"{r['text']}\"")
+    shared = says(f"(a personal one for {_names(r['who'])})") if r["scope"] == PERSONAL else None
+    alerts.owner(title, full, on_screen=shared,
+                 packet=packets.make(f"Trouble with a {r['scope']} reminder.", origin="person", sender="reminders",
+                                     why="It quotes the reminder's own words, which a person gave it.",
+                                     source="a reminder"))
+
+
+def _fire(r: dict, now: float) -> None:
+    due = r["due"]
+    r = _move(r["id"], (SCHEDULED,), when=lambda x: x["due"] == due, status=FIRING, fired=round(now, 1),
+              fired_for=due, sending=round(now, 1), last_go=round(now, 1), note="going out")
+    if r is None:
+        return
+    _go(r, now)
+    _settle(r["id"], now)
+
+
+def _settle(rid: str, now: float) -> None:
+    r = _row(rid)
+    if r is None or r.get("status") != FIRING:
+        return
+    at = float(r.get("fired_for") or r["due"])
+    if not _got_there(r):
+        if _end(rid, (FIRING,), "failed", "it didn't get through", now=now):
+            where = "the Mac's screen" if r["scope"] == FAMILY else _names(r["who"])
+            _tell(r, "A reminder didn't go out", lambda what: f"The {_clock(at)} reminder {what} didn't reach "
+                  f"{where}. Please pass it on.")
+        return
+    if now - at > LATE_SAYS_S and _move(rid, (FIRING,), when=lambda x: not x.get("late"), late=True):
+        _tell(r, "A reminder went out late", lambda what: f"The {_clock(at)} reminder {what} went out "
+              f"{int((now - at) // 60)} minutes late, because the assistant wasn't running at its time.")
+    if r.get("urgent") and _opens_seen(r):
+        _move(rid, (FIRING,), sending=None)
+    elif _opens_seen(r) and not r.get("every"):
+        again = _next_time(at, "day", now)
+        _move(rid, (FIRING,), status=WAITING, again_at=again, sending=None,
+              note=f"sent; once more at {_clock(again)} if nobody opens it")
+    else:
+        _end(rid, (FIRING,), "sent", "sent", now=now)
+
+
+def _recover(r: dict, now: float) -> None:
+    """A send that was cut off partway: picked up again, twice at most and within the hour."""
+    rid, n = r["id"], int(r.get("recoveries") or 0)
+    if n >= MOST_RECOVERIES or now - float(r.get("fired") or r["due"]) > RECOVER_FOR_S:
+        reached = _got_there(r)
+        if _end(rid, (FIRING,), "sent" if reached else "failed", "cut off while going out; given up",
+                now=now) and not reached:
+            at = float(r.get("fired_for") or r["due"])
+            _tell(r, "A reminder may not have gone out", lambda what: f"The {_clock(at)} reminder {what} may not "
+                  f"have reached {_names(r['who'])}: sending it kept being cut off. Please pass it on.")
+        return
+    r = _move(rid, (FIRING,), recoveries=n + 1, sending=round(now, 1), note=f"picked up again ({n + 1})")
+    if r is not None:
+        _go(r, now)
+        _settle(rid, now)
+
+
+def _nag(r: dict, now: float) -> None:
+    rid = r["id"]
+    if _opened(r):
+        _end(rid, (FIRING,), "acknowledged", "opened", now=now)
+        return
+    if now - float(r.get("last_go") or r.get("fired") or now) < REPEAT_EVERY_S - 5:
+        return
+    was = int(r.get("repeats") or 0)
+    if was >= MOST_REPEATS:
+        if _end(rid, (FIRING,), "unopened", f"nobody opened it after {MOST_REPEATS} repeats", now=now):
+            _tell(r, "Nobody opened a reminder", lambda what: f"Nobody opened the {_clock(r['due'])} reminder "
+                  f"{what} after {MOST_REPEATS} repeats over half an hour.")
+        return
+    r = _move(rid, (FIRING,), when=lambda x: int(x.get("repeats") or 0) == was, repeats=was + 1,
+              last_go=round(now, 1), note=f"again ({was + 1})")
+    if r is not None:
+        _go(r, now, again="again")
+
+
+def _follow_up(r: dict, now: float) -> None:
+    rid = r["id"]
+    if _opened(r):
+        _end(rid, (WAITING,), "acknowledged", "opened", now=now)
+        return
+    at = float(r.get("again_at") or 0)
+    if now < at:
+        return
+    if r.get("went_again") or now - at > LATE_OK_S:
+        _end(rid, (WAITING,), "sent", "not opened; its second go was skipped", now=now)
+        return
+    r = _move(rid, (WAITING,), when=lambda x: not x.get("went_again"), went_again=round(now, 1))
+    if r is not None:
+        _go(r, now, again="from yesterday")
+        _end(rid, (WAITING,), "sent", "not opened by the next day, so it went once more", now=now)
+
+
+def _one(rid: str, now: float) -> None:
+    r = _row(rid)
+    if r is None:
+        return
+    status = r.get("status")
+    if status == SCHEDULED and r["due"] <= now:
+        due = r["due"]
+        if now - due > LATE_OK_S:
+            if _end(rid, (SCHEDULED,), "missed", "over an hour late, so never sent", when=lambda x: x["due"] == due,
+                    now=now):
+                _tell(r, "A reminder was missed", lambda what: f"The {_clock(due)} reminder {what} for "
+                      f"{_names(r['who'])} never went out: the assistant wasn't running then, and it was over an hour "
+                      "late, so it wasn't sent.")
+        else:
+            _fire(r, now)
+    elif status == FIRING:
+        if r.get("sending"):
+            _recover(r, now)
+        else:
+            _nag(r, now)
+    elif status == WAITING:
+        _follow_up(r, now)
+
+
+def tick(now: float | None = None) -> None:
+    """One pass over every open reminder. One that goes wrong never stops the
+    rest. A list that can't be read stops the pass (json_state.Unreadable)."""
+    now = time.time() if now is None else now
+    json_state.write(_heartbeat(), {"at": round(now, 1)})
+    for rid in [r["id"] for r in everything() if r.get("status") in OPEN]:
+        try:
+            _one(rid, now)
+        except json_state.Unreadable:
+            raise
+        except Exception as e:
+            log(f"[reminders] {rid} went wrong this time ({type(e).__name__})")
+
+
+def _code_packet(what: str) -> dict:
+    return packets.make(what, origin="code", sender="reminders", source="the reminder runner")
+
+
+def tell_list_trouble(now: float | None = None) -> None:
+    """A list that couldn't be read, or was put back from its last good copy,
+    is told to the owner once: which list, never what's in it."""
+    now = time.time() if now is None else now
+    lists = [(path(), "The reminder list")]
+    for lid, ln in household.load().lines.items():
+        lists.append((messages.path(lid), "The Mac's alert panel" if ln.person is None else f"The Messages on {ln.device}"))
+    for f, name in lists:
+        note = json_state.trouble(f)
+        if not note or note.get("told"):
+            continue
+        if note.get("state") == "restored":
+            alerts.owner("A list was mended", f"{name} was damaged, so the last good copy was put back. The newest "
+                         "change may be missing.", packet=_code_packet("A list was put back from its last good copy."))
+            json_state.settled(f)
+        elif now - float(note.get("at") or now) >= TROUBLE_AFTER_S:
+            alerts.owner("A list can't be read", f"{name} can't be read, so nothing new can be saved in it until "
+                         "it's mended. Nothing was erased.", packet=_code_packet("A list can't be read."))
+            json_state.told(f)
+
+
+class Runner:
+    """Looks at the list every half minute, for as long as the program runs."""
+
+    def __init__(self, every_s: float = TICK_S):
+        self.every_s = every_s
+        self._stop = asyncio.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    async def run(self) -> None:
+        while not self._stop.is_set():
+            now = time.time()
+            try:
+                await asyncio.to_thread(tick, now)
+            except json_state.Unreadable as e:
+                log(f"[reminders] nothing sent this time: {e}")
+            except Exception as e:
+                log(f"[reminders] the runner went wrong this time ({type(e).__name__})")
+            try:
+                await asyncio.to_thread(tell_list_trouble, now)
+            except Exception as e:
+                log(f"[reminders] a list's trouble wasn't told ({type(e).__name__})")
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stop.wait(), self.every_s)

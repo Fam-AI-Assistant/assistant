@@ -142,6 +142,11 @@ DEFAULTS = {
     "keep_cache_warm": False,
     # How many days each line's conversation is kept.
     "transcript_days": 90,
+    # Alerts by email, from the owner's own mail account to itself (alerts.py):
+    # the address, its mail server for sending and the port (587, or 465), and
+    # the sign-in name if it isn't the address. Its password is the saved secret
+    # "alert-email", never here. They count once a test email has arrived.
+    "alert_email": {"address": "", "server": "", "port": 587, "user": ""},
 }
 CHOICES = {
     "permission_mode": ("ask", "bypassPermissions"),
@@ -150,7 +155,7 @@ CHOICES = {
 }
 LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000),
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
-          "transcript_days": (1, 3650)}
+          "transcript_days": (1, 3650), "alert_email.port": (1, 65535)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (

@@ -46,6 +46,11 @@ SERVERS = {
     "usage": Server("usage", outside=False),
     "helpers": Server("jobs", outside=False),     # a background job's size check (fanout_guard.py)
     "desk": Server("jobs", outside=False),        # the front desk's own: hand off, list, cancel (desk_tools.py)
+    # reminder_tools.py. What they hand back may be someone else's words: a reminder set by whoever was at the Mac.
+    # Saying a reminder's been seen and marking messages read only ever quiet things, so "got it" does, whatever
+    # was read before; setting and cancelling are plans.
+    "reminders": Server("reminders", outside=True, acts="plans", looks=re.compile(r"list_\w+|reminder_done")),
+    "messages": Server("reminders", outside=True, acts="plans", looks=re.compile(r"(?:list|open)_\w+|mark_read")),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
