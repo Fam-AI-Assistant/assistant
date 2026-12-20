@@ -251,6 +251,9 @@ class ATurn(Conversation):
         b = await self.brain("mac")
         await self.say(b, "@/etc/hosts", [done()])
         self.assertIs(Claude.made[0].said[0]["client_composed"], True)
+        for text in ("@/etc/hosts", "/effort high @/etc/hosts", "/etc/hosts", "hello"):
+            with self.assertRaises(ValueError):
+                await b.command(text)
 
     async def test_a_picture_goes_with_the_words(self):
         b = await self.brain()

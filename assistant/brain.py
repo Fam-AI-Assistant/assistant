@@ -61,6 +61,7 @@ from assistant.vlog import log
 
 CHECK_S = 45                                  # the longest a check on one call may take
 BIGGEST = 32 * 1024 * 1024                    # one message: a photo is past the usual 1 MB
+_COMMAND = re.compile(r"/[a-z]+(?: [\w.\[\]-]+)?")
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s")
 
 # In every conversation. Work in the background inside one would wake it with a
@@ -453,6 +454,8 @@ class Brain:
         """One of Claude Code's own commands, like /effort. What it said, or None
         if it ran out of time or `stop()` came true; then things are put straight
         before this returns."""
+        if not _COMMAND.fullmatch(text):      # it goes in bare, so nothing anybody said can be in it
+            raise ValueError("not one of Claude Code's commands")
         if not self._client:
             await self.start()
         self._prompt, self._unfinished = None, True
