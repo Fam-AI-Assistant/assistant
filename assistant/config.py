@@ -123,13 +123,34 @@ DEFAULTS = {
     "show_usage": False,
     # A page in this Mac's own browser to type into the same conversation.
     "text_chat": {"enabled": True, "port": 8795},
+    # Background work waits when the plan runs low (usage_gate.py): past
+    # hold_at percent of the five-hour window it waits for the window to start
+    # again; past stop_at of either the window or the week, nothing in the
+    # background starts. Conversations are never held. Only the owner should
+    # turn it off.
+    "usage_gate": {"on": True, "hold_at": 75.0, "stop_at": 90.0},
+    # A long conversation is summed up (Claude Code's /compact) once it's this
+    # many tokens and the line has been quiet for a few minutes; long ones
+    # answer slowly.
+    "compaction": {"on": True, "at": 120000},
+    # Open each line's conversation a little after it starts, so the first
+    # question doesn't wait for it. That costs nothing.
+    "warm_up": True,
+    # Keep the prompt cache warm with a one-word hidden turn now and then after
+    # someone has talked, so a reply after a pause isn't slower. Each one uses a
+    # little of the plan, so it starts off.
+    "keep_cache_warm": False,
+    # How many days each line's conversation is kept.
+    "transcript_days": 90,
 }
 CHOICES = {
     "permission_mode": ("ask", "bypassPermissions"),
     "mic_mode": ("ptt", "open"),
     "effort": ("", "low", "medium", "high", "max"),
 }
-LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000)}
+LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000),
+          "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
+          "transcript_days": (1, 3650)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (

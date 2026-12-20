@@ -9,8 +9,10 @@ taken for an empty one, because the next save would make that true.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import math
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -169,14 +171,20 @@ def settled(path: Path | str) -> None:
 
 def append_log(path: Path | str, record: dict, days: int) -> None:
     """Adds a record with its time, and drops the ones older than `days`.
-    Never raises: a log that can't be kept is no reason to stop."""
+    One writer at a time, across programs, so a tidy-up never loses a record
+    being added. Never raises: a log that can't be kept is no reason to stop."""
     path, now = Path(path), time.time()
     try:
-        private_logs.append(path, json.dumps({"at": round(now), **record}, ensure_ascii=False))
-        first = read_log(path, 1, newest=False)
-        if first and now - first[0]["at"] > (days + 1) * 86400:      # tidied about once a day
-            keep = [r for r in read_log(path) if now - r["at"] <= days * 86400]
-            private_logs.write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        line = json.dumps({"at": round(now, 1), **record}, ensure_ascii=False)
+        private_logs.owner_only(path.parent)
+        held = path.with_name(f".{path.name}-writer")
+        with open(os.open(held, os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            private_logs.append(path, line)
+            first = read_log(path, 1, newest=False)
+            if first and now - first[0]["at"] > (days + 1) * 86400:      # tidied about once a day
+                keep = [r for r in read_log(path) if now - r["at"] <= days * 86400]
+                private_logs.write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
     except (OSError, ValueError, TypeError) as e:
         from assistant.vlog import log
         log(f"[records] {path.name} wasn't written ({type(e).__name__})")

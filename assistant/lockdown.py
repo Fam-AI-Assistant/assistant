@@ -43,6 +43,8 @@ SERVERS = {
     "pictures": Server("web_search", outside=True),
     "browser": Server("browser", outside=True),
     "spend": Server("paid", outside=False, acts="paid", looks=re.compile(r"check_\w+")),
+    "usage": Server("usage", outside=False),
+    "helpers": Server("jobs", outside=False),     # a background job's size check (fanout_guard.py)
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
