@@ -10,6 +10,8 @@ log or the clipboard. Standard library only, so a hook can run it on its own.
   surely(text)        only the kinds nothing else looks like, for commands and code
   looks_secret(text)  found, plus a single word shaped like a password
   redact(text)        the text with each one blanked out
+  said(text)          redact, and a message that's only a password blanked whole:
+                      for what someone said, wherever it's kept or passed on
   scrub(value)        redact on every string inside a record (its keys are left)
   cut(text, most)     redact, cut to `most`, and redact what the cut left
 
@@ -108,6 +110,45 @@ def looks_secret(text: str) -> str | None:
     return "what looks like a password" if kinds >= 3 else None
 
 
+_ENDS = "\"'()[]{}.,!?;:\u2018\u2019\u201c\u201d\u2026"
+_STRONG = re.compile(r"[^\w'\u2019.-]")       # a mark inside a word, besides a dash, dot, apostrophe or underscore
+_PIECE = re.compile(r"\d{1,2}(?::\d\d)?(?:am|pm)|\d+(?:st|nd|rd|th|s|k|m|g|gb|mb|tb|x|p|hz|d)", re.I)
+_SITE = re.compile(r"(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
+
+
+def alone(text: str) -> bool:
+    """A whole message that's one word shaped like a password, as when someone
+    types or reads one out by itself: capitals, small letters and digits mixed
+    (Fake2049Pass), letters with a mark like # or ! (Fake#Pass), or a piece
+    mixing letters and digits between dashes (zq7-xk2). Whole words and
+    numbers between dashes (Plain_Fake_2049) get past, like Route-66. Not one: a plain word
+    with a full stop after it, a hyphenated word or code with whole pieces
+    (COVID-19, Route-66, 8am-10am), a web site's name (Amazon.com), a number,
+    a path or an email address. One made only of small letters and digits gets
+    past, and so does a product name like iPhone15 the other way."""
+    word = str(text or "").strip().strip(_ENDS)
+    if (not 8 <= len(word) <= 128 or re.search(r"\s", word) or "://" in word or _SITE.fullmatch(word)
+            or word.startswith(("/", "~", "./")) or re.fullmatch(r"[^@]+@[^@]+\.[A-Za-z]{2,}", word)):
+        return False
+    upper, lower, digit, strong = (bool(r.search(word)) for r in (_UPPER, _LOWER, _DIGIT, _STRONG))
+    if not (upper or lower):
+        return False
+    if strong:
+        return digit or upper and lower
+    pieces = re.split(r"[-_.]", word)
+    if len(pieces) == 1:
+        return digit and upper and lower
+    return any(re.search(r"[A-Za-z]", x) and _DIGIT.search(x) and not _PIECE.fullmatch(x) for x in pieces)
+
+
+def said(text: str) -> str:
+    """Something a person said or typed, or the assistant said back, as it may
+    be kept or passed on: redact, and a message that's nothing but a password
+    is blanked whole. Every place that keeps what was said uses this one."""
+    text = str(text or "")
+    return BLANK if alone(text) else redact(text)
+
+
 def _blank(m: re.Match) -> str:
     for name in ("v", "w", "x"):
         if name in m.re.groupindex and m.group(name):
@@ -125,12 +166,14 @@ def redact(text: str) -> str:
     return _RUN.sub(lambda m: BLANK if _random(m.group()) else m.group(), text)
 
 
-def cut(text: str, most: int, tail: bool = False) -> str:
+def cut(text: str, most: int, tail: bool = False, spoken: bool = False) -> str:
     """Blanked, then cut to `most` characters (the last ones with `tail`), then
     blanked again, since a cut can leave half a blank that grows back the next
-    time: what comes out is the same however often it's blanked."""
-    text = redact(text)
-    return redact(text[-most:] if tail else text[:most])
+    time: what comes out is the same however often it's blanked. `spoken` is
+    for what someone said: it blanks with `said`."""
+    blank = said if spoken else redact
+    text = blank(text)
+    return blank(text[-most:] if tail else text[:most])
 
 
 def scrub(value):

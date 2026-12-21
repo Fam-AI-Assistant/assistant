@@ -1,9 +1,68 @@
 # A home assistant for your own Mac
 
-It's being built. There's nothing to install yet.
+It runs on a Mac you own, with your own Claude plan, and keeps its notes and
+settings there. You talk to it out loud (hold a key, talk, let go) or type to
+it on a page in your browser.
 
-It will run on a Mac you own, with your own Claude plan, and keep its notes and
-settings there.
+It's still being built. What's here: talking and typing at the Mac, reminders,
+web search, the morning recap, its notes, and a household with an owner. Not
+here yet: the iPhone app, the on-screen orb and the smart home.
+
+## What you need
+
+- A Mac with Apple silicon, macOS 13 or later, and about 10 GB free.
+- Your own paid Claude plan, with Claude Code installed and signed in
+  (code.claude.com). The assistant never signs in for you.
+- git, to download it and bring in updates. The first time you type `git`,
+  macOS offers to install Apple's command line tools, which include it.
+- Obsidian (free, obsidian.md), to read and change its notes.
+- If you want them, your own keys for web search (Brave Search), checking web
+  pages (Google Safe Browsing) and checking pictures (Google Cloud Vision).
+  Setup asks for each, and each can be skipped.
+
+## Install
+
+In Terminal:
+
+1. Download it: `git clone <this repository's address> assistant`, then
+   `cd assistant`.
+2. `./install.sh` brings Python and every package it needs (about 3 GB the
+   first time, with the speech models). It asks before installing uv, the
+   tool that sets up Python. Running it again is safe.
+3. `./setup.sh` walks you through the rest, one question at a time: Claude
+   Code's sign-in, your assistant's name, just you or a household (and who's
+   in it, with you as the owner), how it talks, its notes folder, your keys,
+   which key you hold to talk, how you want your Mac handled, and whether it
+   starts when you log in. Type it yourself; it won't run from Claude Code.
+   Stop any time; `./setup.sh` again picks up where it stopped, and
+   `./setup.sh again` goes through every step with your answers kept.
+4. If you didn't have it start with the Mac, `./run.sh` starts it in that
+   window (`./run.sh --no-voice` for typing only).
+
+The first time it listens, macOS asks to let it use the microphone, and the
+talk key needs Input Monitoring for the app it runs in (System Settings,
+Privacy & Security, Input Monitoring).
+
+To type instead of talking, open http://127.0.0.1:8795/ while it's running.
+Its answers show there, and are spoken too when the voice is on.
+
+`.venv/bin/python -m assistant.system_check` says what's wrong, if anything,
+and what's fine. `./update.sh` brings in a new release, and never writes over
+a change you made.
+
+## What it keeps, and where
+
+Everything it keeps is in `~/.assistant`, which only your Mac account can
+open: settings, who's in the household, saved keys, and each line's
+conversation and records. Its notes are in the folder you picked at setup.
+
+Anything that looks like a password or key is blanked before anything said to
+it is kept, shown or passed on, and a message that's nothing but a password is
+blanked whole: in the conversation, on its screen and typing page, in its
+logs, and in what reaches Claude. Claude Code keeps its own record of each
+conversation under your account (`~/.claude`); what you say reaches it already
+blanked, but what the assistant reads, such as a web page, is in that record
+as it was read.
 
 It's open source, under the GNU Affero General Public License, version 3 or
 later (`LICENSE`): use it, change it and share it. A changed copy you share,

@@ -22,7 +22,7 @@
 # Changed 2026-12-20: for a Mac with Apple silicon only; it brings a pinned
 # uv, installs every package at the exact version and checksum in
 # requirements.txt, and needs no Homebrew (the voice's pronouncing library
-# comes inside its own package).
+# comes inside its own package), and ends by pointing to ./setup.sh.
 #
 # Sets the assistant up on this Mac. Run it once; running it again is safe,
 # since each step skips what's already done.
@@ -59,9 +59,8 @@ fi
 
 echo ""
 echo "== Installed =="
-echo "To try it in this window:        ./run.sh"
-echo "To start it with the Mac:        .venv/bin/python -m assistant.main agents install"
-echo "To see that everything's right:  .venv/bin/python -m assistant.system_check"
+echo "Next, set it up: type ./setup.sh yourself, in a Terminal window in this folder."
+echo "It asks its name, who it's for, how it talks, and your keys, and checks Claude Code."
 echo ""
 echo "The first time it listens, macOS asks to let it use the microphone. The talk"
 echo "key also needs Input Monitoring for the app it runs in (System Settings,"

@@ -1,0 +1,457 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Setup: the owner's first conversation with their assistant, typed in a Terminal window.
+
+Plain code asks each question and checks each answer, so nothing is skipped
+and nothing is decided for the owner. Run it once after install.sh:
+
+  ./setup.sh                 start, or pick up where it stopped
+  ./setup.sh again           every step again, with what's saved as the answer to keep
+  ./setup.sh show            what's set up and what's left
+
+(./setup.sh is python -m assistant.setup with the program's own Python.)
+
+The steps, in order:
+  claude        Claude Code is on this Mac and signed in to the owner's own
+                plan. Setup never signs in for them: it says how, and checks.
+  name          what the assistant is called
+  household     one person, or a household, and who's in it: the owner
+                first, then anyone else with what they are (an adult, a
+                child or a guest). Nobody is the owner but the person setting
+                it up.
+  personality   how it talks: the starting one, or their own words
+  memory        the notes folder it keeps its memory in, with the CLAUDE.md
+                that says who it is, a first "Start here" note, and the
+                checks for the owner's own Claude Code sessions there
+  keys          the optional keys for web search, checking web pages and
+                checking pictures, typed hidden and saved where only this
+                Mac account can open them (credentials.py); never shown,
+                logged or put in front of the model
+  talk key      which key is held to talk
+  the Mac       how the owner wants the Mac handled (mac_use.py asks it)
+  start         whether it starts with the Mac
+
+Each step is saved as it's finished (setup.json in the assistant's own
+folder), so stopping halfway loses nothing. Changing who's in the household
+asks the Mac question again, since the old answer no longer stands.
+
+It runs only in a real Terminal window, typed by the owner: never from Claude
+Code, a conversation or a background job (and the hooks refuse it there too).
+"""
+from __future__ import annotations
+
+import getpass
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+from assistant import (
+    boot_file, config, credentials, household, json_state, mac_use, private_logs, signin_expiry, system_check)
+
+STEPS = ("claude", "name", "household", "personality", "memory", "keys", "talk key", "the Mac", "start")
+KEYS = (("brave-search", "web search", "Brave Search API key (from api-dashboard.search.brave.com)"),
+        ("safe-browsing", "checking web pages before they're opened", "Google Safe Browsing API key"),
+        ("google-vision", "checking pictures before they're shown", "Google Cloud Vision API key"))
+TIERS = {"adult": household.ADULT, "child": household.KID, "kid": household.KID, "guest": household.GUEST}
+TALK_KEYS = ("right_option", "right_cmd", "right_ctrl", "right_shift", "f13", "home")
+OBSIDIAN = Path("/Applications/Obsidian.app")
+START_HERE = """# Start here
+
+This folder is {name}'s memory. Each conversation starts fresh, so whatever it
+needs to remember is written here.
+
+## Folders
+
+(Nothing yet. Say here what each folder is for as you add them, so the next
+conversation can find things.)
+"""
+_YES = {"y", "yes", "yeah", "yep", "sure", "ok", "okay"}
+_NO = {"n", "no", "nope", "not now"}
+
+
+class Stop(Exception):
+    """The owner stopped. What's finished is kept."""
+
+
+# ---- asking ----------------------------------------------------------------------------------
+
+def say(text: str = "") -> None:
+    print(text)
+
+
+def ask(question: str, keep: str = "") -> str:
+    """A typed answer. With `keep`, Return keeps it."""
+    got = input(f"{question} " + (f"[{keep}] " if keep else "")).strip()
+    return got or keep
+
+
+def yes_no(question: str, keep: bool | None = None) -> bool:
+    hint = "(yes or no)" if keep is None else "(YES or no)" if keep else "(yes or NO)"
+    while True:
+        got = input(f"{question} {hint} ").strip().lower()
+        if not got and keep is not None:
+            return keep
+        if got in _YES or got in _NO:
+            return got in _YES
+        say("Type yes or no.")
+
+
+def choose(question: str, answers: dict[str, str], keep: str = "") -> str:
+    while True:
+        got = ask(question, keep).lower()
+        if got in answers:
+            return answers[got]
+        say("Type one of: " + ", ".join(sorted(answers)) + ".")
+
+
+def plain_words(question: str, keep: str = "", most: int = 60) -> str:
+    """Words the household file will take: printable, not too long."""
+    while True:
+        got = " ".join(ask(question, keep).split())
+        if got and got.isprintable() and len(got) <= most:
+            return got
+        say(f"That needs to be plain words, {most} letters at most.")
+
+
+def hidden(question: str) -> str:
+    """Typed without showing on the screen."""
+    return getpass.getpass(question + " ").strip()
+
+
+# ---- the saved progress ------------------------------------------------------------------------
+
+def _path() -> Path:
+    return private_logs.HOME / "setup.json"
+
+
+def progress() -> dict:
+    got = json_state.read(_path(), {})
+    got = got if isinstance(got, dict) else {}
+    done = got.get("done") if isinstance(got.get("done"), list) else []
+    answers = got.get("answers") if isinstance(got.get("answers"), dict) else {}
+    return {"done": [s for s in done if s in STEPS], "answers": answers}
+
+
+def _save(p: dict) -> None:
+    json_state.write(_path(), {"done": p["done"], "answers": p["answers"], "saved": time.strftime("%Y-%m-%d %H:%M")})
+
+
+def _finished(p: dict, step: str) -> None:
+    if step not in p["done"]:
+        p["done"].append(step)
+    _save(p)
+
+
+def _undo(p: dict, step: str) -> None:
+    p["done"] = [s for s in p["done"] if s != step]
+    _save(p)
+
+
+# ---- the steps -------------------------------------------------------------------------------------
+
+def _change(**values) -> None:
+    """Saves settings, and makes the rest of this run see them (boot_file reads
+    config.CFG, which is read once when the program starts)."""
+    config.change(**values)
+    config.CFG.clear()
+    config.CFG.update(config.load())
+
+
+def step_claude(p: dict) -> bool:
+    say("Your assistant thinks with Claude, through Claude Code signed in to your own Claude plan.")
+    while True:
+        cfg = config.load()
+        if not cfg["cli_path"] or not os.path.exists(cfg["cli_path"]):
+            say("Claude Code isn't on this Mac yet (or isn't where the settings say). Install it from")
+            say("code.claude.com, sign in with your own plan, then come back here.")
+        else:
+            kind, end, why = signin_expiry.read()
+            if kind == "in":
+                say(f"Claude Code is signed in, until {end:%B %-d}. It needs signing in again about once a month;")
+                say("the assistant warns you ahead of time.")
+                return True
+            say(f"Claude Code isn't signed in yet ({why}). In another Terminal window type claude, then /login,")
+            say("and sign in with your own Claude plan. Setup never signs in for you.")
+        if not yes_no("Check again now? (no leaves this step for later)"):
+            return False
+
+
+def step_name(p: dict) -> bool:
+    keep = p["answers"].get("name") or (household.assistant_name() if not household.load().problem else "")
+    say("What should your assistant be called? It's the name it answers to and uses for itself.")
+    p["answers"]["name"] = plain_words("Its name:", keep, most=30)
+    raw = _raw_household()
+    if raw and not household.load().problem and raw.get("assistant") != p["answers"]["name"]:
+        household.save({**raw, "assistant": p["answers"]["name"]})     # the Mac answer stays as it was
+    return True
+
+
+def _slug(name: str, taken: set[str]) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30].strip("-") or "person"
+    pid, n = base, 2
+    while pid in taken:
+        pid, n = f"{base}-{n}", n + 1
+    return pid
+
+
+def _person(question: str, keep: dict | None = None, whom: str = "them") -> dict:
+    name = plain_words(question, (keep or {}).get("name", ""))
+    called = plain_words(f"What should it call {whom}? (a first name or nickname)",
+                         ((keep or {}).get("called") or [name.split()[0]])[0])
+    return {"name": name, "called": [called]}
+
+
+def step_household(p: dict) -> bool:
+    before = household.load()
+    old = [] if before.problem else list(before.people.values())
+    say("Is this assistant just for you, or for a household?")
+    say("  one        just you")
+    say("  household  you and others who live with you. You're the owner: only you can change its settings, and")
+    say("             what's private to you (your mail, calendar, notes and files) stays yours.")
+    keep = before.kind if not before.problem else ""
+    kind = choose("one or household?", {"one": "one", "just me": "one", "me": "one", "household": "household",
+                                        "family": "household"}, keep)
+    owner_was = next((x for x in old if x.tier == household.OWNER), None)
+    say("")
+    say("You're the owner.")
+    me = _person("Your full name:", {"name": owner_was.name, "called": list(owner_was.called)} if owner_was else None,
+                 whom="you")
+    me["tier"] = household.OWNER
+    if owner_was:
+        me["id"] = owner_was.id               # the same owner, whatever name they give: their lines and records stay
+    people = [me]
+    if kind == "household":
+        others = [x for x in old if x.tier != household.OWNER]
+        if others:
+            say("")
+            say("Already listed: " + ", ".join(f"{x.name} ({x.tier})" for x in others))
+            if yes_no("Keep them as they are?", True):
+                people += [{"id": x.id, "name": x.name, "called": list(x.called), "tier": x.tier} for x in others]
+        say("")
+        say("Each other person is an adult, a child or a guest. In this version they all get what the Mac in the room")
+        say("gets (reminders, the weather, web search filtered for a child, what's on its screen) and nothing of")
+        say("yours. A child's search is filtered most.")
+        while yes_no("Add someone?", False):
+            person = _person("Their full name:")
+            person["tier"] = choose("Are they an adult, a child or a guest?", TIERS)
+            people.append(person)
+    # Someone new never gets an id anyone had before, so they never take over
+    # that person's lines, conversation or records.
+    taken = {x.id for x in old}
+    found = {}
+    for person in people:
+        pid = person.pop("id", None) or _slug(person["called"][0], taken)
+        taken.add(pid)
+        found[pid] = person
+    raw = _raw_household()
+    lines = {lid: d for lid, d in (raw.get("lines") or {}).items()
+             if lid == household.MAC or isinstance(d, dict) and d.get("person") in found}
+    lines.setdefault(household.MAC, {"shared": True, "device": "the Mac"})
+    data = {"version": household.VERSION, "assistant": p["answers"].get("name") or household.DEFAULT_NAME,
+            "kind": kind, "people": found, "lines": lines}
+    if isinstance(raw.get("quiet"), dict):
+        data["quiet"] = raw["quiet"]
+    household.save(data)
+    if not household.mac_answered():
+        _undo(p, "the Mac")                   # who's listed changed, so the old answer no longer stands
+    return True
+
+
+def _raw_household() -> dict:
+    try:
+        got = json_state.strict(household.path().read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def step_personality(p: dict) -> bool:
+    keep = p["answers"].get("personality") or boot_file.WARM
+    say("How should it talk? This is how it starts:")
+    say("")
+    say("  " + keep)
+    say("")
+    if yes_no("Keep that?", True):
+        p["answers"]["personality"] = keep
+        return True
+    while True:
+        words = " ".join(input("Say in a sentence or two how you'd like it to talk: ").split())
+        if 10 <= len(words) <= 600 and words.isprintable():
+            p["answers"]["personality"] = words
+            return True
+        say("A sentence or two, please (10 to 600 letters).")
+
+
+def step_memory(p: dict) -> bool:
+    cfg = config.load()
+    say("Its memory is a folder of notes on this Mac, which you can open and read in Obsidian.")
+    home = str(Path.home())
+    shown = "~" + cfg["agent_dir"][len(home):] if cfg["agent_dir"].startswith(home + os.sep) else cfg["agent_dir"]
+    where = os.path.abspath(os.path.expanduser(ask("Where should the notes folder be?", shown)))
+    if Path(where) != Path(cfg["agent_dir"]):
+        _change(agent_dir="~" + where[len(home):] if where.startswith(home + os.sep) else where)
+    folder = Path(config.CFG["agent_dir"])
+    personality = p["answers"].get("personality") or boot_file.WARM
+    boot = folder / "CLAUDE.md"
+    if boot.exists() and boot.read_text(encoding="utf-8") != boot_file.words(household.assistant_name(), personality):
+        say("The notes folder already has a CLAUDE.md (the file that says who the assistant is).")
+        if yes_no("Write a fresh one with this name and personality? The old one is kept as CLAUDE.md.old.", False):
+            private_logs.write(folder / "CLAUDE.md.old", boot.read_text(encoding="utf-8"))
+            boot.unlink()
+    did = boot_file.install(personality)
+    start = folder / "Start here.md"
+    if not start.exists():
+        private_logs.write(start, START_HERE.format(name=household.assistant_name()))
+        did.append("wrote Start here.md")
+    say("Notes folder ready: " + str(folder) + (f" ({', '.join(did)})" if did else ""))
+    if not OBSIDIAN.exists():
+        say("Obsidian isn't on this Mac yet. Install it from obsidian.md (it's free), then choose")
+        say(f"\"Open folder as vault\" and pick {folder}.")
+    return True
+
+
+def step_keys(p: dict) -> bool:
+    say("Three optional keys, each from your own account with that service. Paste one when asked (it won't show")
+    say("as you type), or press Return to skip it. They're saved where only this Mac account can open them.")
+    for name, what, called in KEYS:
+        say("")
+        try:
+            there = bool(credentials.get(name))
+        except (OSError, ValueError):
+            there = False
+        say(f"For {what}: your {called}." + (" One is saved already; Return keeps it." if there else ""))
+        while True:
+            value = hidden("Paste it, or press Return:")
+            if not value:
+                break
+            if re.fullmatch(r"[\x21-\x7e]{10,300}", value):
+                credentials.put(name, value)
+                say("Saved.")
+                break
+            say("That doesn't look like a key (no spaces, 10 to 300 letters and digits). Try again, or press Return.")
+    if config.load()["picture_check"] and not _saved("google-vision"):
+        say("")
+        say("Without the picture key, no pictures from the web are shown at all.")
+        if yes_no("Show pictures anyway, with only the search's own strict filter?", False):
+            _change(picture_check=False)
+    return True
+
+
+def _saved(name: str) -> bool:
+    try:
+        return bool(credentials.get(name))
+    except (OSError, ValueError):
+        return False
+
+
+def step_talk_key(p: dict) -> bool:
+    cfg = config.load()
+    say("To talk out loud you hold a key, talk, and let go. Which key? Mac laptops have no Home key.")
+    say("  right_option  the Option key on the right (a good choice on a laptop)")
+    say("  right_cmd, right_ctrl, right_shift, f13 or home (not a letter: every press of it, in any app,")
+    say("  would cut the assistant off and start it listening)")
+    keep = cfg["ptt_key"] if cfg["ptt_key"] != "home" else "right_option"
+    while True:
+        key = ask("Talk key:", keep).lower()
+        if key in TALK_KEYS:
+            _change(ptt_key=key)
+            say("The typing page works too, any time: it's at http://127.0.0.1:"
+                f"{cfg['text_chat']['port']}/ while the assistant is running.")
+            return True
+        say("Type one of those names.")
+
+
+def step_the_mac(p: dict) -> bool:
+    say("Now a few questions about this Mac, so it handles your things the way you want.")
+    say("")
+    return mac_use.interview() == 0
+
+
+def step_start(p: dict) -> bool:
+    if yes_no("Start the assistant whenever you log in to this Mac?", True):
+        from assistant import main as program
+        for line in program.install_agents():
+            say(line)
+    else:
+        say("Then start it yourself with ./run.sh in this folder (or ./run.sh --no-voice for typing only).")
+    return True
+
+
+STEP_FNS = {"claude": step_claude, "name": step_name, "household": step_household, "personality": step_personality,
+            "memory": step_memory, "keys": step_keys, "talk key": step_talk_key, "the Mac": step_the_mac,
+            "start": step_start}
+
+
+# ---- the whole of it -----------------------------------------------------------------------------------
+
+def describe(p: dict | None = None) -> list[str]:
+    p = p or progress()
+    left = [s for s in STEPS if s not in p["done"]]
+    out = [("Every step is done." if not left else "Done: " + (", ".join(s for s in STEPS if s in p["done"]) or
+                                                              "nothing yet") + ". Left: " + ", ".join(left) + ".")]
+    probs, fine = system_check.setup()
+    out += [f"Needs doing: {x}." for x in probs] + fine
+    return out
+
+
+def run(again: bool = False) -> int:
+    p = progress()
+    if again:
+        p["done"] = []
+    elif p["done"]:
+        say("Picking up where setup stopped. (./setup.sh again goes through every step.)")
+    say("Setting up your assistant. Stop any time with Ctrl-C; what's finished is kept.")
+    skipped = []
+    for step in STEPS:
+        if step in p["done"]:
+            continue
+        say("")
+        say(f"== {step[0].upper()}{step[1:]} ==")
+        if STEP_FNS[step](p):
+            _finished(p, step)
+        else:
+            skipped.append(step)
+            _save(p)
+    say("")
+    if skipped:
+        say("Left for later: " + ", ".join(skipped) + ". Run ./setup.sh again to finish.")
+    else:
+        say(f"{household.assistant_name()} is set up.")
+    for line in describe(p)[1:]:
+        say("  " + line)
+    say("")
+    say("Next: ./run.sh to try it in this window, and python -m assistant.system_check any time to see that it's right.")
+    return 0 if not skipped else 1
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[0] if argv else "go"
+    if cmd == "show":
+        for line in describe():
+            print(line)
+        return 0
+    if cmd not in ("go", "again"):
+        print("usage: ./setup.sh [again | show]")
+        return 2
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
+            os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):
+        print("Setup is the owner's own, so it only runs in a Terminal window at the Mac, typed by them, never from "
+              "Claude Code. Open Terminal, go to this folder and type ./setup.sh")
+        return 1
+    try:
+        return run(again=cmd == "again")
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped. What's finished is kept; ./setup.sh picks up from here.")
+        return 1
+    except household.Problem as e:
+        print(f"\nThe household couldn't be saved ({e}). What's finished is kept.")
+        return 1
+    except (OSError, ValueError) as e:
+        print(f"\nThat couldn't be saved ({type(e).__name__}). What's finished is kept.")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

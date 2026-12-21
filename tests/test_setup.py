@@ -1,0 +1,230 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Setup, typed by the owner in a Terminal window: every step asked and
+checked, saved as it goes, picked up where it stopped, keys kept hidden and
+private, and never run from a conversation, a job or Claude Code."""
+import io
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
+
+from assistant import (
+    config, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup, signin_expiry)
+
+FAKE_KEY = "test-token-brave-0123456789"       # made up
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        shutil.rmtree(private_logs.HOME, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, private_logs.HOME, ignore_errors=True)
+        self.notes = Path(tempfile.mkdtemp(prefix="notes-")).resolve() / "Assistant"
+        self.addCleanup(shutil.rmtree, self.notes.parent, ignore_errors=True)
+        cli = self.notes.parent / "claude"
+        cli.write_text("")
+        for p in (mock.patch.dict(config.CFG, {"agent_dir": str(self.notes)}),
+                  mock.patch.object(setup, "OBSIDIAN", self.notes.parent / "no-obsidian"),
+                  mock.patch.object(signin_expiry, "read", return_value=("in", __import__("datetime").datetime(
+                      2027, 1, 15).astimezone(), "")),
+                  mock.patch.object(program, "install_agents", return_value=["The assistant: set to start."]),
+                  mock.patch.object(mac_use.alerts, "owner")):
+            p.start()
+            self.addCleanup(p.stop)
+        config.change(agent_dir=str(self.notes), cli_path=str(cli))
+
+    def run_it(self, typed, keys=(), argv=(), tty=True, claude=False):
+        """Setup with these answers typed, and these pasted at the hidden prompts."""
+        out = io.StringIO()
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
+        with mock.patch("sys.stdin") as stdin, mock.patch("sys.stdout", out), \
+                mock.patch.dict(os.environ, {**env, **({"CLAUDECODE": "1"} if claude else {})}, clear=True), \
+                mock.patch("builtins.input", side_effect=[*typed, EOFError()]) as asked, \
+                mock.patch("getpass.getpass", side_effect=[*keys, EOFError()]) as hidden:
+            stdin.isatty.return_value = tty
+            out.isatty = lambda: tty
+            code = setup.main(list(argv))
+        prompts = "".join(str(c.args[0]) for c in asked.call_args_list + hidden.call_args_list if c.args)
+        return code, out.getvalue() + prompts
+
+    # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared.
+    HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
+                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "yes"]
+
+    def test_a_household_from_start_to_finish(self):
+        code, said = self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])
+        self.assertEqual(code, 0, said)
+        house = hh.load()
+        self.assertEqual(house.problem, "")
+        self.assertEqual((house.assistant, house.kind), ("Juniper", "household"))
+        self.assertEqual({p.name: p.tier for p in house.people.values()},
+                         {"Sam Example": hh.OWNER, "Robin Example": hh.KID})
+        self.assertEqual(hh.owner().called, ("Sam",))
+        self.assertTrue(hh.line(hh.MAC).person is None)                    # the Mac stays nobody's
+        boot = (self.notes / "CLAUDE.md").read_text()
+        self.assertIn("You're Juniper", boot)
+        self.assertIn("librarian", boot)
+        self.assertTrue((self.notes / "Start here.md").exists())
+        self.assertTrue((self.notes / ".claude" / "settings.json").exists())
+        self.assertEqual(credentials.get("brave-search"), FAKE_KEY)
+        self.assertEqual(credentials.get("safe-browsing"), "")
+        self.assertTrue(private_logs.is_private(private_logs.HOME / "secrets" / "brave-search"))
+        self.assertNotIn(FAKE_KEY, said)                                   # never shown
+        for f in private_logs.HOME.rglob("*"):
+            if f.is_file() and f.name != "brave-search":
+                self.assertNotIn(FAKE_KEY, f.read_text(errors="replace"), f)
+        self.assertEqual(config.load()["ptt_key"], "right_option")
+        self.assertTrue(config.load()["picture_check"])
+        self.assertTrue(hh.mac_answered())                                 # the Mac question was asked
+        self.assertFalse(hh.load().mac_use["only_owner"])
+        self.assertIn("Obsidian isn't on this Mac", said)
+        self.assertEqual(setup.progress()["done"], list(setup.STEPS))
+        program.install_agents.assert_called_once()
+        self.assertIn("Every step is done.", setup.describe()[0])
+
+    def test_one_person(self):
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "no", "read", "closed", "no"]
+        code, said = self.run_it(typed, keys=["", "", ""])
+        self.assertEqual(code, 0, said)
+        self.assertEqual(hh.load().kind, "one")
+        self.assertEqual(list(hh.load().people), ["sammy"])
+        self.assertEqual(hh.mac_level("mail"), hh.READ)                    # the owner's own choice, asked
+        self.assertFalse(config.load()["picture_check"])                   # they chose pictures with no key
+        self.assertIn("Then start it yourself with ./run.sh", said)
+        program.install_agents.assert_not_called()
+
+    def test_stopping_halfway_keeps_what_is_done_and_picks_up_there(self):
+        code, said = self.run_it(self.HOUSEHOLD[:9])                       # stops at the personality question
+        self.assertEqual(code, 1)
+        self.assertIn("What's finished is kept", said)
+        self.assertEqual(setup.progress()["done"], ["claude", "name", "household"])
+        self.assertEqual(hh.assistant_name(), "Juniper")
+        code, said = self.run_it(self.HOUSEHOLD[9:], keys=["", "", ""])
+        self.assertEqual(code, 0, said)
+        self.assertIn("Picking up where setup stopped", said)
+        self.assertNotIn("Its name:", said)
+        self.assertIn("librarian", (self.notes / "CLAUDE.md").read_text())
+
+    def test_again_keeps_every_answer_on_return(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        boot = (self.notes / "CLAUDE.md").read_text()
+        before = hh.path().read_text()
+        # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
+        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "yes", "no"], keys=["", "", ""],
+                                 argv=["again"])
+        self.assertEqual(code, 0, said)
+        self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
+        self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
+        self.assertNotIn("already has a CLAUDE.md", said)
+
+    def test_changing_who_is_listed_asks_the_mac_question_again(self):
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "no", "read", "read", "no"]
+        self.run_it(typed, keys=["", "", ""])
+        self.assertEqual(hh.mac_level("mail"), hh.READ)
+        setup._undo(setup.progress(), "household")
+        code, said = self.run_it(["household", "", "", "yes", "Alex Example", "Alex", "adult", "no",
+                                  "no", "yes"], keys=[])
+        self.assertEqual(hh.mac_level("mail"), hh.OFF)                     # closed until answered again
+        self.assertNotIn("the Mac", setup.progress()["done"])
+
+    def _with_lines(self):
+        raw = setup._raw_household()
+        raw["lines"].update({"sam-phone": {"person": "sam", "device": "Sam's phone"},
+                             "robin-tablet": {"person": "robin", "device": "Robin's tablet"}})
+        hh.save(raw)
+
+    def test_someone_new_never_takes_over_an_old_line(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        self._with_lines()
+        setup._undo(setup.progress(), "household")
+        # Robin taken off; a new adult also called Robin added.
+        self.run_it(["household", "", "", "no", "yes", "Robin Other", "Robin", "adult", "no"])
+        house = hh.load()
+        new = next(p for p in house.people.values() if p.name == "Robin Other")
+        self.assertNotEqual(new.id, "robin")
+        self.assertNotIn("robin-tablet", house.lines)                      # the child's line went with the child
+        self.assertIn("sam-phone", house.lines)
+
+    def test_the_owner_correcting_their_name_keeps_their_lines(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        self._with_lines()
+        setup._undo(setup.progress(), "household")
+        self.run_it(["household", "Samuel Example", "", "yes", "no"])
+        house = hh.load()
+        self.assertEqual(hh.owner().id, "sam")
+        self.assertEqual(hh.owner().name, "Samuel Example")
+        self.assertEqual(house.lines["sam-phone"].person.id, "sam")
+        self.assertEqual(house.lines["robin-tablet"].person.tier, hh.KID)
+        self.assertTrue(hh.mac_answered())                                 # the same people, so it still stands
+
+    def test_a_letter_is_not_offered_as_the_talk_key(self):
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "yes", "no"]
+        code, said = self.run_it(typed, keys=["", "", ""])
+        self.assertIn("Type one of those names.", said)
+        self.assertEqual(config.load()["ptt_key"], "f13")
+
+    def test_a_new_name_offers_a_fresh_boot_file_and_keeps_the_old(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        setup._undo(setup.progress(), "name")
+        setup._undo(setup.progress(), "memory")
+        self.run_it(["Rowan", "", "yes"])
+        self.assertIn("You're Rowan", (self.notes / "CLAUDE.md").read_text())
+        self.assertIn("You're Juniper", (self.notes / "CLAUDE.md.old").read_text())
+
+    def test_claude_not_signed_in_is_left_for_later(self):
+        with mock.patch.object(signin_expiry, "read", return_value=("out", None, "Claude Code says it isn't signed in")):
+            code, said = self.run_it(["no", *self.HOUSEHOLD], keys=["", "", ""])
+        self.assertEqual(code, 1)
+        self.assertIn("/login", said)
+        self.assertIn("Left for later: claude", said)
+        self.assertNotIn("claude", setup.progress()["done"])
+        self.assertIn("the Mac", setup.progress()["done"])
+
+    def test_a_key_that_is_not_one_is_asked_again(self):
+        code, said = self.run_it(self.HOUSEHOLD, keys=["has spaces in it", FAKE_KEY, "", ""])
+        self.assertIn("doesn't look like a key", said)
+        self.assertEqual(credentials.get("brave-search"), FAKE_KEY)
+
+    def test_never_outside_a_terminal_or_from_claude_code(self):
+        for how in ({"tty": False}, {"claude": True}):
+            code, said = self.run_it(self.HOUSEHOLD, **how)
+            self.assertEqual(code, 1)
+            self.assertIn("only runs in a Terminal window", said)
+        self.assertFalse(hh.path().exists())
+        self.assertEqual(setup.progress()["done"], [])
+
+    def test_never_from_a_conversation_or_a_job(self):
+        notes = str(self.notes)
+        for cmd in ("./setup.sh", "cd ~/assistant && ./setup.sh again", ".venv/bin/python -m assistant.setup",
+                    "python3 assistant/setup.py", "python -c 'import assistant.setup'"):
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.SETUP, cmd)
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, job=True), hooks.SETUP, cmd)
+            self.assertNotEqual(hooks.check("Bash", {"command": cmd}, notes, typed=True), hooks.SETUP, cmd)
+        self.assertNotEqual(hooks.check("Bash", {"command": "cat assistant/setup.py"}, notes), hooks.SETUP)
+
+    def test_the_progress_file_is_private_and_damage_starts_over(self):
+        self.run_it(self.HOUSEHOLD[:3])
+        f = private_logs.HOME / "setup.json"
+        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        f.write_text("{")
+        self.assertEqual(setup.progress(), {"done": [], "answers": {}})
+
+    def test_the_scripts(self):
+        repo = Path(setup.__file__).resolve().parent.parent
+        script = repo / "setup.sh"
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertIn("-m assistant.setup", script.read_text())
+        self.assertIn("./setup.sh", (repo / "install.sh").read_text())
+        readme = (repo / "README.md").read_text()
+        self.assertNotIn("nothing to install", readme.lower())
+        for step in ("./install.sh", "./setup.sh", "./run.sh"):
+            self.assertIn(step, readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

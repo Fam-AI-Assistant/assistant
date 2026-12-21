@@ -154,6 +154,17 @@ class Turns(LineCase):
         self.assertEqual(transcript.recent(hh.MAC)[0]["device"], main.TYPED)
         self.assertIsNotNone(self.line.last_ask)
 
+    async def test_a_password_is_blanked_before_anything_has_it(self):
+        with mock.patch.object(spend_gate, "heard") as heard:
+            await self.line.heard("Fake#Pass2049", typed=True)
+            await self.settle()
+        self.assertEqual(self.line.desk.asked, ["[redacted]"])             # the model, and Claude Code's record
+        heard.assert_called_once_with(hh.MAC, "[redacted]")
+        self.assertEqual(self.said()[0], (False, "[redacted]"))
+        await self.line.heard("the wifi password: Fake#Pass2049", typed=True)
+        await self.settle()
+        self.assertNotIn("Fake#Pass2049", str(self.line.desk.asked) + str(self.said()))
+
     async def test_nothing_said_is_nothing_done(self):
         await self.line.heard("   ")
         self.assertIsNone(self.line.task)

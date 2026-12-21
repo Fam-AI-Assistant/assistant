@@ -11,8 +11,9 @@ while of it, so nobody has to repeat themselves after a restart.
 It's that line's alone, and that person's: a line handed to someone else
 starts a new file (household.folder). Only that line's own conversation is
 ever handed this file's words; the owner can open the folder, nobody else can.
-Anything that looks like a password or key is blanked before it's kept, by
-the same blanking as every line's records (json_state), before it's cut.
+Anything that looks like a password or key is blanked before it's kept, and
+so is a message that's nothing but a password (secret_shapes.said, the same
+blanking the Mac's screen and what reaches the model use), before it's cut.
 
 Turns no person asked for (warming up, keeping the cache warm, compacting)
 are never written here.
@@ -38,7 +39,7 @@ def path(line: str | None) -> Path:
 def append(line: str | None, from_assistant: bool, text: str, device: str = "", **extra) -> None:
     """One entry. `extra` is anything a reader needs about it: kind ("job
     result"), job. Never raises."""
-    text = secret_shapes.cut(str(text or "").strip(), TEXT_MAX)
+    text = secret_shapes.cut(str(text or "").strip(), TEXT_MAX, spoken=True)
     if not text:
         return
     entry = {"from_assistant": bool(from_assistant), "text": text,

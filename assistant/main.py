@@ -78,8 +78,8 @@ from pathlib import Path
 
 from assistant import (
     alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, line_quiet,
-    line_watchdog, morning_recap, packets, private_logs, reminders, screen_tools, signals, spend_gate, transcript,
-    upkeep, usage_gate, warmup, web_search)
+    line_watchdog, morning_recap, packets, private_logs, reminders, screen_tools, secret_shapes, signals, spend_gate,
+    transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -220,7 +220,11 @@ class MacLine:
         """Something said or typed at the Mac. `spoke_from` is when they began
         speaking (time.monotonic): only what was begun after a question was
         asked can be its answer."""
-        text = " ".join(str(text or "").split())
+        # Blanked before anything keeps it or passes it on: the conversation,
+        # the screen, and the model, whose own session record (Claude Code's)
+        # this program can't blank afterwards. A password said by itself goes
+        # in as "[redacted]".
+        text = secret_shapes.said(" ".join(str(text or "").split()))
         if not text:
             signals.set_state("idle")
             return
@@ -504,7 +508,8 @@ async def mac_line(stop: asyncio.Event, voice: bool, wake=None) -> None:
         listening = Listening(line, loop)
         if CFG["text_chat"]["enabled"]:
             from assistant import text_chat
-            page = text_chat.start(listening.typed, household.assistant_name(), CFG["text_chat"]["port"])
+            page = text_chat.start(listening.typed, household.assistant_name(), CFG["text_chat"]["port"],
+                                   voice=not isinstance(mouth, Silent), said=signals.said_since)
         if hearing:
             from assistant import ears
             if CFG["mic_mode"] == "open":
@@ -605,6 +610,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             loop.add_signal_handler(sig, stop.set)
     flight_recorder.record(None, "assistant started", "with the voice" if voice else "without the voice")
+    signals.clear()                           # nothing from before this start (what was said included) is shown again
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
              "upkeep": upkeep.Runner()}
     jobs = deferred.Runner(servers=job_tools)

@@ -52,6 +52,8 @@ PAID = ("That service costs money, so it's only used through the program, which 
         "and wait for the answer.")
 MAC_USE = ("How the Mac is used is the owner's own answer, typed at the Mac's keyboard in a Terminal window "
            "(python -m assistant.mac_use). Say that; it isn't changed or run from here.")
+SETUP = ("Setup is the owner's own, typed at the Mac's keyboard in a Terminal window (./setup.sh in the program's "
+         "folder). Say that; it isn't run from here.")
 
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
@@ -60,6 +62,7 @@ _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync
                      r"\b(?:e|f)?grep\b[^\n;&|]*\s-(?:\w*[rR]|-recursive|-dereference)|"
                      r"\b(?:cp|ls|scp)\b[^\n;&|]*\s-\w*[rRa]|\*\*", re.I)
 _MAC_USE = re.compile(r"mac[\W_]*use", re.I)
+_SETUP = re.compile(r"assistant\.setup\b|\bsetup\.sh\b|\bpython[\d.]*\b[^\n;&|]*assistant/setup\.py", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -158,6 +161,8 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
             return PAID
         if not typed and _MAC_USE.search(command):
             return MAC_USE
+        if not typed and _SETUP.search(command):
+            return SETUP
         kind = secret_shapes.surely(command)
         if kind:
             return NOTE.format(kind)

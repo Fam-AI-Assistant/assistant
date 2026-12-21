@@ -4,6 +4,7 @@
 import contextlib
 import http.client
 import io
+import json
 import re
 import subprocess
 import sys
@@ -748,6 +749,44 @@ class TypingPage(unittest.TestCase):
         self.assertEqual(self.send("x", Content_Length="-5"), 413)
         self.assertEqual(self.ask("GET", "/else")[0], 404)
         self.assertEqual(self.typed, [])
+
+    def test_the_answer_shows_on_the_page(self):
+        lines = [{"from_assistant": False, "text": "what's the weather", "ts": 10.0},
+                 {"from_assistant": True, "text": "Sunny and mild.", "ts": 11.0}]
+        server = text_chat.start(print, "Juniper", 0, voice=False,
+                                 said=lambda after: {"now": 12.0, "state": "idle",
+                                                     "entries": [e for e in lines if e["ts"] > float(after)]})
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.server, self.port = server, server.server_port
+        status, page = self.ask("GET")
+        self.assertIn("nothing is spoken", page)
+        self.assertIn("/said?after=", page)
+        status, body = self.ask("GET", "/said?after=10.5", X_Page_Code=server.code)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["entries"], lines[1:])
+        for over in ({}, {"X_Page_Code": "x"}, {"X_Page_Code": server.code, "Host": f"example.com:{self.port}"},
+                     {"X_Page_Code": server.code, "Origin": "http://example.com"}):
+            status, body = self.ask("GET", "/said?after=0", **over)
+            self.assertEqual(status, 403, over)
+            self.assertNotIn("Sunny", body)
+
+    def test_with_the_voice_on_it_says_so(self):
+        self.assertIn("spoken too", self.ask("GET")[1])
+        status, body = self.ask("GET", "/said?after=nonsense", X_Page_Code=self.server.code)
+        self.assertEqual((status, json.loads(body)["entries"]), (200, []))
+
+    def test_what_the_page_is_given(self):
+        signals.clear()
+        signals.add_said(False, "first")
+        mark = time.time()
+        time.sleep(0.01)
+        signals.add_said(False, "Fake#Pass2049")
+        signals.set_state("thinking")
+        got = signals.said_since(mark)
+        self.assertEqual([e["text"] for e in got["entries"]], ["[redacted]"])
+        self.assertEqual(got["state"], "thinking")
+        self.assertEqual(signals.said_since("x")["entries"][0]["text"], "first")
 
     def test_a_taken_port_is_no_trouble(self):
         self.assertIsNone(text_chat.start(print, "x", self.port))

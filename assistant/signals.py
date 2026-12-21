@@ -21,6 +21,8 @@
 # Changed 2026-12-19: the files moved into the assistant's own owner-only
 # folder and each is swapped in whole; the jobs list and the recent
 # conversation were added, and links to other programs taken out.
+# Changed 2026-12-20: the recent conversation is blanked like the
+# conversation itself, so a password said aloud isn't kept for the screen.
 """The signal bus: small files the Mac's screen watches.
 
 The voice leaves notes and the screen reads them, so either can stop and start
@@ -45,11 +47,12 @@ import time
 
 import numpy as np
 
-from assistant import json_state, private_logs
+from assistant import json_state, private_logs, secret_shapes
 from assistant.config import CFG
 from assistant.vlog import log
 
 SAID_KEPT = 30
+SAID_MOST = 20_000                            # characters a line, like the conversation's
 WAVE_EVERY_S = 1.0 / 15                       # plenty for a screen to draw from
 _lock = threading.Lock()
 _last_wave = 0.0
@@ -142,11 +145,14 @@ def set_jobs(items: list[dict]):
 
 
 def add_said(from_assistant: bool, text: str):
-    """One more line of the conversation, for the screen to show."""
+    """One more line of the conversation, for the screen and the typing page to
+    show. Blanked like the conversation itself (secret_shapes.said), so the
+    screen never shows or keeps a password the conversation wouldn't."""
+    text = secret_shapes.cut(str(text or "").strip(), SAID_MOST, spoken=True)
     if text.strip():
         with _lock:
             entries = recent_said(SAID_KEPT - 1)
-            entries.append({"from_assistant": from_assistant, "text": text.strip(), "ts": time.time()})
+            entries.append({"from_assistant": bool(from_assistant), "text": text, "ts": time.time()})
             _put_json("said.json", {"entries": entries})
 
 
@@ -155,6 +161,23 @@ def recent_said(limit: int = 8) -> list[dict]:
     found = json_state.read(folder() / "said.json", {})
     entries = found.get("entries") if isinstance(found, dict) else None
     return entries[-limit:] if isinstance(entries, list) else []
+
+
+def said_since(after: float) -> dict:
+    """For the typing page: the lines said after `after` (a time from this
+    clock), oldest first, what the voice is doing now, and the time now."""
+    try:
+        after = float(after)
+    except (TypeError, ValueError):
+        after = 0.0
+    entries = [{"from_assistant": bool(e.get("from_assistant")), "text": str(e.get("text") or ""), "ts": e["ts"]}
+               for e in recent_said(SAID_KEPT)
+               if isinstance(e, dict) and isinstance(e.get("ts"), (int, float)) and e["ts"] > after]
+    try:
+        state = (folder() / "voice_state").read_text(encoding="utf-8").strip()[:20]
+    except OSError:
+        state = ""
+    return {"now": time.time(), "state": state, "entries": entries}
 
 
 def clear():

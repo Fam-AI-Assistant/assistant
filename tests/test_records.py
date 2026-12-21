@@ -11,8 +11,10 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_walls import OWNER, Case
 
 from assistant import (
-    compaction, config, flight_recorder as fr, household as hh, json_state, private_logs, transcript, usage_gate,
-    warmup)
+    compaction, config, deferred, flight_recorder as fr, household as hh, json_state, private_logs, secret_shapes,
+    signals, transcript, usage_gate, warmup, web_search)
+
+FAKE = "Fake#Pass2049"                        # a made-up password, nobody's
 
 
 class Timeline(Case):
@@ -85,6 +87,45 @@ class Conversations(Case):
         with mock.patch.object(json_state.time, "time", return_value=time.time() + 3 * 86400):
             transcript.append(OWNER, False, "new")
         self.assertEqual([e["text"] for e in transcript.recent(OWNER)], ["new"])
+
+
+class PasswordsSaidAloud(Case):
+    """A password said or typed, with words around it or by itself, is kept
+    nowhere: not the conversation, the Mac's screen, a job, or the search log."""
+
+    def test_a_lone_password_is_blanked_whole(self):
+        for word in (FAKE, FAKE + "!", f"  {FAKE}. ", "Zq7-xk2-pp9w", "Plain_Fake2049", "Mr.Fake.Name!x"):
+            self.assertTrue(secret_shapes.alone(word), word)
+            self.assertEqual(secret_shapes.said(word), secret_shapes.BLANK, word)
+        for word in ("Absolutely.", "Mother-in-law", "owner@example.com", "12/20/2026", "1,234,567", "hello",
+                     "./notes/today.md", "Thanks!", "everything", "Basketball?", "yes", "", "Amazon.com",
+                     "Weather.com.", "COVID-19", "covid-19", "Route-66", "8am-10am", "4K-HDR", "Okay-dokey!",
+                     "Wednesday?", "Mississippi", "Saint-Louis", "$1,500.00", "50-50", "Mr.Rogers", "Pre-K"):
+            self.assertFalse(secret_shapes.alone(word), word)
+            self.assertEqual(secret_shapes.said(word), secret_shapes.redact(word), word)
+
+    def test_every_store_of_what_was_said(self):
+        for text in (FAKE, f"my password is {FAKE}", f"password: {FAKE}"):
+            transcript.append(hh.MAC, False, text, "the Mac, typed")
+            signals.add_said(False, text)
+            signals.add_said(True, text)
+        kept = [hh.folder(hh.MAC) / "transcript.jsonl", signals.folder() / "said.json"]
+        for f in kept:
+            self.assertNotIn(FAKE, f.read_text(), f.name)
+            self.assertIn("[redacted]", f.read_text(), f.name)
+        self.assertNotIn(FAKE, str(signals.said_since(0)))
+        self.assertNotIn(FAKE, deferred.kept_words(FAKE) + deferred.kept_words(f"my password is {FAKE}"))
+
+    def test_the_shared_search_log(self):
+        web_search.note(hh.MAC, "search", FAKE, [], "", 0)
+        logged = private_logs.HOME / "logs" / "shared-searches.jsonl"
+        self.assertTrue(logged.exists())
+        self.assertNotIn(FAKE, logged.read_text())
+
+    def test_a_record_is_never_newer_than_it_is(self):
+        with mock.patch.object(json_state.time, "time", return_value=1797800000.96):
+            transcript.append(OWNER, False, "just before a change")
+        self.assertLessEqual(transcript.recent(OWNER)[0]["at"], 1797800000.96)
 
 
 class FakeBrain:

@@ -192,7 +192,9 @@ def append_log(path: Path | str, record: dict, days: int) -> None:
     being added. Never raises: a log that can't be kept is no reason to stop."""
     path, now = Path(path), time.time()
     try:
-        line = json.dumps({"at": round(now, 1), **_kept(path, record)}, ensure_ascii=False)
+        # Rounded down, never up: a record must never look newer than it is
+        # (the Mac's conversation leaves out what was said before a change).
+        line = json.dumps({"at": math.floor(now * 10) / 10, **_kept(path, record)}, ensure_ascii=False)
         private_logs.owner_only(path.parent)
         held = path.with_name(f".{path.name}-writer")
         with open(os.open(held, os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:

@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from assistant import config, credentials, household, json_state, private_logs, safe_web, spend_gate
+from assistant import config, credentials, household, json_state, private_logs, safe_web, secret_shapes, spend_gate
 from assistant.vlog import log
 
 WEB = "https://api.search.brave.com/res/v1/web/search"
@@ -183,7 +183,7 @@ def note(line: str | None, what: str, words: str, shown: list[str], why: str, he
     """One line in the owner's log of the shared Mac's searches."""
     if household.shared(line):
         json_state.append_log(private_logs.HOME / "logs" / "shared-searches.jsonl", {
-            "line": str(line)[:40], "what": what, "words": words, "shown": shown, "held_back": held_back,
+            "line": str(line)[:40], "what": what, "words": secret_shapes.said(words), "shown": shown, "held_back": held_back,
             **({"why": why} if why else {})}, LOG_DAYS)
 
 

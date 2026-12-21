@@ -26,7 +26,7 @@ import re
 import secrets
 import time
 
-from assistant import household, json_state, lockdown, private_logs, yes_words
+from assistant import household, json_state, lockdown, private_logs, secret_shapes, yes_words
 
 SERVICES = {"brave-search": "Brave web searches past the free ones"}
 GOOD_FOR_S = 24 * 3600                        # a question nobody answered, and a yes nobody used
@@ -67,7 +67,7 @@ def _records():
 
 def ask(what: str, dollars: float, service: str, line: str, uses: int = 1) -> dict:
     """Writes a request down. Telling the owner about it is the caller's."""
-    what = " ".join(str(what or "").split())[:300]
+    what = secret_shapes.cut(" ".join(str(what or "").split()), 300)
     if not household.may(line, "paid"):
         raise Refused("this line doesn't have anything that costs money")
     if service not in SERVICES:

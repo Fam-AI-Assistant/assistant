@@ -99,7 +99,7 @@ def _folder(line: str | None, who: str | None = None) -> Path:
 
 def kept_words(words: str) -> str:
     """Their words as a job keeps them: trimmed, with anything secret blanked."""
-    return secret_shapes.cut(str(words or "").strip(), WORDS_MAX)
+    return secret_shapes.cut(str(words or "").strip(), WORDS_MAX, spoken=True)
 
 
 @contextlib.contextmanager
