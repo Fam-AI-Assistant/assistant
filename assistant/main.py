@@ -23,8 +23,9 @@
 # also starts every loop that runs behind it (reminders, background jobs,
 # the panels, the morning recap, upkeep, tidying), beats so the watch for
 # dead lines can see it, and can set itself up to start with the Mac. The
-# spoken session commands and asking-mode switches wait for the owner's
-# proof at the Mac.
+# spoken session commands and asking-mode switches wait for the shared Mac's
+# restricted console; the ones that change a setting stay the owner's, from
+# setup.
 """The assistant itself: the voice at the Mac, the typing page, and every loop behind them.
 
 One program, started by macOS when the owner logs in (or by run.sh in a

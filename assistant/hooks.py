@@ -6,6 +6,8 @@
   saved secrets       nothing reads, searches or changes that folder
   the private folder  settings, who may do what, money records: only this
                       program changes them, never a conversation
+  how the Mac is used the owner's own answer, given at the Mac's keyboard;
+                      a conversation or a job doesn't run that command
   how it behaves      a conversation doesn't touch the hooks and permissions,
                       and a background job doesn't touch the boot file or this
                       program either
@@ -48,6 +50,8 @@ NOTE = ("That has what looks like {} in it. Those never go in a note or a comman
         "(\"it's in the password manager, under Wi-Fi\").")
 PAID = ("That service costs money, so it's only used through the program, which asks the owner first. Ask to spend, "
         "and wait for the answer.")
+MAC_USE = ("How the Mac is used is the owner's own answer, typed at the Mac's keyboard in a Terminal window "
+           "(python -m assistant.mac_use). Say that; it isn't changed or run from here.")
 
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
@@ -55,6 +59,7 @@ _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI
 _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync|du|chmod|chown|rm|mv)\b|"
                      r"\b(?:e|f)?grep\b[^\n;&|]*\s-(?:\w*[rR]|-recursive|-dereference)|"
                      r"\b(?:cp|ls|scp)\b[^\n;&|]*\s-\w*[rRa]|\*\*", re.I)
+_MAC_USE = re.compile(r"mac[\W_]*use", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -151,6 +156,8 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
             return SECRETS
         if _PAID.search(command):
             return PAID
+        if not typed and _MAC_USE.search(command):
+            return MAC_USE
         kind = secret_shapes.surely(command)
         if kind:
             return NOTE.format(kind)

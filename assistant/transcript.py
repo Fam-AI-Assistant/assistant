@@ -52,14 +52,15 @@ def recent(line: str | None, most: int = 200) -> list[dict]:
     return json_state.read_log(path(line), most)
 
 
-def catch_up(line: str | None, now: float | None = None) -> str:
+def catch_up(line: str | None, now: float | None = None, since: float = 0) -> str:
     """What was said on this line in the last couple of hours, for the first
     turn of a fresh conversation. "" when there's nothing. The assistant's
     side may repeat a page or an email, so it goes in as outside text
-    (Brain.ask's `outside`), never as the person's own words."""
+    (Brain.ask's `outside`), never as the person's own words. Nothing from
+    before `since` (the Mac: when what's open there last changed)."""
     now = time.time() if now is None else now
     lines, size = [], 0
-    for e in reversed([e for e in recent(line, CATCH_UP_LINES) if now - e["at"] <= CATCH_UP_S]):
+    for e in reversed([e for e in recent(line, CATCH_UP_LINES) if now - e["at"] <= CATCH_UP_S and e["at"] >= since]):
         said = f"{'You' if e.get('from_assistant') else 'They'}: {e.get('text', '')}"
         if size + len(said) > CATCH_UP_CHARS:
             break

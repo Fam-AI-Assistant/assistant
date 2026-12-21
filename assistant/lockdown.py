@@ -9,7 +9,10 @@ off stops at once, even in the middle of a conversation.
 
 The one thing not on a list: a connector the owner added to their own Claude
 account. It works on the owner's own line and nowhere else, and what it hands
-back is treated as written by a stranger (web_guard.py).
+back is treated as written by a stranger (web_guard.py). The one exception is
+the owner's own answer about the Mac (household.mac_level): their mail and
+calendar connectors there, reading only or reading and changing, as they
+chose. Every other connector stays refused at the Mac either way.
 
 A tool server built later adds its row to SERVERS. Until it does, nobody but
 the owner can reach it.
@@ -146,6 +149,9 @@ def refused(line: str | None, tool: str, desk: bool = False) -> str:
         ok = tool in builtins(line, desk)
     elif server.feature is None:
         ok = _owners_own(line)
+    elif line == household.MAC and server.feature in household.AT_THE_MAC:
+        level = household.mac_level(server.feature)
+        ok = level == household.CHANGE or level == household.READ and only_looks(tool)
     else:
         ok = household.may(line, server.feature)
     if ok:
@@ -166,6 +172,14 @@ def about(line: str | None) -> str:
                     "the owner. Anything private to one person isn't reachable from here: say it waits for their own "
                     "line, and don't guess at it. The address of the account this Mac uses may be in front of you. That's "
                     "the owner's: never say it, or any part of it.")
+        opened = [f"their {what}" + (" (reading only)" if level == household.READ else "")
+                  for what in household.AT_THE_MAC
+                  if line == household.MAC and (level := household.mac_level(what)) != household.OFF]
+        if opened:
+            said.append("One exception, the owner's own choice, made at setup: " + " and ".join(opened)
+                        + " can be reached here, knowing whoever is at the Mac could ask. Answer about them when asked, "
+                        "without saying more than was asked. Nothing else private to the owner is reachable here, and "
+                        "no other connected service.")
     elif here.tier == household.OWNER:
         said.append("This is the owner's own line.")
     else:

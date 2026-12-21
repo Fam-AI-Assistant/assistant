@@ -9,7 +9,8 @@ depend on one. Three ways, and an alert takes every one that's working:
                the Mac's alert panel (its line's Messages), and the assistant
                says it at the next conversation at the Mac. Anybody in the room
                can close an entry; a security alert stays on a list of ones
-               the owner hasn't seen until the owner's proof clears it.
+               the owner hasn't seen, which closing it doesn't clear, so
+               it's always there for the owner to find.
   their phone  The owner's own phone line: saved in its Messages, and pushed
                once the phone connection is built. Not yet.
   email        From the owner's own mail account to itself, through a sign-in

@@ -10,8 +10,9 @@
   3. The paid tool uses the request up, one use at a time, never past the
      number or the amount. A yes is good for a day.
 
-At the shared Mac nobody can answer, since anybody could be talking there. The
-owner's proof at the Mac will be the second way to say yes.
+At the shared Mac nobody can answer, since anybody could be talking there,
+whatever the owner chose about the Mac (mac_use.py opens only their mail and
+calendar there, never spending).
 
 If the records can't be read, nothing is spent.
 """

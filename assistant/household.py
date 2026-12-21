@@ -12,12 +12,24 @@ assistant: the shared Mac in the room, or one person's phone.
    "people": {"sam": {"name": "Sam Example", "called": ["Sam"], "tier": "owner"}},
    "lines": {"mac": {"shared": true, "device": "the Mac"},
              "sam-phone": {"person": "sam", "device": "Sam's iPhone", "on": ["mail"]}},
-   "quiet": {"from": "21:30", "to": "07:00"}}
+   "quiet": {"from": "21:30", "to": "07:00"},
+   "mac_use": {"only_owner": true, "mail": "read", "calendar": "off", "people": ["sam"], "owner": "sam"}}
 
 What a line may do has two halves, and it needs both: CEILING below, in code,
 says which tiers may ever have a thing; "on" in the file says whether it's
 switched on there. So no edit to the file can give a child's line the owner's
 mail.
+
+"mac_use" is the owner's own answer to how the Mac is used (mac_use.py asks
+it at the Mac's keyboard). It sits apart from the Mac's line on purpose: that
+line always belongs to nobody, whatever the answer, so nothing that asks "is
+this the owner's own line?" ever says yes for it. The answer can open only
+the owner's mail and calendar at the Mac, reading or reading and changing,
+and only when the owner said nobody else uses it. With no answer, a damaged
+one, or one given when different people were listed or someone else was the
+owner, they stay closed. Saving the file keeps whatever answer is already on
+disk unless mac_use.py hands in a new one, so nothing else that saves the file
+can open it.
 
 Anything that doesn't make sense counts as the least it could mean. A file that
 can't be read leaves nobody as the owner, every line a guest's and every switch
@@ -64,6 +76,12 @@ CEILING = {
     "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
 }
 ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
+# What the owner's answer about the Mac can open there, and how far. Nothing
+# else of theirs ever: not their notes (no tool reads notes without also
+# opening the Mac's files), files, jobs, settings, spending or the self-check.
+AT_THE_MAC = ("mail", "calendar")
+OFF, READ, CHANGE = "off", "read", "change"
+LEVELS = (OFF, READ, CHANGE)
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -101,6 +119,7 @@ class Household:
     people: dict[str, Person] = field(default_factory=dict)
     lines: dict[str, Line] = field(default_factory=dict)
     quiet: tuple[time, time] | None = None
+    mac_use: dict = field(default_factory=dict)   # the owner's answer, as written; see mac_level()
     problem: str = ""                         # why the file wasn't used, if it wasn't
 
 
@@ -160,8 +179,10 @@ def parse(data) -> Household:
     if quiet is not None:
         _need(isinstance(quiet, dict), "quiet hours need two times like 21:30")
         quiet = (_clock(quiet.get("from")), _clock(quiet.get("to")))
+    mac_use = data.get("mac_use")
     return Household(_words(data.get("assistant"), "the assistant's name"), data["kind"], folk,
-                     {lid: _line(lid, d, folk) for lid, d in lines.items()}, quiet)
+                     {lid: _line(lid, d, folk) for lid, d in lines.items()}, quiet,
+                     dict(mac_use) if isinstance(mac_use, dict) else {})
 
 
 def path() -> Path:
@@ -183,9 +204,22 @@ def load() -> Household:
         return Household(problem=f"it can't be read ({type(e).__name__})")
 
 
-def save(data: dict) -> Household:
+_KEEP = object()
+
+
+def save(data: dict, mac_use=_KEEP) -> Household:
     """Checks it first, so what's on disk was always good when it was written.
-    Only setup and the owner's approved changes call this."""
+    Only setup and the owner's approved changes call this. The owner's answer
+    about the Mac is kept as it is on disk (none, if the file can't be read)
+    unless `mac_use` is given, which only mac_use.py does."""
+    data = {k: v for k, v in data.items() if k != "mac_use"}
+    if mac_use is _KEEP:
+        try:
+            mac_use = json_state.strict(path().read_text(encoding="utf-8")).get("mac_use")
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            mac_use = None
+    if isinstance(mac_use, dict):
+        data["mac_use"] = mac_use
     text = json.dumps(data, indent=1, ensure_ascii=False)
     house = parse(json_state.strict(text))
     private_logs.write(path(), text + "\n")
@@ -204,11 +238,55 @@ def tier(line_id: str | None) -> str:
 
 
 def may(line_id: str | None, what: str) -> bool:
-    """Whether this line has this, right now."""
-    here = load().lines.get(line_id or "")
-    if here is None or here.tier not in CEILING.get(what, ()):
+    """Whether this line has this, right now. At the Mac, the owner's mail and
+    calendar follow the owner's own answer (mac_level), whoever is talking."""
+    house = load()
+    here = house.lines.get(line_id or "")
+    if here is None:
+        return False
+    if line_id == MAC and what in AT_THE_MAC:
+        return _mac_level(house, what) != OFF
+    if here.tier not in CEILING.get(what, ()):
         return False
     return what in ALWAYS_ON or what in here.on
+
+
+def _mac_level(house: Household, what: str) -> str:
+    answer = house.mac_use
+    if house.problem or what not in AT_THE_MAC or answer.get("only_owner") is not True:
+        return OFF
+    # Given when these same people were listed: someone added or taken off
+    # since puts it back to closed until the owner answers again.
+    if answer.get("people") != sorted(house.people) or answer.get("owner") != _owner_id(house):
+        return OFF
+    level = answer.get(what)
+    return level if level in LEVELS else OFF
+
+
+def mac_level(what: str) -> str:
+    """How far the owner opened their own mail or calendar at the Mac: "off",
+    "read" or "change". Off until they've said nobody else uses it."""
+    return _mac_level(load(), what)
+
+
+def mac_answered() -> bool:
+    """Whether the owner's answer about the Mac still stands (it lapses when the
+    people listed change)."""
+    house = load()
+    answer = house.mac_use
+    return (not house.problem and isinstance(answer.get("only_owner"), bool)
+            and answer.get("people") == sorted(house.people) and answer.get("owner") == _owner_id(house))
+
+
+def mac_state() -> str:
+    """What's open at the Mac right now, in a few letters ("mail:read calendar:off"),
+    so a conversation there can tell when it changed."""
+    house = load()
+    return " ".join(f"{what}:{_mac_level(house, what)}" for what in AT_THE_MAC)
+
+
+def _owner_id(house: Household) -> str | None:
+    return next((p.id for p in house.people.values() if p.tier == OWNER), None)
 
 
 def shared(line_id: str | None) -> bool:

@@ -161,7 +161,7 @@ def get(line: str | None, ref: str, bound: str | None = None) -> dict | None:
 def set_read(line: str | None, ids: list[str] | None, read: bool = True, bound: str | None = None) -> list[str]:
     """Marks these (every one, for None) read or unread. Only this line's own.
     Gives back the ids that changed. Reading a security alert doesn't clear
-    it: only the owner's proof does that."""
+    it, so it stays on the owner-hasn't-seen list (waiting_for_owner)."""
     wanted = None if ids is None else {str(i) for i in ids}
     changed = []
     try:
@@ -193,8 +193,10 @@ def is_read(line: str | None, message_id: str, bound: str | None = None) -> bool
 
 def waiting_for_owner(line: str = household.MAC) -> list[dict]:
     """Security alerts on this line the owner hasn't cleared yet, oldest first.
-    Closing one on the screen doesn't take it off; the owner's proof at the
-    Mac will (that comes with the shared Mac's own piece of the build)."""
+    Closing one on the screen doesn't take it off, and nothing at the shared
+    Mac clears one, since anybody could be there. Nothing clears one yet:
+    that waits for the owner's own line on the phone. Like every message, one
+    goes after 30 days."""
     return [m for m in reversed(all_of(line)) if m.get("security") and not m.get("cleared")]
 
 

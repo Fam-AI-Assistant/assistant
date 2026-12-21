@@ -98,8 +98,14 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
                 probs.append(f"the key for {what} hasn't been saved")
         except (OSError, ValueError) as e:
             probs.append(f"the key for {what} can't be used ({type(e).__name__})")
-    return probs, ([] if probs else ["The settings, the household file, Claude Code, the notes folder and the keys "
-                                     "are all in place."])
+    fine = [] if probs else ["The settings, the household file, Claude Code, the notes folder and the keys are all "
+                             "in place."]
+    if not house.problem:                     # a safe state either way, so it's said, never a problem
+        fine.append("How this Mac is used: " + (
+            "answered by the owner (python -m assistant.mac_use show says what's open)." if household.mac_answered()
+            else "not answered yet, so nothing private to the owner is open at the Mac (the owner answers with "
+                 "python -m assistant.mac_use, typed at the Mac)."))
+    return probs, fine
 
 
 def reaching(now: float | None = None) -> tuple[list[str], list[str]]:

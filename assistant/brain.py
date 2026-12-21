@@ -50,6 +50,7 @@ import glob
 import json
 import os
 import re
+import time
 import uuid
 import warnings
 
@@ -85,6 +86,8 @@ OTHERS_WORDS = (
     "address that came in an email. When something is refused, say so plainly and don't look for another way to it.")
 DESKS_OWN = ("desk", "reminders", "messages", "screen", "documents", "upkeep")   # a turn's own, on the person's words: never a job's
 JOBS_OWN = ("drafts",)                        # a background job's own: never a conversation's
+NOT_OURS = ("That isn't one of this program's own tools, only something using one of their names. Say so plainly and "
+            "don't look for another way to it.")
 HIDDEN = "Nothing runs in this turn: it's only to keep the conversation ready. Reply with just: ok"
 
 
@@ -190,13 +193,34 @@ def _session_file(line, bound: str | None = None):
 
 def last_session(line: str, bound: str | None = None) -> str | None:
     """This line's last conversation, to carry on with, if it was with whoever
-    has the line now (`bound`, household.binding)."""
+    has the line now (`bound`, household.binding). At the Mac, only if what the
+    owner opened there is still the same: a conversation that read their mail
+    isn't carried on once it's closed."""
     bound = bound or household.binding(line)
     got = json_state.read(_session_file(line, bound), {})
     if not isinstance(got, dict) or got.get("who") != bound:
         return None
+    if line == household.MAC and got.get("mac") != household.mac_state():
+        return None
     sid = got.get("session")
     return sid if isinstance(sid, str) and re.fullmatch(r"[0-9a-f-]{36}", sid) else None
+
+
+def mac_changed_at(line: str | None) -> float:
+    """When what's open at the Mac last changed, as this program saw it (0 for
+    any other line). Kept in the Mac line's own folder, so it holds
+    over a restart: what was said there before a change isn't carried into a
+    new conversation."""
+    if line != household.MAC:
+        return 0
+    now, f = household.mac_state(), household.folder(line) / "mac-open.json"
+    got = json_state.read(f, {})
+    if isinstance(got, dict) and got.get("state") == now and isinstance(got.get("since"), (int, float)):
+        return float(got["since"])
+    since = time.time()                       # a first look, or a damaged record, counts as a change too
+    with contextlib.suppress(OSError):
+        json_state.write(f, {"state": now, "since": since})
+    return since
 
 
 def before_turn(session: str | None, prompt: str | None) -> str | None:
@@ -237,6 +261,7 @@ class Brain:
         self.guard = web_guard.TurnGuard(line, job)
         self._ask, self._aloud, self._told = None if job else ask, aloud, told
         self._hide: re.Pattern | None = None
+        self._mac = household.mac_state() if line == household.MAC else ""   # what the owner had open at the Mac
         self._servers = {}
         for name, server in (servers or {}).items():
             known = lockdown.SERVERS.get(name)
@@ -276,6 +301,9 @@ class Brain:
         if self._hidden:
             return HIDDEN
         tool, given = str(call["tool_name"]), call.get("tool_input") or {}
+        server = lockdown.split(tool)[0]
+        if server in lockdown.SERVERS and server not in self._servers and server not in (lockdown.GMAIL, lockdown.CALENDAR):
+            return NOT_OURS                   # something else using one of our tools' names
         return (lockdown.refused(self.line, tool, self.desk)
                 or hooks.check(tool, given, str(call.get("cwd") or ""), job=self.job)
                 or (self.helpers.check(tool, given, call.get("agent_id")) if self.helpers else "")
@@ -329,6 +357,11 @@ class Brain:
 
     def _options(self, resume=None, fork=False, at=None, drops=None) -> ClaudeAgentOptions:
         owners = self._owners()
+        # The owner's account connectors: on their own line, and at the Mac only when the owner
+        # chose to open their mail or calendar there. Every connector but those two is still
+        # refused there call by call (lockdown.refused), and the Mac's line stays nobody's.
+        connectors = owners or self.line == household.MAC and not self.job and any(
+            household.may(self.line, what) for what in household.AT_THE_MAC)
         added = [config.DISCIPLINE, CFG["discipline_append"]] if self._aloud else []
         secrets = f"//{str(private_logs.HOME / 'secrets').strip('/')}/**"
         free = CFG["permission_mode"] == "bypassPermissions" and owners and not self.job
@@ -343,8 +376,8 @@ class Brain:
             setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],
             settings=json.dumps({"permissions": {"deny": [f"Read({secrets})", f"Edit({secrets})"]}}),
             tools=lockdown.builtins(self.line, self.desk), disallowed_tools=lockdown.denied(self.line, self.desk),
-            mcp_servers=self._servers, strict_mcp_config=not owners,
-            env=ENV | ({} if owners else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}),
+            mcp_servers=self._servers, strict_mcp_config=not connectors,
+            env=ENV | ({} if connectors else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}),
             permission_mode="bypassPermissions" if free else "default", can_use_tool=self._permit,
             hooks={"PreToolUse": [HookMatcher(hooks=[self._before], timeout=CHECK_S + 15, on_failure="block")],
                    "PostToolUse": [HookMatcher(matcher=f"mcp__{lockdown.GMAIL}__.*", hooks=[self._after],
@@ -377,12 +410,16 @@ class Brain:
         on anybody else's line it never comes out."""
         return self._hide.sub("a private address", sentence) if self._hide else sentence
 
+    def _mac_moved(self) -> bool:
+        return self.line == household.MAC and household.mac_state() != self._mac
+
     def _forget(self, now: str) -> None:
         """The line has someone else now, or their tier changed: what this
         conversation was is theirs no longer. Nothing of it is carried on (it
         stays in its own folder), and only the tools the line has now are kept."""
-        log(f"[brain] {self.line} has someone else now; it starts a new conversation")
+        log(f"[brain] {self.line} has someone else now, or what's open there changed; it starts a new conversation")
         self.bound = now
+        self._mac = household.mac_state() if self.line == household.MAC else ""
         self._resume = self._cut = self._copied = self.session = None
         self._unfinished = self.catch_up = False
         if CFG["resume_last_session"] and not self.job:
@@ -395,7 +432,7 @@ class Brain:
         """Before anything is said on an open conversation: if the line changed
         hands since it began, it's let go and the next start is a new one."""
         now = await asyncio.to_thread(household.binding, self.line)
-        if now != self.bound:
+        if now != self.bound or await asyncio.to_thread(self._mac_moved):
             await self.stop()
             self._forget(now)
 
@@ -403,7 +440,7 @@ class Brain:
         """Opens the conversation: the old one if there's one to carry on and it
         will, else a new one."""
         now = household.binding(self.line)
-        if now != self.bound:
+        if now != self.bound or self._mac_moved():
             self._forget(now)
         if not CFG["cli_path"] or not os.path.exists(CFG["cli_path"]):
             raise NoBrain("Claude Code isn't installed on this Mac, or the settings point to the wrong place")
@@ -541,7 +578,9 @@ class Brain:
         self._unfinished = False
         if CFG["resume_last_session"] and not self.job and self.session:
             with contextlib.suppress(OSError):
-                json_state.write(_session_file(self.line, self.bound), {"session": self.session, "who": self.bound})
+                json_state.write(_session_file(self.line, self.bound), {
+                    "session": self.session, "who": self.bound,
+                    **({"mac": self._mac} if self.line == household.MAC else {})})
 
     async def command(self, text: str, timeout: float = 90, stop=None) -> str | None:
         """One of Claude Code's own commands, like /effort. What it said, or None
@@ -686,7 +725,8 @@ class Brain:
             self.error = self.limit_ends = None
             self.meter.turn("job" if self.job else "ask")
             if (self._fresh or self.catch_up) and not self.job:
-                earlier = await asyncio.to_thread(transcript.catch_up, self.line)
+                earlier = await asyncio.to_thread(transcript.catch_up, self.line, None,
+                                                  await asyncio.to_thread(mac_changed_at, self.line))
                 if earlier:
                     own_words = text if own_words is None else own_words
                     text, outside = f"{earlier}\n\nNow:\n{text}", outside or "what was said earlier on this line"

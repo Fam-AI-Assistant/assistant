@@ -59,7 +59,7 @@ DEFAULTS = {
     "cli_path": "",
     # "ask": it says what it wants to do and waits for a yes. Anything else
     # said is a no, and so is silence. "bypassPermissions": it goes ahead. The
-    # walls in household.py and the owner's own proof hold either way.
+    # walls in household.py hold either way.
     "permission_mode": "ask",
     # Which skills a conversation is told about: null for all, [] for none, or
     # a list. Their descriptions can name things you'd rather not have on a
