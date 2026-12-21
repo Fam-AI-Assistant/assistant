@@ -19,8 +19,8 @@ from tests.test_jobs import OK, FakeBrain, RunnerCase
 from tests.test_walls import HOUSE, MAIL_READ, MAIL_SEND, OWNER, Case
 
 from assistant import (
-    brain, config, deferred, desk, hooks, household as hh, lockdown, main, morning_briefing, notes_tool, panel_tools,
-    screen_tools, spend_gate, system_check, web_guard)
+    brain, choices, config, deferred, desk, hooks, household as hh, lockdown, main, messages, morning_briefing,
+    notes_tool, panel_tools, private_logs, screen_tools, spend_gate, system_check, web_guard)
 
 PEOPLE = sorted(HOUSE["people"])
 EVERYTHING = {w: levels[-1] for w, levels in hh.MAC_ITEMS.items()}
@@ -423,6 +423,61 @@ class TheBriefingAndSelfCheckAtTheMac(Case):
         self.assertNotIn("isn't on this line", system_check.tool_answer("mac", {"item": "disk"}))
         self.assertIn("documents", screen_tools.servers("mac", lambda: ("", "")))
         self.assertIn("drafts", screen_tools.servers("mac", lambda: ("", ""), job=True))
+
+
+class TheWallsReviewFixes(Conversation):
+    async def test_a_job_at_the_mac_never_reads_the_assistants_own_folder(self):
+        answer(jobs="on", files="on", notes="read")
+        b = await self.brain("mac", job=True, then=hh.mac_state())
+        b.guard.begin("look into it")
+        home = str(private_logs.HOME)
+        for tool, given in (("Read", {"file_path": f"{home}/settings.json"}), ("Grep", {"pattern": "x", "path": home}),
+                            ("Grep", {"pattern": "x", "path": str(Path(home).parent)}),
+                            ("Glob", {"pattern": "*.json", "path": home}),
+                            ("Bash", {"command": f"cat {home}/household.json"}),
+                            ("Bash", {"command": "cat ~/" + Path(home).name + "/settings.json"})):
+            self.assertIn(await self.call(b, tool, **given), (hooks.MAC_PRIVATE, hooks.SECRETS), (tool, given))
+        self.assertEqual(await self.call(b, "Read", file_path=f"{home}/settings.json"), hooks.MAC_PRIVATE)
+        self.assertEqual(await self.call(b, "Read", file_path=str(self.notes / "x.md")), "")
+
+    async def test_a_job_writes_notes_with_the_file_tools_only_if_writing_is_open(self):
+        answer(jobs="on", files="on", notes="read")
+        b = await self.brain("mac", job=True, then=hh.mac_state())
+        b.guard.begin("look into it and write it up")
+        self.assertIn("isn't open at the Mac", await self.call(b, "Write", file_path=str(self.notes / "a.md"),
+                                                               content="x"))
+        answer(jobs="on", files="on", notes="change")
+        b = await self.brain("mac", job=True, then=hh.mac_state())
+        b.guard.begin("look into it and write it up")
+        self.assertEqual(await self.call(b, "Write", file_path=str(self.notes / "a.md"), content="x"), "")
+
+    def test_an_alert_the_owner_hasnt_cleared_is_never_pushed_out(self):
+        first = messages.record(hh.MAC, "Opened", "x", security=True)
+        for n in range(messages.MOST + 5):
+            messages.record(hh.MAC, f"Reminder {n}", "y")
+        self.assertEqual([m["id"] for m in messages.waiting_for_owner()], [first])
+        self.assertLessEqual(len(messages.all_of(hh.MAC)), messages.MOST + 1)
+
+    def test_fresh_words_off_leaves_an_open_page_holding(self):
+        choices.save({"fresh_words": choices.OFF})
+        g = web_guard.TurnGuard(OWNER)
+        g.begin("what does it say?")
+        with mock.patch.object(web_guard.browse_gate, "reading", return_value=True):
+            self.assertIn("A web page is open", g.check(MAIL_SEND, {}))
+
+    def test_opening_further_without_mac_use_is_told(self):
+        answer(mail="read")
+        brain.mac_changed_at("mac")                                          # what's open, as seen
+        with mock.patch("assistant.alerts.owner") as told:
+            answer(mail="change", notes="read")                              # a hand edit, not mac_use
+            brain.mac_changed_at("mac")
+        told.assert_called_once()
+        self.assertTrue(told.call_args.kwargs["security"])
+        self.assertIn("mail, notes", told.call_args.args[1])
+        with mock.patch("assistant.alerts.owner") as told:
+            answer(mail="off")                                               # closing isn't told
+            brain.mac_changed_at("mac")
+        told.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -21,7 +21,8 @@ whether a thing is allowed at all was decided before this (lockdown.py).
 It's our recommended default: the owner can switch the holding off at the
 Mac's keyboard (choices.py, "fresh words"). Off, outside text is still marked,
 but nothing waits for the person's words because of it. An address from an
-email still never opens, and a button that counts still needs words asking.
+email still never opens, a button that counts still needs words asking, and
+an open page that's been read still holds everything until it's closed.
 """
 from __future__ import annotations
 
@@ -266,11 +267,11 @@ class TurnGuard:
     def _held(self, kind: str, tool: str) -> str:
         if kind == "notes" and self.job:
             return ""                         # as a job writes notes on the owner's line; read back, they're outside text
-        if kind != "press" and not choices.is_on("fresh_words"):
-            return ""                         # the owner's choice: outside text doesn't hold anything back
         if kind != "press" and browse_gate.reading(self.line):
             return ("A web page is open and you've read it, so nothing else that acts runs until it's closed. Tell "
                     "them, and if they still want it, close the page first.")
+        if kind != "press" and not choices.is_on("fresh_words"):
+            return ""                         # the owner's choice: outside text doesn't hold anything back
         via = self.outside or self.mark
         if not via and kind != "press" or asked_for(kind, self.words, tool):
             return ""

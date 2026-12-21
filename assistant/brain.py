@@ -223,7 +223,29 @@ def mac_changed_at(line: str | None) -> float:
     since = time.time()                       # a first look, or a damaged record, counts as a change too
     with contextlib.suppress(OSError):
         json_state.write(f, {"state": now, "since": since})
+    if isinstance(got, dict) and isinstance(got.get("state"), str):
+        _tell_if_opened(got["state"], now)
     return since
+
+
+def _tell_if_opened(was: str, now: str) -> None:
+    """Something opened further at the Mac that mac_use didn't tell the owner
+    about (a hand edit to the household file, say) is told as a security
+    alert too. Never raises."""
+    try:
+        before, after = household.was_open(was), household.was_open(now)
+        rank = {household.OFF: 0, household.READ: 1, household.ON: 2, household.CHANGE: 2}
+        opened = [w for w in household.AT_THE_MAC if rank[after.get(w, household.OFF)] > rank[before.get(w, household.OFF)]]
+        told = json_state.read(household.folder(household.MAC) / "mac-told.json", {})
+        if not opened or isinstance(told, dict) and told.get("state") == now:
+            return
+        from assistant import alerts
+        alerts.owner("Your Mac settings changed",
+                     "What the assistant at the Mac may open changed without its own setup command: "
+                     + ", ".join(opened) + " opened further. If that wasn't you, run python -m assistant.mac_use "
+                     "close at the Mac's keyboard.", security=True)
+    except Exception as e:
+        log(f"[brain] a change at the Mac couldn't be checked ({type(e).__name__})")
 
 
 def before_turn(session: str | None, prompt: str | None) -> str | None:
@@ -315,8 +337,20 @@ class Brain:
             return NOT_OURS                   # something else using one of our tools' names
         return (lockdown.refused(self.line, tool, self.desk, self.job, self.then)
                 or hooks.check(tool, given, str(call.get("cwd") or ""), job=self.job)
+                or (self._at_the_mac(tool, given, str(call.get("cwd") or "")) if self.line == household.MAC else "")
                 or (self.helpers.check(tool, given, call.get("agent_id")) if self.helpers else "")
                 or self.guard.check(tool, given, str(call.get("cwd") or "")))
+
+    def _at_the_mac(self, tool: str, given: dict, cwd: str) -> str:
+        """The Mac's own limits beyond the hooks: its own folder closed, reading
+        included, and a job writes notes with the file tools only if the owner
+        opened writing their notes there, as the notes tool does."""
+        why = hooks.at_the_mac(tool, given, cwd)
+        if why:
+            return why
+        if tool in hooks.CHANGES and lockdown.at_mac("notes", self.job, self.then) != household.CHANGE:
+            return "Writing their notes isn't open at the Mac. Say what you'd have written."
+        return ""
 
     async def _before(self, call, _id, _context) -> dict:
         try:

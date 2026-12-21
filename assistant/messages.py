@@ -17,8 +17,8 @@ person's. A list that can't be read is never taken for an empty one
 others. Like everything else kept for a line, whatever looks like a password
 is blanked before it's written.
 
-The newest 20 are kept, plus anything unread, and a security alert nobody has
-cleared, up to 200; nothing stays longer than 30 days. A message can carry a
+The newest 20 are kept, plus anything unread, up to 200, and every security
+alert the owner hasn't cleared; nothing stays longer than 30 days. A message can carry a
 tag: the next one with the same tag takes its place, so "the backup failed"
 followed by "the backup is working again" leaves one entry, not two.
 
@@ -75,7 +75,12 @@ def _trim(items: list[dict], now: float) -> list[dict]:
     if len(items) > KEPT:
         cut = len(items) - KEPT
         items = [m for m in items[:cut] if _kept(m, now)] + items[cut:]
-    return items[-MOST:]
+    if len(items) > MOST:                     # a security alert the owner hasn't cleared is never pushed out
+        waiting = [m for m in items if m.get("security") and not m.get("cleared")]
+        rest = [m for m in items if not (m.get("security") and not m.get("cleared"))]
+        keep = {id(m) for m in waiting + rest[-max(MOST - len(waiting), 0):]}
+        items = [m for m in items if id(m) in keep]
+    return items
 
 
 def _one_line(text, most: int) -> str:

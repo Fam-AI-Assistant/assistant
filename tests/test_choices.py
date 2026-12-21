@@ -126,10 +126,12 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
         with mock.patch("sys.stdin") as stdin, mock.patch("sys.stdout", out), \
                 mock.patch.dict(os.environ, {**env, **({"CLAUDECODE": "1"} if claude else {})}, clear=True), \
-                mock.patch("builtins.input", side_effect=[*typed, EOFError()]) as asked:
+                mock.patch("builtins.input", side_effect=[*typed, EOFError()]) as asked, \
+                mock.patch("assistant.alerts.owner") as told:
             stdin.isatty.return_value = tty
             out.isatty = lambda: tty
             code = choices.main(argv)
+        self.told = told
         return code, out.getvalue() + "".join(c.args[0] for c in asked.call_args_list)
 
     def test_never_from_a_conversation_or_a_job(self):
@@ -155,6 +157,11 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         for words in ("Clean language", "We recommend: on", "The risk: Off: it may swear", "Type on or off"):
             self.assertIn(words, said)
         self.assertEqual(choices.get("clean_language"), choices.OFF)
+        self.told.assert_called_once()                                    # moved off our recommendation: told
+        self.assertTrue(self.told.call_args.kwargs["security"])
+        self.assertIn("clean language", self.told.call_args.args[1])
+        self.run_it([], ["on", *[""] * (len(choices.CHOICES) - 1)])
+        self.told.assert_not_called()                                     # tightening isn't
 
     def test_return_keeps_what_there_is(self):
         self.run_it([], [""] * len(choices.CHOICES))

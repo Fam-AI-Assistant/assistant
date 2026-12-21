@@ -234,10 +234,25 @@ def interview() -> int:
         for line in card(c.name, c.what, c.needs, c.recommended, c.risk):
             print(line)
         answers[c.key] = _ask(f"{c.name}:", stored.get(c.key, c.recommended))
+    before = {c.key: get(c.key) for c in CHOICES}
     save(answers)
+    _tell(before)
     print("")
     print("Saved. It holds from the next conversation on.")
     return 0
+
+
+def _tell(before: dict[str, str]) -> None:
+    """A choice moved away from our recommendation is told to the owner as a
+    security alert, like opening something at the Mac: someone else at the
+    keyboard could have done it."""
+    loosened = [c.name.lower() for c in CHOICES
+                if before.get(c.key) == c.recommended and get(c.key) != c.recommended]
+    if loosened:
+        from assistant import alerts
+        alerts.owner("Your assistant's settings changed",
+                     "At the Mac's keyboard, these were changed from our recommendation: " + "; ".join(loosened)
+                     + ". If that wasn't you, run python -m assistant.choices there.", security=True)
 
 
 def main(argv: list[str]) -> int:

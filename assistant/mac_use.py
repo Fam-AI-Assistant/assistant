@@ -104,8 +104,8 @@ MENU = {
                   "Anyone at the Mac could have a job read any file this Mac account can (your documents, other "
                   "apps' files) and bring back what's in it, and text it reads (a web page, an email) could steer "
                   "what it looks for. A job here has nobody to say yes, so it doesn't change or delete your files, "
-                  "and the assistant's own folder, where these choices live, stays closed to it; those checks go by "
-                  "patterns, though, and a clever command could find a way they don't name."),
+                  "and the assistant's own folder, where these choices live, stays closed to it, reading included; "
+                  "those checks go by patterns, though, and a clever command could find a way they don't name."),
 }
 _RANK = {OFF: 0, READ: 1, ON: 2, CHANGE: 2}
 
@@ -170,6 +170,10 @@ def _raw() -> dict:
 
 def _save(answer: dict) -> None:
     household.save(_raw(), mac_use=answer)
+    try:                                      # made here, at the keyboard, and told here (_tell): not told twice
+        json_state.write(household.folder(household.MAC) / "mac-told.json", {"state": household.mac_state()})
+    except OSError:
+        pass
 
 
 def _open_now() -> dict[str, str]:

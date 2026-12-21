@@ -9,7 +9,9 @@ and what it then does, is yours.
 ## The ones with a switch
 
 These you change at the Mac's keyboard, in a Terminal window, typed by you.
-No conversation and no background job can change them.
+Nothing said at the Mac and no background job can change them. (These checks
+read a command's text, so they stop the plain ways in, not someone set on
+hiding what they're doing; at the Mac nothing has a shell that could try.)
 
 | What | How to change it | We recommend |
 |---|---|---|
@@ -24,8 +26,9 @@ No conversation and no background job can change them.
 it takes and the risk before you answer. `show` after either command says
 what's chosen now.
 
-Opening anything further at the Mac sends you a security alert, so a change
-you didn't make doesn't go unnoticed. Closing one on the Mac's screen doesn't
+Opening anything further at the Mac, or moving a choice away from our
+recommendation, sends you a security alert, so a change you didn't make
+doesn't go unnoticed. Closing one on the Mac's screen doesn't
 clear it. You read and clear them at the keyboard:
 `.venv/bin/python -m assistant.mac_use alerts`. Anyone at the keyboard could
 do the same, so if one you never saw is gone, ask.
@@ -33,8 +36,9 @@ do the same, so if one you never saw is gone, ask.
 **One honest exception.** If you open the shell and the Mac's files, a
 background job started at the Mac can read any file your Mac account can.
 It has nobody to say yes, so it doesn't change or delete files, and the
-assistant's own folder stays closed to it. Those checks read a command's text,
-though, and a clever command could find a way they don't name.
+assistant's own folder stays closed to it, reading included. Those checks
+read a command's text, though, and a clever command could find a way they
+don't name.
 
 ## The ones without a switch
 

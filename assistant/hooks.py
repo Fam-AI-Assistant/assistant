@@ -207,6 +207,33 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     return ""
 
 
+MAC_PRIVATE = ("The assistant's own folder (its settings, the household, its records) is closed at the Mac, "
+               "reading included. Say so; don't look for another way to it.")
+
+
+def at_the_mac(tool: str, given: dict, cwd: str = "") -> str:
+    """What's closed to every conversation and job at the Mac, on top of
+    check(): reading or searching the assistant's own folder, by a tool or a
+    command, and anything passing through it on the way."""
+    cwd = cwd or config.CFG["agent_dir"]
+    home = _real(str(private_logs.HOME), cwd)
+    if tool == "Bash":
+        named, over = _touches(str(given.get("command") or ""), cwd, home)
+        return MAC_PRIVATE if named or over or re.search(re.escape(Path(home).name) + r"\b",
+                                                         str(given.get("command") or ""), re.I) else ""
+    if tool in READS + CHANGES + SEARCHES:
+        real = _real(str(given.get("file_path") or given.get("notebook_path") or given.get("path") or "."), cwd)
+        if _inside(real, home) or tool in SEARCHES and _inside(home, real):
+            return MAC_PRIVATE
+        if tool in SEARCHES:
+            pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
+            start = _real(os.path.join(real, re.split(r"[*?\[{]", pattern)[0] or "."), cwd)
+            if _inside(start, home) or _inside(home, start) or (".." in pattern or pattern.startswith(("/", "~"))) \
+                    and _inside(home, os.path.dirname(start)):
+                return MAC_PRIVATE
+    return ""
+
+
 NOTE_KINDS = (".md", ".txt", ".csv", ".canvas")
 NOTES_TOOL_WRITES = ("mcp__notes__write_note", "mcp__notes__add_to_note", "mcp__notes__change_note")
 
