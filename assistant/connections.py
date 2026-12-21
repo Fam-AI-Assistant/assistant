@@ -45,6 +45,7 @@ SAID = {
 HOW = ("To connect them: in a web browser, sign in at claude.ai with the same Claude account Claude Code uses on this "
        "Mac, open Settings, then Connectors, and connect Gmail and Google Calendar, signing in with your own Google "
        "account when Google asks. Nothing of yours goes anywhere but your own Claude account.")
+CONNECT_S = 30
 WAIT_S = 20                                   # the account's connectors usually come up in a second or two
 _FINAL = {"connected": CONNECTED, "needs-auth": SIGN_IN, "failed": BROKEN, "disabled": SWITCHED_OFF}
 
@@ -76,8 +77,8 @@ async def _check(wait_s: float, now=time.monotonic) -> dict[str, str]:
     if not cfg["cli_path"] or not os.path.exists(cfg["cli_path"]):
         return dict.fromkeys(NAMES, UNKNOWN)
     client = _client(cfg["cli_path"], cfg["agent_dir"])
-    await asyncio.wait_for(client.connect(), 30)
-    try:
+    try:                                      # connecting too: one that fails or hangs partway is still closed
+        await asyncio.wait_for(client.connect(), CONNECT_S)
         end, seen = now() + wait_s, {}
         while True:
             seen = _read(await asyncio.wait_for(client.get_mcp_status(), 10))
@@ -109,8 +110,8 @@ def check(wait_s: float = WAIT_S) -> dict[str, str]:
         return dict.fromkeys(NAMES, UNKNOWN)
 
 
-def describe(got: dict[str, str]) -> list[str]:
-    return [f"Your {what}: {SAID.get(got.get(what, UNKNOWN), SAID[UNKNOWN])}." for what in NAMES]
+def describe(got: dict[str, str], which=tuple(NAMES)) -> list[str]:
+    return [f"Your {what}: {SAID.get(got.get(what, UNKNOWN), SAID[UNKNOWN])}." for what in which]
 
 
 def main(argv: list[str]) -> int:

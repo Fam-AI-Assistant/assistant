@@ -30,7 +30,7 @@ from assistant import (
 ITEMS = ("everything", "running", "signin", "services", "disk", "setup", "alerts", "privacy")
 DISK = "/System/Volumes/Data"
 LOW_GB, DANGER_GB = 20.0, 8.0
-KEYS = {"brave-search": "web search", "safe-browsing": "opening web pages"}
+KEYS = {"brave-search": "web search", "safe-browsing": "checking what web search finds (without it, nothing is shown)"}
 
 
 def _free_gb() -> float | None:

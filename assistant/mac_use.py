@@ -70,12 +70,12 @@ class Item:
 
 MENU = {
     "mail": Item("your mail", "Reads your Gmail when asked; with sending picked, it also sends mail, asking yes or no "
-                 "out loud first.", "Gmail connected to your Claude account at claude.ai (the step before).",
+                 "out loud first.", "Gmail connected to your Claude account at claude.ai (setup's next step says how).",
                  "up to you", "Anyone at the Mac can ask it to read your mail, or to send mail as you.",
                  "sending", "send mail"),
     "calendar": Item("your calendar", "Reads your Google Calendar when asked; with changing picked, it also adds "
                      "and changes events, asking yes or no out loud first.",
-                     "Google Calendar connected to your Claude account at claude.ai (the step before).",
+                     "Google Calendar connected to your Claude account at claude.ai (setup's next step says how).",
                      "up to you", "Anyone at the Mac can read your events, or change them.", "changing",
                      "change events"),
     "notes": Item("your notes", "Reads your notes folder when asked; with writing picked, it also writes there. "
@@ -88,9 +88,12 @@ MENU = {
                  "back.", "Nothing more.", "on",
                  "Jobs run unattended and use your plan's limits, anyone at the Mac can start one, and what a job "
                  "brings back from the web is treated as outside text."),
-    "documents": Item("documents on screen", "Puts documents up on the Mac's screen.", "Nothing more.", "on",
+    "documents": Item("documents on screen", "Makes documents for the Mac's screen and keeps them. Nothing "
+                      "draws them on the screen yet, so for now it reads them out when asked.", "Nothing more.", "on",
                       "Whatever goes up is visible to whoever's in the room."),
-    "briefing": Item("the morning briefing", "Your day on the Mac's screen in the morning.", "Nothing more.", "on",
+    "briefing": Item("the morning briefing", "Puts together a morning briefing when asked: headlines, the "
+                     "markets, your teams and reminders. Nothing draws it on the screen yet, so for now it reads it "
+                     "out.", "Nothing more.", "on",
                      "It shows your day on the shared screen."),
     "upkeep": Item("the self-check by voice", "Says whether it's working and which services and keys are set up.",
                    "Nothing more.", "on", "It shows which services and keys are set up, nothing secret."),
@@ -210,8 +213,8 @@ def _pick(what: str, others: bool) -> str:
         question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return leaves it closed)"
     level = _ask(question, answers)
     if level == CHANGE:
-        _say(f"Before {item.acting} anything it asks yes or no out loud (unless you turn off Ask before acting in the "
-             "next step), and whoever is at the Mac can answer.")
+        _say(f"Before {item.acting} anything it asks yes or no out loud (unless you turn off Ask before "
+             "acting), and whoever is at the Mac can answer.")
     return level
 
 

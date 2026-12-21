@@ -88,6 +88,20 @@ class Check(unittest.TestCase):
         with mock.patch.object(connections, "_client", side_effect=RuntimeError("boom")):
             self.assertEqual(connections.check(), dict.fromkeys(connections.NAMES, connections.UNKNOWN))
 
+    def test_a_connection_that_fails_or_hangs_partway_is_still_closed(self):
+        async def fails():
+            raise OSError("it stopped")
+
+        async def hangs():
+            await asyncio.Event().wait()
+        for connect in (fails, hangs):
+            claude = FakeClaude([{}])
+            claude.connect = connect
+            with mock.patch.object(connections, "_client", return_value=claude), \
+                    mock.patch.object(connections, "CONNECT_S", 0.05):
+                self.assertEqual(connections.check(), dict.fromkeys(connections.NAMES, connections.UNKNOWN))
+            self.assertTrue(claude.closed, connect.__name__)               # no Claude Code left running
+
     def test_no_claude_code(self):
         with mock.patch.object(config, "load", return_value={**config.load(), "cli_path": "/nowhere/claude"}), \
                 mock.patch.object(connections, "_client") as made:

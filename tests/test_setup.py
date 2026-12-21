@@ -5,6 +5,7 @@ checked, saved as it goes, picked up where it stopped, keys kept hidden and
 private, and never run from a conversation, a job or Claude Code."""
 import io
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -60,7 +61,7 @@ class Setup(unittest.TestCase):
     # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared and
     # everything there kept closed as recommended, the choices as recommended.
     HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "",
+                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "",
                  *[""] * len(choices.CHOICES), "yes"]
 
     def test_a_household_from_start_to_finish(self):
@@ -99,7 +100,7 @@ class Setup(unittest.TestCase):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed",
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "no", "read", "closed",
                  *[""] * 7, *[""] * len(choices.CHOICES), "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
@@ -127,7 +128,7 @@ class Setup(unittest.TestCase):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "",
+        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "yes", "",
                                   *[""] * len(choices.CHOICES), "no"],
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
@@ -136,7 +137,7 @@ class Setup(unittest.TestCase):
         self.assertNotIn("already has a CLAUDE.md", said)
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", *[""] * 7,
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "no", "read", "read", *[""] * 7,
                  *[""] * len(choices.CHOICES), "no"]
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
@@ -256,6 +257,23 @@ class Setup(unittest.TestCase):
         self.assertIn("RECOMMENDATIONS.md", readme)
 
 
+    def test_the_readme_matches_the_program(self):
+        repo = Path(setup.__file__).resolve().parent.parent
+        readme = (repo / "README.md").read_text()
+        table = readme[readme.index("| Step |"):readme.index("**The first time it listens")]
+        asked = [row.split("|")[1].strip().lower() for row in table.splitlines()[2:] if row.startswith("|")]
+        self.assertEqual(asked, [s.lower() for s in setup.STEPS])          # every step, in setup's order
+        for name in set(re.findall(r"-m\s+assistant\.(\w+)", readme)):
+            self.assertTrue((repo / "assistant" / f"{name}.py").exists(), name)
+        # The oldest macOS every package has a build for.
+        lock = (repo / "uv.lock").read_text()
+        oldest = min(int(v) for v in re.findall(r"mlx_metal-[\d.]+-py3-none-macosx_(\d+)_0_arm64", lock))
+        self.assertIn(f"macOS {oldest} or later", readme)
+        # A Mac takes "assistant" and "Assistant" for one folder: the program and the notes can't share it.
+        program_folder = re.search(r"git clone <[^>]+> (\S+?)`", readme).group(1)
+        notes_folder = Path(config.DEFAULTS["agent_dir"]).name
+        self.assertNotEqual(program_folder.lower(), notes_folder.lower())
+
     # ---- the notice, and the choices ----
 
     def test_the_notice_comes_first_and_nothing_changes_until_its_understood(self):
@@ -297,60 +315,83 @@ class Setup(unittest.TestCase):
         self.assertEqual(choices.get("clean_language"), choices.OFF)
         self.assertIn("choices", setup.progress()["done"])
 
+    # ---- web search's two keys ----
+
+    def test_web_search_says_it_needs_both_keys(self):
+        needs_both = "won't show anything until both"
+        self.assertIn(needs_both, self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])[1])
+        said = self.run_it(self.HOUSEHOLD, keys=["", FAKE_KEY, ""], argv=["again"])[1]
+        self.assertNotIn(needs_both, said)                                 # the first one is still saved
+        self.assertIn("with only one of them, it shows nothing", said)
+
+    def test_with_one_key_nothing_is_shown(self):
+        self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])
+        hit = {"web": {"results": [{"title": "A page", "url": "https://example.com/a", "description": "words"}]}}
+        with mock.patch.object(web_search, "brave", return_value=hit):
+            found = web_search.search("a page", hh.MAC)
+        self.assertEqual((found.refused, found.results), ("", []))
+        self.assertTrue(found.broken)
+
     # ---- mail and calendar ----
 
-    def _to_mail(self):
-        """A household set up, then mail and calendar and what follows undone, so a run starts there."""
+    def _open(self, mail="read", calendar="read"):
+        """A household set up, then from the Mac question on again, with these opened."""
         self.run_it(self.HOUSEHOLD, keys=["", "", ""])
-        for step in ("mail and calendar", "the Mac", "start"):
+        for step in ("the Mac", "start"):
             setup._undo(setup.progress(), step)
         connections.check.reset_mock()
+        return ["yes", "no", mail, calendar, *[""] * 7]
 
-    def test_mail_and_calendar_connected_says_how_and_finishes(self):
-        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+    def test_kept_closed_at_the_mac_never_asks_to_connect(self):
+        code, said = self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        self.assertLess(setup.STEPS.index("the Mac"), setup.STEPS.index("mail and calendar"))
+        self.assertIn("there's\nnothing to connect", said)
+        self.assertNotIn("Connectors", said)
         self.assertIn("mail and calendar", setup.progress()["done"])
-        connections.check.assert_called_once()
-        self.assertTrue(hh.mac_answered())
+        connections.check.assert_not_called()
 
-    def test_how_to_connect_is_told_and_nothing_is_signed_in_for_them(self):
-        self._to_mail()
-        code, said = self.run_it(["", "yes", "", "no"])
+    def test_opened_says_how_and_checks_and_signs_in_for_nobody(self):
+        code, said = self.run_it([*self._open(), "no"])                    # opening them looks at the step again
+        self.assertIn("You opened your mail and calendar", said)
         self.assertIn("claude.ai", said)
         self.assertIn("Connectors", said)
-        self.assertIn("Both are connected.", said)
+        self.assertIn("Your mail: connected.", said)
+        connections.check.assert_called_once()
+        self.assertIn("mail and calendar", setup.progress()["done"])
+
+    def test_only_what_was_opened_has_to_be_connected(self):
+        typed = self._open(calendar="closed")
+        connections.check.return_value = {"mail": connections.CONNECTED, "calendar": connections.NOT_CONNECTED}
+        code, said = self.run_it([*typed, "no"])
+        self.assertIn("You opened your mail at the Mac", said)
+        self.assertNotIn("Your calendar: not connected", said)
+        self.assertIn("mail and calendar", setup.progress()["done"])
 
     def test_not_connected_later_leaves_the_step_undone(self):
-        self._to_mail()
+        typed = self._open()
         connections.check.return_value = {"mail": connections.NOT_CONNECTED, "calendar": connections.CONNECTED}
-        code, said = self.run_it(["", "later", "yes", "", "no"])
+        code, said = self.run_it([*typed, "later", "no"])
         self.assertIn("Your mail: not connected to your Claude account.", said)
         self.assertIn("Left for later: mail and calendar", said)
         self.assertNotIn("mail and calendar", setup.progress()["done"])
-        self.assertIn("the Mac", setup.progress()["done"])              # the rest still goes on
+        self.assertIn("start", setup.progress()["done"])                   # the rest still goes on
 
     def test_checking_again_then_keeping_it_as_it_is(self):
-        self._to_mail()
+        typed = self._open()
         connections.check.side_effect = [{"mail": connections.SIGN_IN, "calendar": connections.SLOW},
                                          {"mail": connections.CONNECTED, "calendar": connections.NOT_CONNECTED}]
-        code, said = self.run_it(["", "again", "done", "yes", "", "no"])
+        code, said = self.run_it([*typed, "again", "done", "no"])
         self.assertEqual(connections.check.call_count, 2)
         self.assertIn("sign in to it again", said)
         self.assertIn("mail and calendar", setup.progress()["done"])
 
     def test_waits_for_claude_code_to_be_signed_in(self):
-        self._to_mail()
+        typed = self._open()
         with mock.patch.object(signin_expiry, "read", return_value=("out", None, "not signed in")):
-            code, said = self.run_it(["", "yes", "", "no"])
+            code, said = self.run_it([*typed, "no"])
         connections.check.assert_not_called()
         self.assertIn("This step waits for it.", said)
         self.assertNotIn("mail and calendar", setup.progress()["done"])
-
-    def test_not_wanting_them_never_checks(self):
-        self._to_mail()
-        code, said = self.run_it(["no", "yes", "", "no"])
-        connections.check.assert_not_called()
-        self.assertIn("mail and calendar", setup.progress()["done"])
-        self.assertIn("stay closed", said)
 
 
 if __name__ == "__main__":
