@@ -56,6 +56,10 @@ SERVERS = {
     "screen": Server("screen", outside=False),
     "documents": Server("documents", outside=False, acts="screen"),
     "drafts": Server("documents", outside=False),     # a background job's: saves a document, never puts it up
+    # panel_tools.py. The forecast is numbers and the weather service's own short words, cleaned; building the
+    # briefing saves a document of the program's own, whose outside parts are marked when it's read.
+    "weather": Server("weather", outside=False),
+    "briefing": Server("briefing", outside=False, acts="screen"),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }

@@ -9,9 +9,9 @@ out to the internet, so a card can't be used to make the program fetch
 something, and reading one twice gives the same figures until the panel's own
 module refreshes them.
 
-The panels themselves come with the morning and weather part of the build
-(each registers its filler here). Until a panel has one, its card says it
-isn't set up yet.
+Each panel's filler is in dashboards.py (the weather's in weather_here.py),
+loaded the first time a card is filled. A panel with nothing saved yet, or
+nothing set up (no home for the weather, no team followed), says so.
 
 Two panels carry words that need care:
   weather   names where the person is: never into a job's brief or a note
@@ -20,6 +20,7 @@ Two panels carry words that need care:
 from __future__ import annotations
 
 import re
+import threading
 import time
 from typing import Callable
 
@@ -38,9 +39,15 @@ TEXT_MAX = 400
 _KEY = re.compile(r"[\w .&'-]{1,40}")
 
 # panel -> fill(card, line, now) -> {"text", "as_of", optional "stale_note", and for the
-# weather "place": the name of where it is, so the desk can keep it out of a job's brief}.
-# A filler reads only what its panel already saved, and raises nothing it can help.
+# weather "place": the name of where it is, so the desk can keep it out of a job's brief},
+# or {"unavailable": why} when there's nothing to fill it with. A filler reads only what
+# its panel already saved, and raises nothing it can help. _BUILT_IN are the program's own
+# (dashboards.py puts them there); register() stands one in, for a test.
 _FILLERS: dict[str, Callable] = {}
+_BUILT_IN: dict[str, Callable] = {}
+_LOADING = threading.Lock()
+_tried_at = 0.0
+RETRY_S = 60
 
 
 def register(panel: str, fill: Callable) -> None:
@@ -51,6 +58,26 @@ def register(panel: str, fill: Callable) -> None:
 
 def unregister(panel: str) -> None:
     _FILLERS.pop(panel, None)
+
+
+def built_in(panel: str, fill: Callable) -> None:
+    if panel not in PANELS:
+        raise ValueError(f"there's no {panel!r} panel")
+    _BUILT_IN[panel] = fill
+
+
+def _filler(panel: str) -> Callable | None:
+    global _tried_at
+    if not _BUILT_IN and time.time() - _tried_at > RETRY_S:
+        with _LOADING:                        # a second card waits for the first to finish loading them
+            if not _BUILT_IN:
+                try:
+                    import assistant.dashboards  # noqa: F401  (puts the program's own fillers in _BUILT_IN)
+                except Exception as e:        # a card that can't be filled says so; a turn never breaks
+                    _tried_at = time.time()   # and it's tried again in a minute
+                    from assistant.vlog import log
+                    log(f"[cards] the panels didn't load ({type(e).__name__})")
+    return _FILLERS.get(panel) or _BUILT_IN.get(panel)
 
 
 def key_ok(key) -> bool:
@@ -65,12 +92,15 @@ def fill(card: dict, line: str | None, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     panel = str(card.get("panel") or "")
     label = str(card.get("label") or PANELS.get(panel, "A card")).strip()
-    filler = _FILLERS.get(panel)
+    filler = _filler(panel)
     if filler is None:
         return {"text": f"{label}: not set up yet.", "as_of": None, "stale": False,
                 "unavailable": "its panel isn't set up yet"}
     try:
         got = filler(card, line, now)
+        why = " ".join(str(got.get("unavailable") or "").split())[:120]
+        if why:
+            return {"text": f"{label}: {why}.", "as_of": None, "stale": False, "unavailable": why}
         text = secret_shapes.cut(" ".join(str(got.get("text") or "").split()), TEXT_MAX)
         place = " ".join(str(got.get("place") or "").split())[:60] if panel in WHERE else ""
         as_of = got.get("as_of")
@@ -81,8 +111,8 @@ def fill(card: dict, line: str | None, now: float | None = None) -> dict:
     if not text:
         return {"text": f"{label}: nothing to show.", "as_of": as_of, "stale": False,
                 "unavailable": "its panel has nothing saved"}
-    stale = as_of is None or now - as_of > STALE_S.get(panel, 12 * 3600)
     note = str(got.get("stale_note") or "") if isinstance(got, dict) else ""
+    stale = as_of is None or now - as_of > STALE_S.get(panel, 12 * 3600) or bool(note)
     return {"text": text, "as_of": as_of, "stale": stale, "place": place,
             "stale_note": note or ("" if not stale else "when its data is from isn't known" if as_of is None
                                    else "its data hasn't been refreshed lately")}

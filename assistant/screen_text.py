@@ -231,6 +231,12 @@ def front(line: str | None, bound: str | None = None, now: float | None = None) 
              and canvas.ever_sent(line, r["id"], bound) is None]
     if fresh:
         said.append(f"Made by a background job and never put up: {len(fresh)} (list_documents names them).")
+    today = time.localtime(now)[:3]
+    brief = next((r for r in canvas.saved(line, bound) if r.get("kind") == "briefing" and r.get("by") == "program"
+                  and time.localtime(float(r["created"]))[:3] == today), None)
+    if brief and not (up and up[0]["id"] == brief["id"]):
+        said.append(f"This morning's briefing is ready, id {brief['id'][:8]} ({stamp(brief, now)}), not up on the "
+                    "screen: put_up shows it when they ask.")
     return "\n".join(said)
 
 

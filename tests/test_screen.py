@@ -319,10 +319,10 @@ class Reading(ScreenCase):
         screen_tools.read_screen(OWNER, {"document": news["id"]}, seen.append)
         self.assertEqual(seen[-1], "a news card")
 
-    def test_a_card_with_no_panel_yet(self):
+    def test_a_card_its_panel_cant_fill(self):
         rec = saved({"title": "Markets", "blocks": [{"type": "card", "panel": "markets", "key": "EXMPL"}]})
         text = screen_text.read(rec, OWNER).text
-        self.assertIn("has nothing to show right now: its panel isn't set up yet", text)
+        self.assertIn("has nothing to show right now: that isn't an index, a rate or a ticker on the watchlist", text)
 
     def test_nothing_up_and_another_lines_id(self):
         self.assertIn("Nothing is up", screen_tools.read_screen(OWNER, {}))

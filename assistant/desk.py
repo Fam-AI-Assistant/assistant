@@ -42,8 +42,8 @@ import time
 
 from assistant import brain as brain_mod
 from assistant import (
-    deferred, desk_tools, household, job_names, json_state, messages, notice_memory, reminder_tools, screen_text,
-    screen_tools)
+    deferred, desk_tools, household, job_names, json_state, messages, notice_memory, panel_tools, reminder_tools,
+    screen_text, screen_tools)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -208,7 +208,8 @@ class Desk:
     def __init__(self, line: str, *, servers: dict | None = None, ask=None, aloud: bool = True, wake=None):
         self.line, self.aloud, self.wake = line, aloud, wake
         self._servers, self._ask = dict(servers or {}), ask
-        for own in ("desk", "reminders", "messages", "screen", "documents", "drafts"):   # only the desk's own, below
+        for own in ("desk", "reminders", "messages", "screen", "documents", "drafts", "weather", "briefing"):
+            # only the desk's own, below
             self._servers.pop(own, None)
         self.brain: brain_mod.Brain | None = None
         self.day = ""
@@ -229,6 +230,7 @@ class Desk:
             servers.update(reminder_tools.servers(self.line, self._turn))
         if household.may(self.line, "screen"):
             servers.update(screen_tools.servers(self.line, self._turn, screen_tools.took_in_guard(lambda: self.brain)))
+        servers.update(panel_tools.servers(self.line, self._turn))
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud, model=CFG["model"],
                                resume=resume, told=instruction(self.line), desk=True, bound=self.bound)
 

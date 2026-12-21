@@ -147,15 +147,34 @@ DEFAULTS = {
     # the sign-in name if it isn't the address. Its password is the saved secret
     # "alert-email", never here. They count once a test email has arrived.
     "alert_email": {"address": "", "server": "", "port": 587, "user": ""},
+    # Home, for the weather: what to call it, and where it is to two decimals
+    # (about half a mile), which is all the weather services are ever sent.
+    # Both at 0 means it isn't set. "units" is "f" or "c". The National
+    # Weather Service asks programs for a contact: an email address here goes
+    # with each request to it, or "" sends none.
+    "weather": {"place": "", "lat": 0.0, "lon": 0.0, "units": "f", "contact": ""},
+    # The morning (morning_recap.py): at "at" each day the owner gets a short
+    # recap of the night on their own lines, and by email while no phone can
+    # be pushed to and "email" is on; the briefing is saved on each of their
+    # lines that has it switched on. "priorities_note" is a note in the notes
+    # folder whose top-level list the briefing shows, or "" for none. Off
+    # until setup turns it on.
+    "morning": {"on": False, "at": "07:00", "email": True, "priorities_note": ""},
+    # What the scores, news and markets cards follow: teams as league:id
+    # (python -m assistant.dashboards find nfl <name> gives the id), news
+    # topics (top, world, business, tech, science) and stock tickers.
+    "follow": {"teams": [], "topics": ["top", "world"], "tickers": []},
 }
 CHOICES = {
     "permission_mode": ("ask", "bypassPermissions"),
     "mic_mode": ("ptt", "open"),
     "effort": ("", "low", "medium", "high", "max"),
+    "weather.units": ("f", "c"),
 }
 LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000),
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
-          "transcript_days": (1, 3650), "alert_email.port": (1, 65535)}
+          "transcript_days": (1, 3650), "alert_email.port": (1, 65535), "weather.lat": (-90, 90),
+          "weather.lon": (-180, 180)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (
@@ -193,13 +212,15 @@ def _merged(defaults: dict, user: dict, problems: list, at: str = "") -> dict:
             ok = v is None or isinstance(v, list) and all(isinstance(s, str) for s in v)
         elif isinstance(was, bool) or isinstance(v, bool):
             ok = isinstance(was, bool) and isinstance(v, bool)
+        elif isinstance(was, list):           # what the cards follow: a few short words each
+            ok = isinstance(v, list) and len(v) <= 40 and all(isinstance(x, str) and len(x) <= 40 for x in v)
         elif isinstance(was, float):
             ok = isinstance(v, (int, float))
         else:
             ok = isinstance(v, type(was))
         if ok and at + k in LIMITS:
             ok = LIMITS[at + k][0] <= v <= LIMITS[at + k][1]
-        if not ok or at + k in CHOICES and v not in CHOICES[k]:
+        if not ok or at + k in CHOICES and v not in CHOICES[at + k]:
             problems.append(f"{at}{k} has a value that doesn't fit")
             continue
         out[k] = v
