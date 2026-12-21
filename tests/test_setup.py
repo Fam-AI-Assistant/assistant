@@ -15,7 +15,8 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    config, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup, signin_expiry)
+    config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
+    signin_expiry)
 
 FAKE_KEY = "test-token-brave-0123456789"       # made up
 
@@ -33,7 +34,8 @@ class Setup(unittest.TestCase):
                   mock.patch.object(signin_expiry, "read", return_value=("in", __import__("datetime").datetime(
                       2027, 1, 15).astimezone(), "")),
                   mock.patch.object(program, "install_agents", return_value=["The assistant: set to start."]),
-                  mock.patch.object(mac_use.alerts, "owner")):
+                  mock.patch.object(mac_use.alerts, "owner"),
+                  mock.patch.object(connections, "check", return_value={"mail": "connected", "calendar": "connected"})):
             p.start()
             self.addCleanup(p.stop)
         config.change(agent_dir=str(self.notes), cli_path=str(cli))
@@ -54,7 +56,7 @@ class Setup(unittest.TestCase):
 
     # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared.
     HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "yes"]
+                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "yes"]
 
     def test_a_household_from_start_to_finish(self):
         code, said = self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])
@@ -88,7 +90,7 @@ class Setup(unittest.TestCase):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "no", "read", "closed", "no"]
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed", "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.load().kind, "one")
@@ -115,7 +117,7 @@ class Setup(unittest.TestCase):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "yes", "no"], keys=["", "", ""],
+        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "no"], keys=["", "", ""],
                                  argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
@@ -123,7 +125,7 @@ class Setup(unittest.TestCase):
         self.assertNotIn("already has a CLAUDE.md", said)
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "no", "read", "read", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", "no"]
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         setup._undo(setup.progress(), "household")
@@ -163,7 +165,7 @@ class Setup(unittest.TestCase):
         self.assertTrue(hh.mac_answered())                                 # the same people, so it still stands
 
     def test_a_letter_is_not_offered_as_the_talk_key(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "yes", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "", "yes", "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertIn("Type one of those names.", said)
         self.assertEqual(config.load()["ptt_key"], "f13")
@@ -224,6 +226,62 @@ class Setup(unittest.TestCase):
         self.assertNotIn("nothing to install", readme.lower())
         for step in ("./install.sh", "./setup.sh", "./run.sh"):
             self.assertIn(step, readme)
+
+
+    # ---- mail and calendar ----
+
+    def _to_mail(self):
+        """A household set up, then mail and calendar and what follows undone, so a run starts there."""
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        for step in ("mail and calendar", "the Mac", "start"):
+            setup._undo(setup.progress(), step)
+        connections.check.reset_mock()
+
+    def test_mail_and_calendar_connected_says_how_and_finishes(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        self.assertIn("mail and calendar", setup.progress()["done"])
+        connections.check.assert_called_once()
+        self.assertTrue(hh.mac_answered())
+
+    def test_how_to_connect_is_told_and_nothing_is_signed_in_for_them(self):
+        self._to_mail()
+        code, said = self.run_it(["", "yes", "no"])
+        self.assertIn("claude.ai", said)
+        self.assertIn("Connectors", said)
+        self.assertIn("Both are connected.", said)
+
+    def test_not_connected_later_leaves_the_step_undone(self):
+        self._to_mail()
+        connections.check.return_value = {"mail": connections.NOT_CONNECTED, "calendar": connections.CONNECTED}
+        code, said = self.run_it(["", "later", "yes", "no"])
+        self.assertIn("Your mail: not connected to your Claude account.", said)
+        self.assertIn("Left for later: mail and calendar", said)
+        self.assertNotIn("mail and calendar", setup.progress()["done"])
+        self.assertIn("the Mac", setup.progress()["done"])              # the rest still goes on
+
+    def test_checking_again_then_keeping_it_as_it_is(self):
+        self._to_mail()
+        connections.check.side_effect = [{"mail": connections.SIGN_IN, "calendar": connections.SLOW},
+                                         {"mail": connections.CONNECTED, "calendar": connections.NOT_CONNECTED}]
+        code, said = self.run_it(["", "again", "done", "yes", "no"])
+        self.assertEqual(connections.check.call_count, 2)
+        self.assertIn("sign in to it again", said)
+        self.assertIn("mail and calendar", setup.progress()["done"])
+
+    def test_waits_for_claude_code_to_be_signed_in(self):
+        self._to_mail()
+        with mock.patch.object(signin_expiry, "read", return_value=("out", None, "not signed in")):
+            code, said = self.run_it(["", "yes", "no"])
+        connections.check.assert_not_called()
+        self.assertIn("This step waits for it.", said)
+        self.assertNotIn("mail and calendar", setup.progress()["done"])
+
+    def test_not_wanting_them_never_checks(self):
+        self._to_mail()
+        code, said = self.run_it(["no", "yes", "no"])
+        connections.check.assert_not_called()
+        self.assertIn("mail and calendar", setup.progress()["done"])
+        self.assertIn("stay closed", said)
 
 
 if __name__ == "__main__":

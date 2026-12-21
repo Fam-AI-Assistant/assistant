@@ -28,6 +28,10 @@ The steps, in order:
                 Mac account can open them (credentials.py); never shown,
                 logged or put in front of the model
   talk key      which key is held to talk
+  mail and calendar
+                connecting the owner's own Gmail and Google Calendar to
+                their own Claude account (at claude.ai), and checking they
+                came through (connections.py). Setup never signs in for them.
   the Mac       how the owner wants the Mac handled (mac_use.py asks it)
   start         whether it starts with the Mac
 
@@ -48,9 +52,11 @@ import time
 from pathlib import Path
 
 from assistant import (
-    boot_file, config, credentials, household, json_state, mac_use, private_logs, signin_expiry, system_check)
+    boot_file, config, connections, credentials, household, json_state, mac_use, private_logs, signin_expiry,
+    system_check)
 
-STEPS = ("claude", "name", "household", "personality", "memory", "keys", "talk key", "the Mac", "start")
+STEPS = ("claude", "name", "household", "personality", "memory", "keys", "talk key", "mail and calendar", "the Mac",
+         "start")
 KEYS = (("brave-search", "web search", "Brave Search API key (from api-dashboard.search.brave.com)"),
         ("safe-browsing", "checking web pages before they're opened", "Google Safe Browsing API key"),
         ("google-vision", "checking pictures before they're shown", "Google Cloud Vision API key"))
@@ -363,6 +369,35 @@ def step_talk_key(p: dict) -> bool:
         say("Type one of those names.")
 
 
+def step_mail_and_calendar(p: dict) -> bool:
+    say("Your assistant can read your Gmail and Google Calendar, and with your yes send mail or change events.")
+    say("They come through your own Claude account: you connect them once at claude.ai, and the assistant never")
+    say("sees a Google password. They're yours alone: nobody else in the household can reach them. This version")
+    say("is talked to only at the Mac, so they work there if, in the next step, you say nobody else uses it.")
+    if not yes_no("Do you want to use your mail or calendar with it?", True):
+        say("Then setup leaves them be. Connect them any time and run ./setup.sh again. At the Mac they stay closed")
+        say("unless you open them in the next step.")
+        return True
+    if "claude" not in p["done"] or signin_expiry.read()[0] != "in":
+        say("They come through Claude Code's sign-in, so that comes first (the Claude step). This step waits for it.")
+        return False
+    say("")
+    say(connections.HOW)
+    while True:
+        say("")
+        say("Checking (a few seconds; nothing is read from them)...")
+        got = connections.check()
+        for line in connections.describe(got):
+            say("  " + line)
+        if all(v == connections.CONNECTED for v in got.values()):
+            say("Both are connected.")
+            return True
+        said = choose("Type again to check again, later to leave this step for later, or done to keep it as it is:",
+                      {"again": "again", "later": "later", "done": "done"})
+        if said != "again":
+            return said == "done"
+
+
 def step_the_mac(p: dict) -> bool:
     say("Now a few questions about this Mac, so it handles your things the way you want.")
     say("")
@@ -380,7 +415,8 @@ def step_start(p: dict) -> bool:
 
 
 STEP_FNS = {"claude": step_claude, "name": step_name, "household": step_household, "personality": step_personality,
-            "memory": step_memory, "keys": step_keys, "talk key": step_talk_key, "the Mac": step_the_mac,
+            "memory": step_memory, "keys": step_keys, "talk key": step_talk_key,
+            "mail and calendar": step_mail_and_calendar, "the Mac": step_the_mac,
             "start": step_start}
 
 

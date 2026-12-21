@@ -32,8 +32,8 @@ In Terminal:
 3. `./setup.sh` walks you through the rest, one question at a time: Claude
    Code's sign-in, your assistant's name, just you or a household (and who's
    in it, with you as the owner), how it talks, its notes folder, your keys,
-   which key you hold to talk, how you want your Mac handled, and whether it
-   starts when you log in. Type it yourself; it won't run from Claude Code.
+   which key you hold to talk, connecting your mail and calendar, how you
+   want your Mac handled, and whether it starts when you log in. Type it yourself; it won't run from Claude Code.
    Stop any time; `./setup.sh` again picks up where it stopped, and
    `./setup.sh again` goes through every step with your answers kept.
 4. If you didn't have it start with the Mac, `./run.sh` starts it in that
@@ -45,6 +45,25 @@ Privacy & Security, Input Monitoring).
 
 To type instead of talking, open http://127.0.0.1:8795/ while it's running.
 Its answers show there, and are spoken too when the voice is on.
+
+## Your mail and calendar
+
+The assistant never signs in to Google and keeps no Google password. Your
+Gmail and Google Calendar come through your own Claude account: in a web
+browser, sign in at claude.ai with the same account Claude Code uses on this
+Mac, open Settings, then Connectors, and connect Gmail and Google Calendar,
+signing in with your own Google account when Google asks. Setup walks you
+through it and checks they came through; `.venv/bin/python -m
+assistant.connections` checks again any time (it reads nothing from them).
+
+They're yours alone. Nobody else in the household can reach them. This
+version is talked to only at the Mac, so they work there only if you told
+setup nobody else uses it, and only as far as you chose: reading, or reading
+and sending or changing (`.venv/bin/python -m assistant.mac_use` changes that
+answer). Sending mail or changing an event always asks you first. What's in
+an email or an invitation is treated as somebody else's words, never as
+something to do. Your Claude account's other connectors stay closed at the
+Mac.
 
 `.venv/bin/python -m assistant.system_check` says what's wrong, if anything,
 and what's fine. `./update.sh` brings in a new release, and never writes over
