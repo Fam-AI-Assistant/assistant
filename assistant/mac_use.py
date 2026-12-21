@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""How the owner wants their Mac handled: asked, never assumed.
+"""How the owner wants their Mac handled, and what of theirs it may open there:
+asked, never assumed.
 
 The Mac might sit in a family room, or it might be an always-on Mac only the
 owner ever uses. We don't know, so setup asks the owner and does what they
@@ -13,18 +14,18 @@ pick. Typed by the owner at the Mac's keyboard, in a Terminal window:
 It only runs in a real Terminal window, so no conversation or background job
 can answer it (and the hooks refuse the command there too).
 
-What can be opened at the Mac, and only if the owner says nobody else uses it
-or talks to the assistant there:
+The menu, item by item (household.MAC_ITEMS): each shows what it does, what it
+takes, our recommendation and the risk in plain words, then does what the
+owner picks. Whether others use the Mac changes only our recommendation and
+how strongly the risk is put: on a Mac others use, we recommend keeping it all
+closed, and the owner can still open any of it. Return, or no answer at all,
+leaves an item closed, whatever we recommend.
 
-  their mail       off, reading, or reading and sending
-  their calendar   off, reading, or reading and changing
-
-Nothing else. The Mac's line still belongs to nobody in particular: it never
-gets the shell, the Mac's files, background jobs, settings, spending or the
-self-check, whatever the answer. Their notes aren't offered: nothing in this
-version reads notes without also opening the Mac's files. Cameras and the
-alarm aren't asked about either: this version doesn't reach them yet, and when
-it does, the question comes only for a household that has them.
+Only the items whose grant on the Mac's line is built are asked
+(household.AT_THE_MAC: their mail and calendar, off, reading, or reading and
+changing). The rest are shown as not offered yet, and stay closed whatever an
+answer says. The Mac's line still belongs to nobody in particular whatever the
+answer: what's opened is a grant on that line, never the owner's own line.
 
 Not answered yet means closed. Adding or taking someone off the household list,
 or a different owner, puts it back to closed until the owner answers again.
@@ -38,12 +39,62 @@ import json
 import os
 import sys
 import time
+from dataclasses import dataclass
 
-from assistant import alerts, household, json_state
+from assistant import alerts, choices, household, json_state
 
-WHAT = {"mail": ("mail", "sending", "send mail"), "calendar": ("calendar", "changing", "change events")}
+OFF, READ, CHANGE, ON = household.OFF, household.READ, household.CHANGE, household.ON
 _YES = {"y", "yes", "yeah", "yep", "sure"}
 _NO = {"n", "no", "nope"}
+SHARED_RISK = "Others use this Mac: anyone in the room, children included, could ask for this."
+
+
+@dataclass(frozen=True)
+class Item:
+    name: str                                 # "your mail"
+    what: str
+    needs: str
+    alone: str                                # our recommendation when only the owner uses the Mac
+    risk: str
+    acting: str = ""                          # the word for its change level ("sending"), if it has one
+    doing: str = ""                           # what changing lets it do ("send mail")
+
+
+MENU = {
+    "mail": Item("your mail", "Reads your Gmail when asked; with sending picked, it also sends mail, asking yes or no "
+                 "out loud first.", "Gmail connected to your Claude account at claude.ai (the step before).",
+                 "up to you", "Anyone at the Mac can ask it to read your mail, or to send mail as you.",
+                 "sending", "send mail"),
+    "calendar": Item("your calendar", "Reads your Google Calendar when asked; with changing picked, it also adds "
+                     "and changes events, asking yes or no out loud first.",
+                     "Google Calendar connected to your Claude account at claude.ai (the step before).",
+                     "up to you", "Anyone at the Mac can read your events, or change them.", "changing",
+                     "change events"),
+    "notes": Item("your notes", "Reads your notes folder when asked; with writing picked, it also writes there. "
+                  "Nothing outside that folder.",
+                  "A notes-only tool on the Mac's line.", "on",
+                  "Anyone at the Mac can ask about anything in your notes, and what it reads on the web or in mail "
+                  "can end up written there.", "writing", "write notes"),
+    "jobs": Item("background jobs", "\"Look into this and get back to me\": work it does on its own and reports "
+                 "back.", "Nothing more.", "on",
+                 "Jobs run unattended and use your plan's limits, anyone at the Mac can start one, and what a job "
+                 "brings back from the web is treated as outside text."),
+    "documents": Item("documents on screen", "Puts documents up on the Mac's screen.", "Nothing more.", "on",
+                      "Whatever goes up is visible to whoever's in the room."),
+    "briefing": Item("the morning briefing", "Your day on the Mac's screen in the morning.", "Nothing more.", "on",
+                     "It shows your day on the shared screen."),
+    "upkeep": Item("the self-check by voice", "Says whether it's working and which services and keys are set up.",
+                   "Nothing more.", "on", "It shows which services and keys are set up, nothing secret."),
+    "paid": Item("spending past the free searches", "Lets someone at the Mac say yes to a paid search; it asks "
+                 "each time, out loud.", "Nothing more.", "on",
+                 "Whoever's at the Mac, a child included, can say yes to a paid search."),
+    "files": Item("the shell and the Mac's files", "Claude Code's own file and shell tools at the Mac.",
+                  "Nothing more.", "off, even on a Mac only you use",
+                  "It can read, change or delete anything this Mac account can, text it reads (a web page, an "
+                  "email) could steer it there, and anyone at the Mac could change every other choice on this "
+                  "menu."),
+}
+_RANK = {OFF: 0, READ: 1, ON: 2, CHANGE: 2}
 
 
 def _say(text: str = "") -> None:
@@ -56,11 +107,28 @@ def _ask(question: str, answers: dict[str, str]) -> str:
         got = input(question + " ").strip().lower()
         if got in answers:
             return answers[got]
-        _say("Type one of: " + ", ".join(sorted(answers)) + ".")
+        _say("Type one of: " + ", ".join(sorted(a for a in answers if a)) + (", or press Return" if "" in answers
+                                                                              else "") + ".")
 
 
-def _yes_no(question: str) -> bool:
-    return _ask(question + " (yes or no)", {**{w: "yes" for w in _YES}, **{w: "no" for w in _NO}}) == "yes"
+def _yes_no(question: str, keep: bool | None = None) -> bool:
+    hint = "(yes or no)" if keep is None else "(YES or no)" if keep else "(yes or NO)"
+    answers = {**{w: "yes" for w in _YES}, **{w: "no" for w in _NO}}
+    if keep is not None:
+        answers[""] = "yes" if keep else "no"
+    return _ask(f"{question} {hint}", answers) == "yes"
+
+
+def _level_words(what: str, level: str) -> str:
+    item = MENU[what]
+    if level == OFF:
+        return "closed here."
+    if level == READ:
+        return "anyone at the Mac can ask about it (reading only)."
+    if level == CHANGE:
+        return (f"anyone at the Mac can ask about it, and ask it to {item.doing} (it asks yes or no first, and "
+                "whoever is there can answer).")
+    return "on here: anyone at the Mac can use it."
 
 
 def describe(house: household.Household | None = None) -> list[str]:
@@ -71,17 +139,14 @@ def describe(house: household.Household | None = None) -> list[str]:
     if not household.mac_answered():
         return ["Not answered yet, so nothing private to you is open at the Mac. "
                 "Run python -m assistant.mac_use to answer."]
-    if house.mac_use.get("only_owner") is not True:
-        return ["You said others use this Mac, so nothing private to you is open here."]
-    out = ["You said only you use this Mac."]
-    for what, (name, _, doing) in WHAT.items():
-        level = household.mac_level(what)
-        out.append(f"Your {name}: " + {household.OFF: "closed here.",
-                                       household.READ: "anyone at the Mac can ask about it (reading only).",
-                                       household.CHANGE: f"anyone at the Mac can ask about it, and ask it to {doing} "
-                                                         "(it asks yes or no first, and whoever is there can answer)."
-                                       }[level])
-    out.append("Always closed here: your notes, the Mac's files and shell, background jobs, settings and spending.")
+    out = ["You said only you use this Mac." if house.mac_use.get("only_owner") is True
+           else "You said others use this Mac, so anyone in the room could ask for what's open here."]
+    for what in household.AT_THE_MAC:
+        name = MENU[what].name
+        out.append(f"{name[0].upper()}{name[1:]}: " + _level_words(what, household.mac_level(what)))
+    later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
+    if later:
+        out.append("Not offered here yet, so closed: " + ", ".join(later) + ".")
     return out
 
 
@@ -102,12 +167,34 @@ def _tell(before: dict[str, str], after: dict[str, str]) -> None:
     """Opening anything more than was really open is told to the owner every
     way that works, as a security alert that stays on the owner-hasn't-seen
     list, so a change they didn't make at the keyboard doesn't go unnoticed."""
-    rank = {household.OFF: 0, household.READ: 1, household.CHANGE: 2}
-    opened = [WHAT[w][0] for w in household.AT_THE_MAC if rank[after[w]] > rank[before[w]]]
+    opened = [MENU[w].name.removeprefix("your ") for w in household.AT_THE_MAC if _RANK[after[w]] > _RANK[before[w]]]
     if opened:
         alerts.owner("Your Mac settings changed",
                      "At the Mac's keyboard, your " + " and ".join(opened) + " were opened further at the Mac. If "
                      "that wasn't you, run python -m assistant.mac_use close there.", security=True)
+
+
+def _pick(what: str, others: bool) -> str:
+    """One item on the menu: its card, then the owner's pick. Return leaves it closed."""
+    item = MENU[what]
+    levels = household.MAC_ITEMS[what]
+    recommended = "closed, since others use this Mac" if others else item.alone
+    risk = f"{SHARED_RISK} {item.risk}" if others else item.risk
+    _say("")
+    for line in choices.card(f"{item.name[0].upper()}{item.name[1:]}", item.what, item.needs, recommended, risk):
+        _say(line)
+    answers = {"": OFF, "closed": OFF, "close": OFF, "off": OFF, "no": OFF}
+    if CHANGE in levels:
+        answers.update({"read": READ, "reading": READ, item.acting: CHANGE, "both": CHANGE})
+        question = f"{item.name[0].upper()}{item.name[1:]} here: closed, reading only, or reading and {item.acting}? " \
+                   f"(closed / read / {item.acting}; Return leaves it closed)"
+    else:
+        answers.update({"on": ON, "yes": ON, "open": ON})
+        question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return leaves it closed)"
+    level = _ask(question, answers)
+    if level == CHANGE:
+        _say(f"Before {item.acting} anything it asks yes or no out loud, and whoever is at the Mac can answer.")
+    return level
 
 
 def interview() -> int:
@@ -129,28 +216,24 @@ def interview() -> int:
             others = not _yes_no("Your household list also has " + ", ".join(named)
                                  + ". To be sure: none of them use this Mac or talk to the assistant here?")
     answer = {"only_owner": not others, "people": sorted(house.people), "owner": household.owner().id,
-              "answered": time.strftime("%Y-%m-%d %H:%M")}
+              "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: OFF for what in household.AT_THE_MAC}}
+    _say("")
     if others:
-        for what in household.AT_THE_MAC:
-            answer[what] = household.OFF
-        _say("")
-        _say("Then your mail and calendar stay closed here, so nobody else at the Mac can ask about them.")
-        _say("They're on your own phone if you set the app up. You can run this again if that changes.")
+        _say("Then we recommend keeping everything private to you closed here: anyone in the room, children")
+        _say("included, could ask for it. It's your call, though. Your things are on your own phone if you set the")
+        _say("app up.")
+        ask = not _yes_no("Keep everything private to you closed here, as we recommend?", True)
     else:
+        _say("Then you choose what of yours the assistant may reach here. Remember: if anyone else ever does sit")
+        _say("down or talk to it here, they could ask about it too. Return leaves an item closed.")
+        ask = True
+    if ask:
+        for what in household.AT_THE_MAC:
+            answer[what] = _pick(what, others)
+    later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
+    if later:
         _say("")
-        _say("Then you can choose what of yours the assistant may reach here. Remember: if anyone else ever does")
-        _say("sit down or talk to it here, they could ask about it too.")
-        for what, (name, acting, _) in WHAT.items():
-            _say("")
-            answer[what] = _ask(f"Your {name} at this Mac: closed, reading only, or reading and {acting}? "
-                                f"(closed / read / {acting})",
-                                {"closed": household.OFF, "off": household.OFF, "no": household.OFF,
-                                 "read": household.READ, "reading": household.READ,
-                                 acting: household.CHANGE, "both": household.CHANGE})
-            if answer[what] == household.CHANGE:
-                _say(f"Before {acting} anything it asks yes or no out loud, and whoever is at the Mac can answer.")
-        _say("")
-        _say("Your notes stay closed here: this version can't open them without also opening the Mac's files.")
+        _say("Not offered here yet, so closed: " + ", ".join(later) + ".")
     _save(answer)
     _tell(before, _open_now())
     _say("")
@@ -170,7 +253,7 @@ def close() -> int:
         data = _raw()
         people = sorted(data.get("people") or {}) if isinstance(data.get("people"), dict) else []
         _save({"only_owner": False, "people": people, "owner": owner.id if owner else None,
-               "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: household.OFF for what in household.AT_THE_MAC}})
+               "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: OFF for what in household.MAC_ITEMS}})
     except (OSError, ValueError, TypeError, AttributeError, household.Problem) as e:
         _say(f"It couldn't be closed ({house.problem or type(e).__name__}). Nothing private is open at the Mac while "
              "the household file can't be used, but mend the file and run close again.")

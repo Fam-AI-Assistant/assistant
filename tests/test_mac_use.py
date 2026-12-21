@@ -1,8 +1,9 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """How the owner wants their Mac handled: asked at the keyboard, never assumed,
-and what each answer opens at the Mac (only their mail and calendar, never the
-owner's whole line)."""
+item by item, and what each answer opens at the Mac (only the items whose grant
+is built, never the owner's whole line), on a Mac others use too if the owner
+says so."""
 import copy
 import io
 import os
@@ -75,11 +76,35 @@ class WhatEachAnswerOpens(Case):
             self.assertFalse(hh.may(line, "mail"))
         self.assertEqual(lockdown.refused(OWNER, MAIL_SEND), "")
 
-    def test_saying_others_use_it_keeps_them_closed_whatever_else_it_says(self):
-        answer(only_owner=False, mail="change", calendar="change")
+    def test_on_a_mac_others_use_the_owner_still_decides(self):
+        answer(only_owner=False)
         self.assertTrue(hh.mac_answered())
         for tool in (MAIL_READ, CAL_READ):
+            self.assertTrue(lockdown.refused("mac", tool), tool)        # nothing picked, so closed
+        answer(only_owner=False, mail="read", calendar="off")
+        self.assertEqual(lockdown.refused("mac", MAIL_READ), "")
+        for tool in (MAIL_SEND, CAL_READ, *NEVER_AT_THE_MAC):
             self.assertTrue(lockdown.refused("mac", tool), tool)
+        self.assertTrue(hh.shared("mac"))
+        self.assertEqual(hh.binding("mac"), "shared")
+
+    def test_an_item_whose_grant_isnt_built_stays_closed_whatever_the_answer_says(self):
+        later = {w: hh.MAC_ITEMS[w][-1] for w in hh.MAC_ITEMS if w not in hh.AT_THE_MAC}
+        self.assertTrue(later)
+        answer(**later)
+        for what in later:
+            self.assertEqual(hh.mac_level(what), hh.OFF, what)
+            self.assertFalse(hh.may("mac", what), what)
+        self.assertEqual(lockdown.builtins("mac"), list(lockdown.ALWAYS))
+        for tool in NEVER_AT_THE_MAC:
+            self.assertTrue(lockdown.refused("mac", tool), tool)
+
+    def test_each_item_takes_only_its_own_levels(self):
+        answer(mail="on", calendar="sending")
+        self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.OFF, hh.OFF))
+        self.assertEqual(set(hh.MAC_ITEMS), set(mac_use.MENU))
+        self.assertTrue(set(hh.AT_THE_MAC) <= set(hh.MAC_ITEMS))
+        self.assertNotIn("settings", hh.MAC_ITEMS)                        # changed at the keyboard only
 
     def test_a_new_person_puts_it_back_to_closed(self):
         answer(mail="change", calendar="read")
@@ -150,7 +175,7 @@ class TheConversationAtTheMac(Conversation):
         self.assertEqual(o.permission_mode, "default")
         self.assertEqual(o.tools, list(lockdown.ALWAYS))
         self.assertFalse(brain.Brain("mac")._owners())
-        answer(only_owner=False, mail="read")
+        answer(only_owner=False)
         self.assertTrue(brain.Brain("mac")._options().strict_mcp_config)
 
     async def test_a_server_using_one_of_our_names_isnt_ours(self):
@@ -229,20 +254,40 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         self.assertEqual(hh.mac_level("calendar"), hh.CHANGE)
         self.assertIn("whoever is at the Mac can answer", said)
-        self.assertIn("notes stay closed", said)
+        self.assertIn("We recommend: up to you", said)                  # each item's card, then the pick
+        self.assertIn("The risk: Anyone at the Mac can ask it to read your mail", said)
+        self.assertIn("Not offered here yet, so closed: your notes", said)
         told.assert_called_once()
         self.assertIn("mail and calendar were opened", told.call_args[0][1])
 
-    def test_others_use_it(self):
-        code, said, told = self.run_it([], ["yes"])
+    def test_others_use_it_and_it_stays_closed_as_recommended(self):
+        code, said, told = self.run_it([], ["yes", ""])
         self.assertEqual(code, 0)
         self.assertTrue(hh.mac_answered())
         self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.OFF, hh.OFF))
-        self.assertIn("stay closed here", said)
+        self.assertIn("we recommend keeping everything private to you closed here", said)
+        self.assertNotIn("Your mail here:", said)
+        told.assert_not_called()
+
+    def test_others_use_it_and_the_owner_opens_one_anyway(self):
+        code, said, told = self.run_it([], ["yes", "no", "read", ""])
+        self.assertEqual(code, 0)
+        self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.READ, hh.OFF))
+        self.assertIn("children included", said)                         # the stronger warning, on each item
+        self.assertIn("We recommend: closed, since others use this Mac", said)
+        self.assertFalse(hh.load().mac_use["only_owner"])
+        told.assert_called_once()
+        self.assertTrue(told.call_args.kwargs["security"])
+
+    def test_return_leaves_an_item_closed(self):
+        code, _, told = self.run_it([], ["no", "yes", "", ""])
+        self.assertEqual(code, 0)
+        self.assertTrue(hh.mac_answered())
+        self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.OFF, hh.OFF))
         told.assert_not_called()
 
     def test_not_sure_about_the_others_listed_means_others(self):
-        self.run_it([], ["no", "no"])
+        self.run_it([], ["no", "no", ""])
         self.assertEqual(hh.mac_level("mail"), hh.OFF)
         self.assertFalse(hh.load().mac_use["only_owner"])
 
@@ -295,7 +340,8 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         said = " ".join(mac_use.describe())
         self.assertIn("reading only", said)
         self.assertIn("ask it to change events", said)
-        self.assertIn("Always closed here: your notes, the Mac's files and shell", said)
+        self.assertIn("Not offered here yet, so closed: your notes", said)
+        self.assertIn("the shell and the Mac's files", said)
 
     def test_the_self_check_says_whether_its_answered(self):
         self.assertIn("not answered yet", " ".join(system_check.setup()[1]))

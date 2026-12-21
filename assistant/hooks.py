@@ -6,8 +6,9 @@
   saved secrets       nothing reads, searches or changes that folder
   the private folder  settings, who may do what, money records: only this
                       program changes them, never a conversation
-  how the Mac is used the owner's own answer, given at the Mac's keyboard;
-                      a conversation or a job doesn't run that command
+  how the Mac is used the owner's own answers, given at the Mac's keyboard
+  and their choices   (mac_use.py, choices.py); a conversation or a job
+                      doesn't run those commands
   how it behaves      a conversation doesn't touch the hooks and permissions,
                       and a background job doesn't touch the boot file or this
                       program either
@@ -52,6 +53,8 @@ PAID = ("That service costs money, so it's only used through the program, which 
         "and wait for the answer.")
 MAC_USE = ("How the Mac is used is the owner's own answer, typed at the Mac's keyboard in a Terminal window "
            "(python -m assistant.mac_use). Say that; it isn't changed or run from here.")
+CHOICES = ("How the assistant behaves is the owner's own choice, typed at the Mac's keyboard in a Terminal window "
+           "(python -m assistant.choices). Say that; it isn't changed or run from here.")
 SETUP = ("Setup is the owner's own, typed at the Mac's keyboard in a Terminal window (./setup.sh in the program's "
          "folder). Say that; it isn't run from here.")
 
@@ -62,6 +65,7 @@ _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync
                      r"\b(?:e|f)?grep\b[^\n;&|]*\s-(?:\w*[rR]|-recursive|-dereference)|"
                      r"\b(?:cp|ls|scp)\b[^\n;&|]*\s-\w*[rRa]|\*\*", re.I)
 _MAC_USE = re.compile(r"mac[\W_]*use", re.I)
+_CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;&|]*\bchoices\b", re.I)
 _SETUP = re.compile(r"assistant\.setup\b|\bsetup\.sh\b|\bpython[\d.]*\b[^\n;&|]*assistant/setup\.py", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
@@ -161,6 +165,8 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
             return PAID
         if not typed and _MAC_USE.search(command):
             return MAC_USE
+        if not typed and _CHOICES.search(command):
+            return CHOICES
         if not typed and _SETUP.search(command):
             return SETUP
         kind = secret_shapes.surely(command)

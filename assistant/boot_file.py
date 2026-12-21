@@ -16,8 +16,11 @@ from pathlib import Path
 from assistant import config, household, json_state, private_logs
 
 STARTER = Path(__file__).resolve().parent / "starter" / "CLAUDE.md"
+# Clean language isn't part of the personality: it's the owner's own switch
+# (choices.py), told to every conversation, so a personality of their own
+# can't drop it by accident.
 WARM = ("Warm and plain, like a friend of the family who's good at this. A dry joke when it fits, never in place of the "
-        "answer. No swearing: there may be children listening.")
+        "answer.")
 
 
 def words(name: str, personality: str = WARM) -> str:

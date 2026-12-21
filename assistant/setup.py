@@ -12,6 +12,9 @@ and nothing is decided for the owner. Run it once after install.sh:
 (./setup.sh is python -m assistant.setup with the program's own Python.)
 
 The steps, in order:
+  notice        the plain-words "use at your own risk" notice, read and
+                answered "I understand" before setup changes anything; the
+                date is kept in setup's record (a changed notice asks again)
   claude        Claude Code is on this Mac and signed in to the owner's own
                 plan. Setup never signs in for them: it says how, and checks.
   name          what the assistant is called
@@ -32,8 +35,14 @@ The steps, in order:
                 connecting the owner's own Gmail and Google Calendar to
                 their own Claude account (at claude.ai), and checking they
                 came through (connections.py). Setup never signs in for them.
-  the Mac       how the owner wants the Mac handled (mac_use.py asks it)
+  the Mac       how the owner wants the Mac handled, and what of theirs it
+                may open there, item by item (mac_use.py asks it)
+  choices       the rest of the menu: each choice with our recommendation
+                and its risk (choices.py asks it)
   start         whether it starts with the Mac
+
+Every rule the assistant ships with is our recommended default; the owner
+keeps, loosens, tightens or removes any of them.
 
 Each step is saved as it's finished (setup.json in the assistant's own
 folder), so stopping halfway loses nothing. Changing who's in the household
@@ -48,15 +57,32 @@ import getpass
 import os
 import re
 import sys
+import textwrap
 import time
 from pathlib import Path
 
 from assistant import (
-    boot_file, config, connections, credentials, household, json_state, mac_use, private_logs, signin_expiry,
-    system_check)
+    boot_file, choices, config, connections, credentials, household, json_state, mac_use, private_logs,
+    signin_expiry, system_check)
 
-STEPS = ("claude", "name", "household", "personality", "memory", "keys", "talk key", "mail and calendar", "the Mac",
-         "start")
+STEPS = ("notice", "claude", "name", "household", "personality", "memory", "keys", "talk key", "mail and calendar",
+         "the Mac", "choices", "start")
+# The plain-words notice. A plain-words summary only: the LICENSE file governs,
+# and this adds no terms to it. NOTICE_DATE changes whenever the words do, so
+# the owner is asked again.
+NOTICE_DATE = "2026-12-21"
+NOTICE = (
+    "Use at your own risk. (A plain-words summary; the LICENSE file governs.) This assistant is given away free, "
+    "as is, with no warranty of any kind and no support. It runs on an AI model that can misunderstand, make "
+    "mistakes, or be steered by text it reads. You decide what it may do and how secure it is: the settings it "
+    "ships with are our recommendations, and you can keep, loosen, tighten or remove any of them. You're "
+    "responsible for what it does on your Mac, in your accounts and in your home, including anything it does for "
+    "you, such as sending mail, changing your calendar, spending on paid services or controlling devices like "
+    "locks. To the extent the law allows, the people who wrote and shared it aren't liable for any loss or damage "
+    "from using it. The full terms are the GNU Affero General Public License, version 3 or later, sections 15 to "
+    "17, in the LICENSE file. Every service you connect, Claude included, is used under your own account and its "
+    "own terms.")
+UNDERSTOOD = "i understand"
 KEYS = (("brave-search", "web search", "Brave Search API key (from api-dashboard.search.brave.com)"),
         ("safe-browsing", "checking web pages before they're opened", "Google Safe Browsing API key"),
         ("google-vision", "checking pictures before they're shown", "Google Cloud Vision API key"))
@@ -163,6 +189,31 @@ def _change(**values) -> None:
     config.change(**values)
     config.CFG.clear()
     config.CFG.update(config.load())
+
+
+def acknowledged(p: dict | None = None) -> str:
+    """When the owner said "I understand" to today's notice, or "" if they haven't."""
+    got = (p or progress())["answers"].get("notice")
+    ok = isinstance(got, dict) and got.get("wording") == NOTICE_DATE and isinstance(got.get("understood"), str)
+    return got["understood"] if ok else ""
+
+
+def step_notice(p: dict) -> bool:
+    when = acknowledged(p)
+    if when:
+        say(f"You read the notice and said you understand on {when}. (It's in the LICENSE file and the README too.)")
+        return True
+    say("Before anything is set up, please read this.")
+    say("")
+    for line in textwrap.wrap(NOTICE, 96):
+        say("  " + line)
+    say("")
+    while True:
+        got = " ".join(input('Type "I understand" to go on (Ctrl-C stops, and nothing is changed): ').split())
+        if got.lower().rstrip(".!") == UNDERSTOOD:
+            p["answers"]["notice"] = {"understood": time.strftime("%Y-%m-%d %H:%M"), "wording": NOTICE_DATE}
+            return True
+        say('Setup only goes on once you type I understand.')
 
 
 def step_claude(p: dict) -> bool:
@@ -373,7 +424,7 @@ def step_mail_and_calendar(p: dict) -> bool:
     say("Your assistant can read your Gmail and Google Calendar, and with your yes send mail or change events.")
     say("They come through your own Claude account: you connect them once at claude.ai, and the assistant never")
     say("sees a Google password. They're yours alone: nobody else in the household can reach them. This version")
-    say("is talked to only at the Mac, so they work there if, in the next step, you say nobody else uses it.")
+    say("is talked to only at the Mac, so they work there only if you open them there in the next step.")
     if not yes_no("Do you want to use your mail or calendar with it?", True):
         say("Then setup leaves them be. Connect them any time and run ./setup.sh again. At the Mac they stay closed")
         say("unless you open them in the next step.")
@@ -404,6 +455,12 @@ def step_the_mac(p: dict) -> bool:
     return mac_use.interview() == 0
 
 
+def step_choices(p: dict) -> bool:
+    say("The rest of the menu: how it behaves. Each is our recommendation, and yours to change.")
+    say("")
+    return choices.interview() == 0
+
+
 def step_start(p: dict) -> bool:
     if yes_no("Start the assistant whenever you log in to this Mac?", True):
         from assistant import main as program
@@ -414,10 +471,10 @@ def step_start(p: dict) -> bool:
     return True
 
 
-STEP_FNS = {"claude": step_claude, "name": step_name, "household": step_household, "personality": step_personality,
+STEP_FNS = {"notice": step_notice, "claude": step_claude, "name": step_name, "household": step_household, "personality": step_personality,
             "memory": step_memory, "keys": step_keys, "talk key": step_talk_key,
             "mail and calendar": step_mail_and_calendar, "the Mac": step_the_mac,
-            "start": step_start}
+            "choices": step_choices, "start": step_start}
 
 
 # ---- the whole of it -----------------------------------------------------------------------------------
@@ -447,6 +504,8 @@ def run(again: bool = False) -> int:
         say(f"== {step[0].upper()}{step[1:]} ==")
         if STEP_FNS[step](p):
             _finished(p, step)
+        elif step == "notice":
+            return 1                          # nothing is set up before the notice is understood
         else:
             skipped.append(step)
             _save(p)

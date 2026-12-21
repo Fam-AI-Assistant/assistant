@@ -60,8 +60,8 @@ from claude_agent_sdk import (
     ToolResultBlock, ToolUseBlock, UserMessage)
 
 from assistant import (
-    config, fanout_guard, flight_recorder, hooks, household, json_state, lockdown, private_logs, safe_web, transcript,
-    usage_log, web_guard, yes_words)
+    choices, config, fanout_guard, flight_recorder, hooks, household, json_state, lockdown, private_logs, safe_web,
+    transcript, usage_log, web_guard, yes_words)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -370,7 +370,7 @@ class Brain:
         return ClaudeAgentOptions(
             cwd=CFG["agent_dir"], cli_path=CFG["cli_path"], model=self.model, effort=self.effort or None,
             system_prompt={"type": "preset", "preset": "claude_code", "append": "\n\n".join(
-                x for x in (*added, lockdown.about(self.line), OTHERS_WORDS, self._told) if x)},
+                x for x in (*added, choices.words(), lockdown.about(self.line), OTHERS_WORDS, self._told) if x)},
             # The notes folder's own settings, and none from the rest of the Mac: what the owner
             # allowed in their own Claude Code isn't allowed to somebody talking in the room.
             setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],

@@ -24,7 +24,8 @@ import sys
 import time
 
 from assistant import (
-    alerts, config, credentials, heartbeat, household, line_watchdog, private_logs, signin_expiry, vendor_status)
+    alerts, choices, config, credentials, heartbeat, household, line_watchdog, private_logs, signin_expiry,
+    vendor_status)
 
 ITEMS = ("everything", "running", "signin", "services", "disk", "setup", "alerts", "privacy")
 DISK = "/System/Volumes/Data"
@@ -98,6 +99,9 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
                 probs.append(f"the key for {what} hasn't been saved")
         except (OSError, ValueError) as e:
             probs.append(f"the key for {what} can't be used ({type(e).__name__})")
+    if choices.problem():
+        probs.append(f"the owner's choices file can't be used ({choices.problem()}), so every choice is our "
+                     "recommendation until the owner answers again (python -m assistant.choices, typed at the Mac)")
     fine = [] if probs else ["The settings, the household file, Claude Code, the notes folder and the keys are all "
                              "in place."]
     if not house.problem:                     # a safe state either way, so it's said, never a problem

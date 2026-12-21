@@ -15,7 +15,7 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
+    choices, config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
     signin_expiry)
 
 FAKE_KEY = "test-token-brave-0123456789"       # made up
@@ -40,8 +40,11 @@ class Setup(unittest.TestCase):
             self.addCleanup(p.stop)
         config.change(agent_dir=str(self.notes), cli_path=str(cli))
 
-    def run_it(self, typed, keys=(), argv=(), tty=True, claude=False):
-        """Setup with these answers typed, and these pasted at the hidden prompts."""
+    def run_it(self, typed, keys=(), argv=(), tty=True, claude=False, notice=True):
+        """Setup with these answers typed, and these pasted at the hidden prompts.
+        The notice is answered first when it hasn't been yet (`notice`)."""
+        if notice and not setup.acknowledged():
+            typed = ["I understand", *typed]
         out = io.StringIO()
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
         with mock.patch("sys.stdin") as stdin, mock.patch("sys.stdout", out), \
@@ -54,9 +57,11 @@ class Setup(unittest.TestCase):
         prompts = "".join(str(c.args[0]) for c in asked.call_args_list + hidden.call_args_list if c.args)
         return code, out.getvalue() + prompts
 
-    # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared.
+    # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared and
+    # everything there kept closed as recommended, the choices as recommended.
     HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "yes"]
+                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "", "",
+                 "yes"]
 
     def test_a_household_from_start_to_finish(self):
         code, said = self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])
@@ -90,7 +95,8 @@ class Setup(unittest.TestCase):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed", "no"]
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed", "",
+                 "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.load().kind, "one")
@@ -104,7 +110,7 @@ class Setup(unittest.TestCase):
         code, said = self.run_it(self.HOUSEHOLD[:9])                       # stops at the personality question
         self.assertEqual(code, 1)
         self.assertIn("What's finished is kept", said)
-        self.assertEqual(setup.progress()["done"], ["claude", "name", "household"])
+        self.assertEqual(setup.progress()["done"], ["notice", "claude", "name", "household"])
         self.assertEqual(hh.assistant_name(), "Juniper")
         code, said = self.run_it(self.HOUSEHOLD[9:], keys=["", "", ""])
         self.assertEqual(code, 0, said)
@@ -117,15 +123,15 @@ class Setup(unittest.TestCase):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "no"], keys=["", "", ""],
-                                 argv=["again"])
+        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "", "", "no"],
+                                 keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
         self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
         self.assertNotIn("already has a CLAUDE.md", said)
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", "", "no"]
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         setup._undo(setup.progress(), "household")
@@ -165,7 +171,7 @@ class Setup(unittest.TestCase):
         self.assertTrue(hh.mac_answered())                                 # the same people, so it still stands
 
     def test_a_letter_is_not_offered_as_the_talk_key(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "", "yes", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "", "yes", "", "", "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertIn("Type one of those names.", said)
         self.assertEqual(config.load()["ptt_key"], "f13")
@@ -228,6 +234,47 @@ class Setup(unittest.TestCase):
             self.assertIn(step, readme)
 
 
+    # ---- the notice, and the choices ----
+
+    def test_the_notice_comes_first_and_nothing_changes_until_its_understood(self):
+        code, said = self.run_it(["yes", "ok", "Juniper"], notice=False)
+        self.assertEqual(code, 1)
+        self.assertIn("Use at your own risk.", said)
+        self.assertIn("the LICENSE file governs", said)
+        self.assertIn("sections 15 to", said)
+        self.assertEqual(said.count("Setup only goes on once you type I understand."), 3)
+        self.assertNotIn("Claude Code is signed in", said)
+        self.assertFalse(hh.path().exists())
+        self.assertEqual(setup.acknowledged(), "")
+        self.assertEqual(setup.progress()["done"], [])
+
+    def test_understood_is_kept_with_the_date_and_not_asked_again(self):
+        code, said = self.run_it(["i understand."], notice=False)              # then stops at the name
+        self.assertEqual(setup.progress()["done"][:2], ["notice", "claude"])
+        when = setup.acknowledged()
+        self.assertRegex(when, r"\d{4}-\d\d-\d\d \d\d:\d\d")
+        self.assertEqual(setup.progress()["answers"]["notice"]["wording"], setup.NOTICE_DATE)
+        code, said = self.run_it(self.HOUSEHOLD, keys=["", "", ""], argv=["again"], notice=False)
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"said you understand on {when}", said)
+        self.assertNotIn("Type \"I understand\"", said)
+
+    def test_new_wording_is_asked_again(self):
+        self.run_it([])
+        self.assertTrue(setup.acknowledged())
+        with mock.patch.object(setup, "NOTICE_DATE", "2027-01-01"):
+            self.assertEqual(setup.acknowledged(), "")
+            code, said = self.run_it([], argv=["again"], notice=False)
+        self.assertIn("Use at your own risk.", said)
+
+    def test_the_choices_step_asks_with_our_recommendation(self):
+        typed = [*self.HOUSEHOLD[:-2], "off", "yes"]
+        code, said = self.run_it(typed, keys=["", "", ""])
+        self.assertEqual(code, 0, said)
+        self.assertIn("We recommend: on", said)
+        self.assertEqual(choices.get("clean_language"), choices.OFF)
+        self.assertIn("choices", setup.progress()["done"])
+
     # ---- mail and calendar ----
 
     def _to_mail(self):
@@ -245,7 +292,7 @@ class Setup(unittest.TestCase):
 
     def test_how_to_connect_is_told_and_nothing_is_signed_in_for_them(self):
         self._to_mail()
-        code, said = self.run_it(["", "yes", "no"])
+        code, said = self.run_it(["", "yes", "", "no"])
         self.assertIn("claude.ai", said)
         self.assertIn("Connectors", said)
         self.assertIn("Both are connected.", said)
@@ -253,7 +300,7 @@ class Setup(unittest.TestCase):
     def test_not_connected_later_leaves_the_step_undone(self):
         self._to_mail()
         connections.check.return_value = {"mail": connections.NOT_CONNECTED, "calendar": connections.CONNECTED}
-        code, said = self.run_it(["", "later", "yes", "no"])
+        code, said = self.run_it(["", "later", "yes", "", "no"])
         self.assertIn("Your mail: not connected to your Claude account.", said)
         self.assertIn("Left for later: mail and calendar", said)
         self.assertNotIn("mail and calendar", setup.progress()["done"])
@@ -263,7 +310,7 @@ class Setup(unittest.TestCase):
         self._to_mail()
         connections.check.side_effect = [{"mail": connections.SIGN_IN, "calendar": connections.SLOW},
                                          {"mail": connections.CONNECTED, "calendar": connections.NOT_CONNECTED}]
-        code, said = self.run_it(["", "again", "done", "yes", "no"])
+        code, said = self.run_it(["", "again", "done", "yes", "", "no"])
         self.assertEqual(connections.check.call_count, 2)
         self.assertIn("sign in to it again", said)
         self.assertIn("mail and calendar", setup.progress()["done"])
@@ -271,14 +318,14 @@ class Setup(unittest.TestCase):
     def test_waits_for_claude_code_to_be_signed_in(self):
         self._to_mail()
         with mock.patch.object(signin_expiry, "read", return_value=("out", None, "not signed in")):
-            code, said = self.run_it(["", "yes", "no"])
+            code, said = self.run_it(["", "yes", "", "no"])
         connections.check.assert_not_called()
         self.assertIn("This step waits for it.", said)
         self.assertNotIn("mail and calendar", setup.progress()["done"])
 
     def test_not_wanting_them_never_checks(self):
         self._to_mail()
-        code, said = self.run_it(["no", "yes", "no"])
+        code, said = self.run_it(["no", "yes", "", "no"])
         connections.check.assert_not_called()
         self.assertIn("mail and calendar", setup.progress()["done"])
         self.assertIn("stay closed", said)

@@ -20,16 +20,17 @@ says which tiers may ever have a thing; "on" in the file says whether it's
 switched on there. So no edit to the file can give a child's line the owner's
 mail.
 
-"mac_use" is the owner's own answer to how the Mac is used (mac_use.py asks
-it at the Mac's keyboard). It sits apart from the Mac's line on purpose: that
-line always belongs to nobody, whatever the answer, so nothing that asks "is
-this the owner's own line?" ever says yes for it. The answer can open only
-the owner's mail and calendar at the Mac, reading or reading and changing,
-and only when the owner said nobody else uses it. With no answer, a damaged
-one, or one given when different people were listed or someone else was the
-owner, they stay closed. Saving the file keeps whatever answer is already on
-disk unless mac_use.py hands in a new one, so nothing else that saves the file
-can open it.
+"mac_use" is the owner's own answer to how the Mac is used and what of
+theirs it may open there, item by item (mac_use.py asks it at the Mac's
+keyboard). It sits apart from the Mac's line on purpose: that line always
+belongs to nobody, whatever the answer, so nothing that asks "is this the
+owner's own line?" ever says yes for it. Each item opened is a grant on that
+line, read from the answer. Whether others use the Mac changes only what
+setup recommends and how strongly it warns: the owner decides. With no
+answer, a damaged one, or one given when different people were listed or
+someone else was the owner, everything stays closed. Saving the file keeps
+whatever answer is already on disk unless mac_use.py hands in a new one, so
+nothing else that saves the file can open it.
 
 Anything that doesn't make sense counts as the least it could mean. A file that
 can't be read leaves nobody as the owner, every line a guest's and every switch
@@ -76,12 +77,24 @@ CEILING = {
     "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
 }
 ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
-# What the owner's answer about the Mac can open there, and how far. Nothing
-# else of theirs ever: not their notes (no tool reads notes without also
-# opening the Mac's files), files, jobs, settings, spending or the self-check.
+OFF, READ, CHANGE, ON = "off", "read", "change", "on"
+# Everything of the owner's their answer about the Mac can ever open there,
+# and how far each goes. Settings never: they're changed at the keyboard only.
+MAC_ITEMS = {
+    "mail": (OFF, READ, CHANGE),
+    "calendar": (OFF, READ, CHANGE),
+    "notes": (OFF, READ, CHANGE),
+    "jobs": (OFF, ON),
+    "documents": (OFF, ON),
+    "briefing": (OFF, ON),
+    "upkeep": (OFF, ON),                      # the self-check
+    "paid": (OFF, ON),                        # each paid use still asks
+    "files": (OFF, ON),                       # the shell and the Mac's own files
+}
+# The ones whose grant on the Mac's line is built, so an answer opens them.
+# The rest stay closed whatever the answer says until theirs is: widening
+# this is a change to the walls, and gets its own review.
 AT_THE_MAC = ("mail", "calendar")
-OFF, READ, CHANGE = "off", "read", "change"
-LEVELS = (OFF, READ, CHANGE)
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -238,8 +251,8 @@ def tier(line_id: str | None) -> str:
 
 
 def may(line_id: str | None, what: str) -> bool:
-    """Whether this line has this, right now. At the Mac, the owner's mail and
-    calendar follow the owner's own answer (mac_level), whoever is talking."""
+    """Whether this line has this, right now. At the Mac, what the owner opened
+    there follows their own answer (mac_level), whoever is talking."""
     house = load()
     here = house.lines.get(line_id or "")
     if here is None:
@@ -253,19 +266,20 @@ def may(line_id: str | None, what: str) -> bool:
 
 def _mac_level(house: Household, what: str) -> str:
     answer = house.mac_use
-    if house.problem or what not in AT_THE_MAC or answer.get("only_owner") is not True:
+    if house.problem or what not in AT_THE_MAC or not isinstance(answer.get("only_owner"), bool):
         return OFF
     # Given when these same people were listed: someone added or taken off
     # since puts it back to closed until the owner answers again.
     if answer.get("people") != sorted(house.people) or answer.get("owner") != _owner_id(house):
         return OFF
     level = answer.get(what)
-    return level if level in LEVELS else OFF
+    return level if isinstance(level, str) and level in MAC_ITEMS[what] else OFF
 
 
 def mac_level(what: str) -> str:
-    """How far the owner opened their own mail or calendar at the Mac: "off",
-    "read" or "change". Off until they've said nobody else uses it."""
+    """How far the owner opened one of their things at the Mac: "off", "read"
+    or "change" (mail, calendar, notes), "off" or "on" (the rest). Off until
+    they've answered, and for anything whose grant isn't built yet."""
     return _mac_level(load(), what)
 
 
