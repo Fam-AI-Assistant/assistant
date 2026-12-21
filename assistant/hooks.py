@@ -65,7 +65,8 @@ _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync
                      r"\b(?:e|f)?grep\b[^\n;&|]*\s-(?:\w*[rR]|-recursive|-dereference)|"
                      r"\b(?:cp|ls|scp)\b[^\n;&|]*\s-\w*[rRa]|\*\*", re.I)
 _MAC_USE = re.compile(r"mac[\W_]*use", re.I)
-_CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;&|]*\bchoices\b", re.I)
+_CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;&|]*\bchoices\b|"
+                      r"\bclear_for_owner\b|\bconfig\s*\.\s*change\s*\(", re.I)   # the settings and the owner's alerts too
 _SETUP = re.compile(r"assistant\.setup\b|\bsetup\.sh\b|\bpython[\d.]*\b[^\n;&|]*assistant/setup\.py", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")

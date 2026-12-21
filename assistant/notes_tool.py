@@ -22,8 +22,9 @@ A tool of ours runs before Claude Code's own checks would see it, so it makes
 its own: the same paths, and the same secret scan a note written any other
 way gets (hooks.NOTE), on the words it's adding. Every note it reads counts as somebody else's words
 (lockdown.SERVERS "notes"): a background job, or anyone at the Mac, may have
-written it. Writing is an action like any other: the conversation asks first,
-and after outside text it needs the person's own words asking for it
+written it. Writing is an action like any other: the conversation asks first
+(unless the owner turned off Ask before acting, choices.py), and after outside
+text it needs the person's own words asking for it
 (web_guard.py's "notes" kind). A background job writes without a yes, like a
 job on the owner's own line.
 """

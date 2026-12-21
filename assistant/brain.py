@@ -374,13 +374,17 @@ class Brain:
             self._has(what) for what in household.CONNECTED)
         added = [config.DISCIPLINE, CFG["discipline_append"]] if self._aloud else []
         secrets = f"//{str(private_logs.HOME / 'secrets').strip('/')}/**"
-        free = CFG["permission_mode"] == "bypassPermissions" and owners and not self.job
+        # Ask before acting is the owner's choice (choices.py), read fresh: off, a conversation on their own
+        # line, or at the Mac, goes ahead without asking. The walls, the web guard and the hooks still run
+        # first either way (_before); a job never asks anyway.
+        free = not choices.is_on("ask_first") and (owners or self.line == household.MAC) and not self.job
         if free:
             warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)     # the owner chose that
         return ClaudeAgentOptions(
             cwd=CFG["agent_dir"], cli_path=CFG["cli_path"], model=self.model, effort=self.effort or None,
             system_prompt={"type": "preset", "preset": "claude_code", "append": "\n\n".join(
-                x for x in (*added, choices.words(), lockdown.about(self.line), OTHERS_WORDS, self._told) if x)},
+                x for x in (*added, choices.words(), lockdown.about(self.line),
+                           OTHERS_WORDS if choices.is_on("outside_is_data") else "", self._told) if x)},
             # The notes folder's own settings, and none from the rest of the Mac: what the owner
             # allowed in their own Claude Code isn't allowed to somebody talking in the room.
             setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],

@@ -16,8 +16,8 @@ from tests.test_brain import Claude, Conversation
 from tests.test_walls import EVENT, HOUSE, MAIL_READ, MAIL_SEND, OWNER, Case
 
 from assistant import (
-    brain, deferred, flight_recorder, hooks, household as hh, lockdown, mac_use, private_logs, spend_gate, system_check,
-    transcript)
+    brain, deferred, flight_recorder, hooks, household as hh, lockdown, mac_use, messages, private_logs, spend_gate,
+    system_check, transcript)
 
 PEOPLE = sorted(HOUSE["people"])
 CAL_READ = "mcp__claude_ai_Google_Calendar__list_events"
@@ -347,6 +347,39 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertIn("not answered yet", " ".join(system_check.setup()[1]))
         answer(mail="read")
         self.assertIn("answered by the owner", " ".join(system_check.setup()[1]))
+
+
+class ClearingAlertsAtTheKeyboard(OnlyTheOwnerAtTheKeyboard):
+    def test_none_waiting(self):
+        code, said, _ = self.run_it(["alerts"])
+        self.assertEqual(code, 0)
+        self.assertIn("No security alerts waiting", said)
+
+    def test_seen_then_cleared_on_a_yes_only(self):
+        first = messages.record(hh.MAC, "Your Mac settings changed", "Your notes were opened further.", security=True)
+        messages.record(hh.MAC, "Just a note", "nothing", security=False)
+        code, said, _ = self.run_it(["alerts"], ["", ])
+        self.assertIn("Your notes were opened further.", said)
+        self.assertIn("Left as they are.", said)
+        self.assertEqual([m["id"] for m in messages.waiting_for_owner()], [first])
+        messages.set_read(hh.MAC, None)                                    # closing it on the screen isn't clearing
+        self.assertEqual(len(messages.waiting_for_owner()), 1)
+        code, said, _ = self.run_it(["alerts"], ["yes"])
+        self.assertEqual(code, 0)
+        self.assertIn("Cleared 1.", said)
+        self.assertEqual(messages.waiting_for_owner(), [])
+        self.assertTrue(messages.get(hh.MAC, first)["cleared"])
+
+    def test_only_at_the_keyboard(self):
+        messages.record(hh.MAC, "Odd", "x", security=True)
+        for how in ({"tty": False}, {"claude": True}):
+            code, said, _ = self.run_it(["alerts"], ["yes"], **how)
+            self.assertEqual(code, 1)
+        self.assertEqual(len(messages.waiting_for_owner()), 1)
+        for cmd in ("python -m assistant.mac_use alerts", "python -c 'from assistant import messages; "
+                    "messages.clear_for_owner([])'"):
+            got = hooks.check("Bash", {"command": cmd}, str(self.notes))
+            self.assertTrue(got, cmd)
 
 
 if __name__ == "__main__":

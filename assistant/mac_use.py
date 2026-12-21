@@ -10,6 +10,8 @@ pick. Typed by the owner at the Mac's keyboard, in a Terminal window:
   python -m assistant.mac_use          ask the questions (again)
   python -m assistant.mac_use show     what's chosen now, and what it opens
   python -m assistant.mac_use close    close everything at the Mac again
+  python -m assistant.mac_use alerts   the security alerts you haven't seen,
+                                       and clearing them once you have
 
 It only runs in a real Terminal window, so no conversation or background job
 can answer it (and the hooks refuse the command there too).
@@ -31,8 +33,13 @@ own line.
 Not answered yet means closed. Adding or taking someone off the household list,
 or a different owner, puts it back to closed until the owner answers again.
 Opening anything further is told to the owner as a security alert, which
-closing it on the Mac's panel doesn't clear. Closing or a lapse also starts
-the Mac's conversation over, with nothing carried from before (brain.py).
+closing it on the Mac's panel doesn't clear: the owner reads and clears those
+here, at the keyboard (alerts), since no phone is a normal setup. Anyone at
+the keyboard could do the same, so an alert you never saw cleared is worth a
+question. Closing or a lapse also starts the Mac's conversation over, with
+nothing carried from before (brain.py).
+
+Everything here is our recommendation, and the owner's to change.
 """
 from __future__ import annotations
 
@@ -42,7 +49,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from assistant import alerts, choices, household, json_state
+from assistant import alerts, choices, household, json_state, messages
 
 OFF, READ, CHANGE, ON = household.OFF, household.READ, household.CHANGE, household.ON
 _YES = {"y", "yes", "yeah", "yep", "sure"}
@@ -91,12 +98,14 @@ MENU = {
                  "each time, out loud.", "Nothing more.", "on",
                  "Whoever's at the Mac, a child included, can say yes to a paid search."),
     "files": Item("the shell and the Mac's files", "Background jobs started at the Mac get Claude Code's own file and "
-                  "shell tools, as a job on your own line has: reading any file this Mac account can, and writing "
-                  "notes. The quick conversation never has them.", "Background jobs opened here too.",
-                  "off, even on a Mac only you use",
-                  "It can read, change or delete anything this Mac account can, text it reads (a web page, an "
-                  "email) could steer it there, and anyone at the Mac could change every other choice on this "
-                  "menu."),
+                  "shell tools, as a job on your own line has: reading any file this Mac account can, running "
+                  "commands that only look, and writing notes. The quick conversation never has them.",
+                  "Background jobs opened here too.", "off, even on a Mac only you use",
+                  "Anyone at the Mac could have a job read any file this Mac account can (your documents, other "
+                  "apps' files) and bring back what's in it, and text it reads (a web page, an email) could steer "
+                  "what it looks for. A job here has nobody to say yes, so it doesn't change or delete your files, "
+                  "and the assistant's own folder, where these choices live, stays closed to it; those checks go by "
+                  "patterns, though, and a clever command could find a way they don't name."),
 }
 _RANK = {OFF: 0, READ: 1, ON: 2, CHANGE: 2}
 
@@ -130,8 +139,8 @@ def _level_words(what: str, level: str) -> str:
     if level == READ:
         return "anyone at the Mac can ask about it (reading only)."
     if level == CHANGE:
-        return (f"anyone at the Mac can ask about it, and ask it to {item.doing} (it asks yes or no first, and "
-                "whoever is there can answer).")
+        return (f"anyone at the Mac can ask about it, and ask it to {item.doing} (it asks yes or no first, unless "
+                "you turned off Ask before acting, and whoever is there can answer).")
     return "on here: anyone at the Mac can use it."
 
 
@@ -197,7 +206,8 @@ def _pick(what: str, others: bool) -> str:
         question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return leaves it closed)"
     level = _ask(question, answers)
     if level == CHANGE:
-        _say(f"Before {item.acting} anything it asks yes or no out loud, and whoever is at the Mac can answer.")
+        _say(f"Before {item.acting} anything it asks yes or no out loud (unless you turn off Ask before acting in the "
+             "next step), and whoever is at the Mac can answer.")
     return level
 
 
@@ -266,14 +276,40 @@ def close() -> int:
     return 0
 
 
+def alerts_at_the_keyboard() -> int:
+    """The security alerts the owner hasn't cleared, oldest first, then one yes
+    to clear them all. With no phone this is the only place they're cleared."""
+    waiting = messages.waiting_for_owner()
+    if not waiting:
+        _say("No security alerts waiting for you.")
+        return 0
+    _say(f"Security alerts you haven't cleared ({len(waiting)}), oldest first:")
+    for m in waiting:
+        when = time.strftime("%b %-d, %-I:%M %p", time.localtime(float(m.get("at") or 0)))
+        _say("")
+        _say(f"  {when}  {m.get('title') or 'Alert'}")
+        for line in str(m.get("body") or "").splitlines():
+            if line.strip():
+                _say("    " + line.strip())
+    _say("")
+    _say("If any of these wasn't you, look into it before clearing: python -m assistant.mac_use show says what's")
+    _say("open now, and python -m assistant.mac_use close closes it all.")
+    if not _yes_no("Clear these now that you've seen them?", False):
+        _say("Left as they are.")
+        return 0
+    done = messages.clear_for_owner([m["id"] for m in waiting if m.get("id")])
+    _say(f"Cleared {len(done)}." if done else "They couldn't be cleared; the list may be damaged. Nothing changed.")
+    return 0 if done else 1
+
+
 def main(argv: list[str]) -> int:
     cmd = argv[0] if argv else "ask"
     if cmd == "show":
         for line in describe():
             print(line)
         return 0
-    if cmd not in ("ask", "close"):
-        print("usage: python -m assistant.mac_use [ask | show | close]")
+    if cmd not in ("ask", "close", "alerts"):
+        print("usage: python -m assistant.mac_use [ask | show | close | alerts]")
         return 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
             os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):
@@ -281,7 +317,7 @@ def main(argv: list[str]) -> int:
               "never from Claude Code.")
         return 1
     try:
-        return interview() if cmd == "ask" else close()
+        return {"ask": interview, "close": close, "alerts": alerts_at_the_keyboard}[cmd]()
     except (EOFError, KeyboardInterrupt):
         print("\nStopped. Nothing changed.")
         return 1

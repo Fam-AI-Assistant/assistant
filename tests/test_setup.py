@@ -60,8 +60,8 @@ class Setup(unittest.TestCase):
     # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared and
     # everything there kept closed as recommended, the choices as recommended.
     HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "", "",
-                 "yes"]
+                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "", "yes", "",
+                 *[""] * len(choices.CHOICES), "yes"]
 
     def test_a_household_from_start_to_finish(self):
         code, said = self.run_it(self.HOUSEHOLD, keys=[FAKE_KEY, "", ""])
@@ -96,7 +96,7 @@ class Setup(unittest.TestCase):
 
     def test_one_person(self):
         typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed",
-                 *[""] * 7, "", "no"]
+                 *[""] * 7, *[""] * len(choices.CHOICES), "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.load().kind, "one")
@@ -123,7 +123,8 @@ class Setup(unittest.TestCase):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "", "", "no"],
+        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "", "yes", "",
+                                  *[""] * len(choices.CHOICES), "no"],
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
@@ -131,7 +132,8 @@ class Setup(unittest.TestCase):
         self.assertNotIn("already has a CLAUDE.md", said)
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", *[""] * 7, "", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", *[""] * 7,
+                 *[""] * len(choices.CHOICES), "no"]
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         setup._undo(setup.progress(), "household")
@@ -233,6 +235,22 @@ class Setup(unittest.TestCase):
         for step in ("./install.sh", "./setup.sh", "./run.sh"):
             self.assertIn(step, readme)
 
+    def test_the_notice_is_read_before_anything_is_installed_and_the_rest_is_written_down(self):
+        repo = Path(setup.__file__).resolve().parent.parent
+        readme = (repo / "README.md").read_text()
+        flat = " ".join(readme.replace("**", "").replace("`", "").split())
+        self.assertIn(setup.NOTICE, flat)                                   # the very words setup shows
+        self.assertLess(flat.index(setup.NOTICE), flat.index("## Install"))
+        guide = (repo / "RECOMMENDATIONS.md").read_text()
+        for c in choices.CHOICES:
+            self.assertIn(c.name.lower(), guide.lower(), c.name)
+        for item in ("mail", "calendar", "notes", "background jobs", "documents", "briefing", "self-check",
+                     "spending", "shell"):
+            self.assertIn(item, guide.lower())
+        self.assertEqual(len(mac_use.MENU), 9)                             # a new item gets its words above too
+        self.assertIn("mac_use alerts", guide)
+        self.assertIn("RECOMMENDATIONS.md", readme)
+
 
     # ---- the notice, and the choices ----
 
@@ -268,7 +286,7 @@ class Setup(unittest.TestCase):
         self.assertIn("Use at your own risk.", said)
 
     def test_the_choices_step_asks_with_our_recommendation(self):
-        typed = [*self.HOUSEHOLD[:-2], "off", "yes"]
+        typed = [*self.HOUSEHOLD[:-1 - len(choices.CHOICES)], "off", *[""] * (len(choices.CHOICES) - 1), "yes"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertIn("We recommend: on", said)

@@ -193,11 +193,32 @@ def is_read(line: str | None, message_id: str, bound: str | None = None) -> bool
 
 def waiting_for_owner(line: str = household.MAC) -> list[dict]:
     """Security alerts on this line the owner hasn't cleared yet, oldest first.
-    Closing one on the screen doesn't take it off, and nothing at the shared
-    Mac clears one, since anybody could be there. Nothing clears one yet:
-    that waits for the owner's own line on the phone. Like every message, one
-    goes after 30 days."""
+    Closing one on the screen doesn't take it off, and no conversation clears
+    one, since anybody could be talking. The owner clears them at the Mac's
+    keyboard, in a Terminal window (python -m assistant.mac_use alerts). Like
+    every message, one goes after 30 days."""
     return [m for m in reversed(all_of(line)) if m.get("security") and not m.get("cleared")]
+
+
+def clear_for_owner(ids: list[str], line: str = household.MAC) -> list[str]:
+    """Takes these security alerts off the owner-hasn't-seen list (and marks
+    them read). Only mac_use's keyboard command calls this. Gives back the ids
+    that changed; a list that can't be read or saved changes nothing."""
+    wanted = {str(i) for i in ids}
+    changed = []
+    try:
+        with _held(line) as f:
+            items = json_state.load_list(f)
+            for m in items:
+                if m.get("id") in wanted and m.get("security") and not m.get("cleared"):
+                    m["cleared"], m["read"] = time.strftime("%Y-%m-%d %H:%M"), True
+                    changed.append(m["id"])
+            if changed:
+                json_state.save_list(f, items)
+    except OSError as e:
+        log(f"[messages] couldn't clear the owner's alerts ({type(e).__name__})")
+        return []
+    return changed
 
 
 # ---- told at the line's next turn -----------------------------------------------------------------

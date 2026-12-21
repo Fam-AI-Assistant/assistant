@@ -11,9 +11,10 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 from tests.test_brain import Conversation
-from tests.test_walls import HOUSE, OWNER, Case
+from tests.test_walls import HOUSE, MAIL_SEND, OWNER, Case
 
-from assistant import boot_file, brain, choices, hooks, household as hh, private_logs, system_check
+from assistant import (
+    boot_file, brain, choices, config, hooks, household as hh, private_logs, system_check, web_guard)
 
 
 class WhatsChosen(Case):
@@ -60,7 +61,57 @@ class WhatsChosen(Case):
         self.assertNotIn("swear", boot_file.WARM.lower())
 
 
+class TheOtherSwitches(Case):
+    def test_ask_first_and_open_mic_live_in_the_settings_the_program_reads(self):
+        self.assertEqual((choices.get("ask_first"), choices.get("open_mic")), (choices.ON, choices.OFF))
+        self.assertFalse(choices.answered("ask_first"))
+        choices.save({"clean_language": choices.ON, "ask_first": choices.OFF, "open_mic": choices.ON})
+        cfg = config.load()
+        self.assertEqual((cfg["permission_mode"], cfg["mic_mode"]), ("bypassPermissions", "open"))
+        self.assertEqual((choices.get("ask_first"), choices.get("open_mic")), (choices.OFF, choices.ON))
+        self.assertTrue(choices.answered("ask_first"))
+        self.assertNotIn("ask_first", choices.path().read_text())        # one place for each: the settings file
+        choices.save({"ask_first": choices.ON, "open_mic": choices.OFF})
+        self.assertEqual((config.load()["permission_mode"], config.load()["mic_mode"]), ("ask", "ptt"))
+
+    def test_a_settings_file_that_cant_be_used_is_our_recommendation(self):
+        choices.save({"ask_first": choices.OFF})
+        private_logs.write(config.HOME / "settings.json", "{oops")
+        self.assertEqual(choices.get("ask_first"), choices.ON)
+        private_logs.write(config.HOME / "settings.json", '{"permission_mode": "bypassPermissions"}')
+        (config.HOME / "settings.json").chmod(0o644)                     # someone else could have written it
+        self.assertEqual(choices.get("ask_first"), choices.ON)
+
+    def test_fresh_words_off_lets_outside_text_stop_holding_things_back(self):
+        def after_a_page(words="what does it say?"):
+            g = web_guard.TurnGuard(OWNER)
+            g.begin(words)
+            g.check("WebSearch", {})
+            return g
+        self.assertTrue(after_a_page().check(MAIL_SEND, {}))              # our recommendation: held
+        choices.save({"fresh_words": choices.OFF})
+        g = after_a_page()
+        self.assertEqual(g.check(MAIL_SEND, {}), "")
+        self.assertTrue(g.outside)                                        # still marked, just not held
+        g.links["0" * 16] = "example.com"                                 # an address from an email: still never
+        self.assertIn("came in an email", g.check("WebFetch", {"url": "https://example.com/x"}))
+        self.assertTrue(after_a_page().check("mcp__browser__browser", {"action": "press"}))   # a button that counts
+
+    def test_choices_are_never_changed_from_a_conversation(self):
+        for cmd in ("python -c 'from assistant import choices; choices.save({\"ask_first\": \"off\"})'",):
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, str(self.notes)), hooks.CHOICES)
+        self.assertEqual(hooks.check("Write", {"file_path": str(config.HOME / "settings.json"), "content": "{}"},
+                                     str(self.notes)), hooks.PRIVATE)
+
+
 class EveryConversationIsTold(Conversation):
+    async def test_outside_text_is_data_is_told_unless_the_owner_turned_it_off(self):
+        for line in (OWNER, "mac"):
+            self.assertIn(brain.OTHERS_WORDS, brain.Brain(line)._options().system_prompt["append"], line)
+        choices.save({"outside_is_data": choices.OFF})
+        for line in (OWNER, "mac"):
+            self.assertNotIn(brain.OTHERS_WORDS, brain.Brain(line)._options().system_prompt["append"], line)
+
     async def test_clean_language_on_every_line_whatever_the_personality(self):
         for line in (OWNER, "mac", "alex-phone"):
             self.assertIn(choices.CLEAN, brain.Brain(line)._options().system_prompt["append"], line)
@@ -99,18 +150,18 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertFalse(choices.path().exists())
 
     def test_the_menu_shows_the_card_then_asks(self):
-        code, said = self.run_it([], ["maybe", "off"])
+        code, said = self.run_it([], ["maybe", "off", *[""] * (len(choices.CHOICES) - 1)])
         self.assertEqual(code, 0)
         for words in ("Clean language", "We recommend: on", "The risk: Off: it may swear", "Type on or off"):
             self.assertIn(words, said)
         self.assertEqual(choices.get("clean_language"), choices.OFF)
 
     def test_return_keeps_what_there_is(self):
-        self.run_it([], [""])
+        self.run_it([], [""] * len(choices.CHOICES))
         self.assertEqual(choices.get("clean_language"), choices.ON)      # our recommendation, now answered
         self.assertTrue(choices.answered("clean_language"))
         choices.save({"clean_language": choices.OFF})
-        self.run_it([], [""])
+        self.run_it([], [""] * len(choices.CHOICES))
         self.assertEqual(choices.get("clean_language"), choices.OFF)
 
     def test_stopping_changes_nothing_and_show_runs_anywhere(self):

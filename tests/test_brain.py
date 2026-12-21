@@ -123,12 +123,17 @@ class WhatItsGiven(Conversation):
         self.assertNotIn("VOICE SESSION", brain.Brain("mac", aloud=False)._options().system_prompt["append"])
         self.assertIn("secrets/**", o.settings)
 
-    async def test_asking_is_only_turned_off_for_the_owner(self):
-        with mock.patch.dict(config.CFG, {"permission_mode": "bypassPermissions"}):
-            self.assertEqual(brain.Brain(OWNER)._options().permission_mode, "bypassPermissions")
-            self.assertEqual(brain.Brain(OWNER, job=True)._options().permission_mode, "default")
-            for line in ("mac", "alex-phone", "robin-tablet", "nobody"):
+    async def test_asking_is_only_turned_off_on_the_owners_line_and_at_the_mac(self):
+        for line in (OWNER, "mac"):
+            self.assertEqual(brain.Brain(line)._options().permission_mode, "default", line)     # our recommendation
+        with mock.patch.object(brain.choices, "is_on", side_effect=lambda key: key != "ask_first"):
+            for line in (OWNER, "mac"):                                   # the owner's choice, at the keyboard
+                self.assertEqual(brain.Brain(line)._options().permission_mode, "bypassPermissions", line)
+                self.assertEqual(brain.Brain(line, job=True)._options().permission_mode, "default", line)
+            for line in ("alex-phone", "robin-tablet", "nobody"):
                 self.assertEqual(brain.Brain(line)._options().permission_mode, "default", line)
+        with mock.patch.dict(config.CFG, {"permission_mode": "bypassPermissions"}):     # only the choice counts
+            self.assertEqual(brain.Brain("mac")._options().permission_mode, "default")
         self.assertFalse(brain.Brain(OWNER)._options().strict_mcp_config)
 
     async def test_the_checks_are_in_every_conversation_and_a_broken_one_blocks(self):

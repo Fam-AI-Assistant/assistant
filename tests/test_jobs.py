@@ -608,7 +608,7 @@ class JobsAndTheDeskInTheConversation(Conversation):
         self.assertNotIn("desk", mac._servers)
         self.assertTrue(await self.call(mac, "mcp__desk__dispatch", brief="x"))
         self.assertFalse((await self.brain(job=True, desk=True)).desk)
-        with mock.patch.dict(config.CFG, {"permission_mode": "bypassPermissions"}):
+        with mock.patch.object(brain_mod.choices, "is_on", side_effect=lambda key: key != "ask_first"):
             free = await self.brain(desk=True)
             self.assertEqual(Claude.made[-1].options.permission_mode, "bypassPermissions")
             self.assertNotIn("Bash", Claude.made[-1].options.tools)

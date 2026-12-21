@@ -17,6 +17,11 @@ An address that came in an email is never opened, whoever asks.
 
 It goes by words, loosely. It can only say no to something nobody asked for;
 whether a thing is allowed at all was decided before this (lockdown.py).
+
+It's our recommended default: the owner can switch the holding off at the
+Mac's keyboard (choices.py, "fresh words"). Off, outside text is still marked,
+but nothing waits for the person's words because of it. An address from an
+email still never opens, and a button that counts still needs words asking.
 """
 from __future__ import annotations
 
@@ -27,7 +32,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from assistant import browse_gate, hooks, household, json_state, lockdown, safe_web, yes_words
+from assistant import browse_gate, choices, hooks, household, json_state, lockdown, safe_web, yes_words
 from assistant.vlog import log
 
 INTO_THE_NEXT_S = 2 * 3600
@@ -261,6 +266,8 @@ class TurnGuard:
     def _held(self, kind: str, tool: str) -> str:
         if kind == "notes" and self.job:
             return ""                         # as a job writes notes on the owner's line; read back, they're outside text
+        if kind != "press" and not choices.is_on("fresh_words"):
+            return ""                         # the owner's choice: outside text doesn't hold anything back
         if kind != "press" and browse_gate.reading(self.line):
             return ("A web page is open and you've read it, so nothing else that acts runs until it's closed. Tell "
                     "them, and if they still want it, close the page first.")

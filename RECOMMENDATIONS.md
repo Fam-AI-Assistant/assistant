@@ -1,0 +1,131 @@
+# Our recommendations
+
+**Use at your own risk.** This is a plain-words summary; the `LICENSE` file
+governs. The assistant is given away free, as is, with no warranty and no
+support. Every rule below is our recommendation, not a requirement. You decide
+how secure it is: keep, loosen, tighten or remove any of it. What you change,
+and what it then does, is yours.
+
+## The ones with a switch
+
+These you change at the Mac's keyboard, in a Terminal window, typed by you.
+No conversation and no background job can change them.
+
+| What | How to change it | We recommend |
+|---|---|---|
+| What the assistant at the Mac may open of yours: mail, calendar, notes, background jobs, documents, the briefing, the self-check, spending, the shell and the Mac's files | `.venv/bin/python -m assistant.mac_use` | All of it closed if others use the Mac; your pick if only you do (the shell and files off either way) |
+| Clean language | `.venv/bin/python -m assistant.choices` | On |
+| Ask before acting | the same | On |
+| Open mic (always listening) | the same | Off: hold the talk key |
+| Outside text is data | the same | On |
+| After outside text, acting needs fresh words (your own, asking for it) | the same | On |
+
+`./setup.sh again` asks all of them again. Each one shows what it does, what
+it takes and the risk before you answer. `show` after either command says
+what's chosen now.
+
+Opening anything further at the Mac sends you a security alert, so a change
+you didn't make doesn't go unnoticed. Closing one on the Mac's screen doesn't
+clear it. You read and clear them at the keyboard:
+`.venv/bin/python -m assistant.mac_use alerts`. Anyone at the keyboard could
+do the same, so if one you never saw is gone, ask.
+
+**One honest exception.** If you open the shell and the Mac's files, a
+background job started at the Mac can read any file your Mac account can.
+It has nobody to say yes, so it doesn't change or delete files, and the
+assistant's own folder stays closed to it. Those checks read a command's text,
+though, and a clever command could find a way they don't name.
+
+## The ones without a switch
+
+Everything else it ships with is a rule in its code. To change one, open
+Claude Code in this folder, in your own typed session, and ask it to: it's
+your code. Each rule says where it lives.
+
+**Passwords and keys stay out of everything** (`secret_shapes.py`,
+`hooks.py`). Anything shaped like a password or key is blanked before it's
+written to a note, a log or its records, and before it reaches Claude.
+Without it, a key you say out loud could end up in your notes, its logs and
+Claude's own record of the conversation.
+
+**The Keychain is closed to its shell** (`keychain_guard.py`). Only the
+program's own code opens it. Without it, an unanswered macOS password box
+can lock the Keychain for everything, and a secret could land in front of the
+model.
+
+**Its own folder is changed only by the program** (`private_logs.py`,
+`hooks.py`). Settings, the household, saved keys and records live in
+`~/.assistant`, which only your Mac account can open, and no conversation
+writes there. Without it, a conversation could change its own settings,
+including everything on the menu above.
+
+**A conversation doesn't change how it behaves** (`hooks.py`). It doesn't
+touch its hooks and permissions, and a background job doesn't touch its
+instructions file or this program either. Without it, something it read could
+talk it into changing its own rules.
+
+**Web pages are checked before they open** (`safe_web.py`). Only ordinary
+https addresses, never this Mac or your home network, never a site on your
+closed list, adult sites closed for everyone but you, and Google Safe
+Browsing says it's clean right then (no answer is a no). Without it, it can
+open anything a search or a message points to.
+
+**An address that came in an email never opens** (`web_guard.py`). Whoever
+asks. Without it, a phishing link is one request away.
+
+**Search is filtered for a child on every line but yours**
+(`web_search.py`, `pictures.py`). Some words aren't searched, the search's
+own filter is at its strictest, adult sites are dropped, and each picture is
+checked by Google before it's shown (the `picture_check` setting; with no
+picture key, no pictures). Searches at the Mac are written down for you.
+Without it, whatever comes back is shown to whoever's in the room.
+
+**Anything that costs money asks you first** (`spend_gate.py`). Brave's free
+searches are counted, and past them nothing paid runs until you say yes; at
+the Mac only if you opened spending there. Without it, it can run up a bill.
+
+**Background jobs do a short list on their own** (`deferred.py`,
+`hooks.py`). Read, search the web, run commands that only look, and write
+notes. Anything else needs a yes, and nobody's there to give one, so it's
+refused and the job says what it would have done. Without it, unattended work
+can send, change and delete.
+
+**Background work waits when your plan runs low** (`usage_gate.py`,
+`fanout_guard.py`). Jobs hold near the plan's limits, a job can't start a
+crowd of helpers without the gate pricing it, and nothing starts that would
+be billed as extra usage. Conversations are never held. Without it, a
+background job can use up your plan for the week.
+
+**Quiet hours: no background jobs overnight** (`household.py`). We
+recommend 9:30 PM to 7 AM. Setup doesn't ask for them yet, so there are none
+until you add them: ask your own Claude Code to add `"quiet": {"from":
+"21:30", "to": "07:00"}` to the household file.
+
+**Who may ever have what** (`household.py`, its `CEILING`). Children and
+guests never get your things on their own lines, whatever a file says.
+Without it, one edited file could give a child's line your mail.
+
+**The Mac's line belongs to nobody** (`household.py`, `lockdown.py`). What
+you open there is a grant on that line, never "your" line, so the household's
+walls keep working for everyone else at the Mac. Your Claude account's other
+connectors stay closed there.
+
+**One way to remind anyone** (`reminders.py`). Every reminder goes through
+one runner that checks it went out. Gentle unless asked: once, and once more
+the next day if nobody opened it.
+
+**Its conversations ignore your own Claude Code settings**
+(`brain.py`). A conversation uses only the notes folder's settings, never the
+permissions you gave your own Claude Code elsewhere on the Mac. What you
+allowed yourself isn't allowed to whoever is talking in the room.
+
+## What isn't ours to waive
+
+Other people's terms: Anthropic's for your Claude plan (one plan shared by a
+household is between you and them), Google's, Apple's and every service you
+connect. And the license's conditions if you share a changed copy: under the
+GNU Affero General Public License it stays under that license, with its
+source. Before sharing one, see "For anyone changing this repo" in the
+README.
+
+Not legal advice. Nobody here is a lawyer.

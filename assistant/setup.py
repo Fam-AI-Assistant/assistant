@@ -37,12 +37,14 @@ The steps, in order:
                 came through (connections.py). Setup never signs in for them.
   the Mac       how the owner wants the Mac handled, and what of theirs it
                 may open there, item by item (mac_use.py asks it)
-  choices       the rest of the menu: each choice with our recommendation
-                and its risk (choices.py asks it)
+  choices       the rest of the menu (clean language, ask before acting,
+                open mic and the two outside-text switches): each with our
+                recommendation and its risk (choices.py asks it)
   start         whether it starts with the Mac
 
 Every rule the assistant ships with is our recommended default; the owner
-keeps, loosens, tightens or removes any of them.
+keeps, loosens, tightens or removes any of them. The ones without a switch
+are written down in RECOMMENDATIONS.md, for their own Claude Code to change.
 
 Each step is saved as it's finished (setup.json in the assistant's own
 folder), so stopping halfway loses nothing. Changing who's in the household
@@ -288,8 +290,8 @@ def step_household(p: dict) -> bool:
                 people += [{"id": x.id, "name": x.name, "called": list(x.called), "tier": x.tier} for x in others]
         say("")
         say("Each other person is an adult, a child or a guest. In this version they all get what the Mac in the room")
-        say("gets (reminders, the weather, web search filtered for a child, what's on its screen) and nothing of")
-        say("yours. A child's search is filtered most.")
+        say("gets (reminders, the weather, web search filtered for a child, what's on its screen), and nothing of")
+        say("yours unless you open it at the Mac in a later step. A child's search is filtered most.")
         while yes_no("Add someone?", False):
             person = _person("Their full name:")
             person["tier"] = choose("Are they an adult, a child or a guest?", TIERS)
@@ -423,8 +425,9 @@ def step_talk_key(p: dict) -> bool:
 def step_mail_and_calendar(p: dict) -> bool:
     say("Your assistant can read your Gmail and Google Calendar, and with your yes send mail or change events.")
     say("They come through your own Claude account: you connect them once at claude.ai, and the assistant never")
-    say("sees a Google password. They're yours alone: nobody else in the household can reach them. This version")
-    say("is talked to only at the Mac, so they work there only if you open them there in the next step.")
+    say("sees a Google password. They're yours: nobody else's line can reach them. This version is talked to")
+    say("only at the Mac, so they work there only if you open them there in a later step, and then anyone in the")
+    say("room could ask for them.")
     if not yes_no("Do you want to use your mail or calendar with it?", True):
         say("Then setup leaves them be. Connect them any time and run ./setup.sh again. At the Mac they stay closed")
         say("unless you open them in the next step.")
@@ -456,7 +459,9 @@ def step_the_mac(p: dict) -> bool:
 
 
 def step_choices(p: dict) -> bool:
-    say("The rest of the menu: how it behaves. Each is our recommendation, and yours to change.")
+    say("The rest of the menu: how it behaves. Each is our recommendation, and yours to change. Every other rule")
+    say("it ships with is written down in RECOMMENDATIONS.md, with why we recommend it; your own Claude Code can")
+    say("change any of those.")
     say("")
     return choices.interview() == 0
 
