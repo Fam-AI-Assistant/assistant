@@ -207,6 +207,7 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
 
 
 NOTE_KINDS = (".md", ".txt", ".csv", ".canvas")
+NOTES_TOOL_WRITES = ("mcp__notes__write_note", "mcp__notes__add_to_note", "mcp__notes__change_note")
 
 
 def job_allows(tool: str, given: dict, cwd: str = "") -> bool:
@@ -214,12 +215,15 @@ def job_allows(tool: str, given: dict, cwd: str = "") -> bool:
     command that only looks, and write or change a note: a plain text file of
     a note's kind inside the notes folder, never a hidden one or one in a
     hidden folder (git's settings, a tool's settings and the like run things
-    later), and never one of the rules files. check() has already said no to
+    later), and never one of the rules files; at the Mac, the same through
+    the notes tool. check() has already said no to
     anything closed; this only decides what needs no yes. Searching the web
     needs no yes anywhere, so it isn't decided here."""
     given = given or {}
     if tool in READS + SEARCHES:
         return True
+    if tool in NOTES_TOOL_WRITES:
+        return True                           # the notes tool keeps to the notes folder itself (notes_tool.py)
     if tool == "Bash":
         return only_looks(str(given.get("command") or ""))
     if tool in CHANGES:

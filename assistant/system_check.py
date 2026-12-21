@@ -192,7 +192,7 @@ def _reply(text: str) -> dict:
 def tool_answer(line: str | None, given: dict) -> str:
     from assistant import lockdown
     if lockdown.refused(line, "mcp__upkeep__system_check"):
-        return "The self-check is only on the owner's own line."
+        return "The self-check isn't on this line."
     return run(str((given or {}).get("item") or "everything"))
 
 

@@ -703,7 +703,7 @@ class SelfCheck(UpCase):
         for line in ("mac", "alex-phone", "robin-tablet", "jo-phone", "nobody", None):
             self.assertTrue(lockdown.refused(line, "mcp__upkeep__system_check"), line)
             self.assertEqual(system_check.servers(line), {})
-            self.assertIn("only on the owner's", system_check.tool_answer(line, {}))
+            self.assertIn("isn't on this line", system_check.tool_answer(line, {}))
         self.assertIn("upkeep", system_check.servers(OWNER))
         self.assertIn("upkeep", brain.DESKS_OWN)                            # a background job never has it
         self.assertIn("system_check", desk.instruction(OWNER))

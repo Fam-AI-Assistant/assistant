@@ -123,7 +123,10 @@ class Tools(Case):
         self.assertEqual(set(main.job_tools(OWNER)), {"search", "drafts"})
         job = brain_mod.Brain(OWNER, servers=main.job_tools(OWNER), job=True)
         self.assertNotIn("desk", job._servers)
-        self.assertEqual(set(main.job_tools(hh.MAC)) - {"search"}, set())  # no documents on the shared Mac
+        self.assertEqual(set(main.job_tools(hh.MAC)) - {"search"}, {"notes"})   # no documents on the shared Mac
+        self.assertNotIn("notes", main.job_tools(OWNER))                    # the owner's line has its own file tools
+        job = brain_mod.Brain(hh.MAC, servers=main.job_tools(hh.MAC), job=True)
+        self.assertEqual(set(job._servers), {"search"})                     # notes only once the owner opens them
 
 
 class AskingToSpend(Case, unittest.IsolatedAsyncioTestCase):

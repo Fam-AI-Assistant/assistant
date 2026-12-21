@@ -11,8 +11,11 @@
      number or the amount. A yes is good for a day.
 
 At the shared Mac nobody can answer, since anybody could be talking there,
-whatever the owner chose about the Mac (mac_use.py opens only their mail and
-calendar there, never spending).
+unless the owner chose to let a yes be said there (household.MAC_ITEMS
+"paid", off unless they pick it). Then it asks out loud each time, and only
+words said at the Mac that name spending ("yes, spend it") answer, and only a
+request the Mac's own line made. Whoever is at the Mac, a child included, can
+say it: that's the owner's choice, warned about at setup.
 
 If the records can't be read, nothing is spent.
 """
@@ -116,19 +119,30 @@ def _answer(words: str, plain: bool) -> bool | None:
     return True if yes_words.is_yes(rest) or named and not rest else None
 
 
+def _may_answer(line: str) -> bool:
+    if line == household.MAC:
+        return household.may(line, "paid")
+    return household.tier(line) == household.OWNER and not household.shared(line)
+
+
 def heard(line: str, words: str, about: str = "") -> dict | None:
     """The owner's words, handed over by their own line before the model sees
-    them. `about` is the request they're replying to, if they are. Returns the
-    request they answered, or None if this wasn't an answer."""
-    if household.tier(line) != household.OWNER or household.shared(line):
+    them, or words said at the Mac when the owner chose to let a yes be said
+    there (then only about the Mac's own requests, and only words that name
+    spending). `about` is the request they're replying to, if they are.
+    Returns the request they answered, or None if this wasn't an answer."""
+    if not _may_answer(line):
         return None
+    if line == household.MAC:
+        about = ""                            # a bare yes at the Mac never counts
     yes = _answer(str(words or ""), plain=bool(about))
     if yes is None:
         return None
     with _records() as all_:
         now = time.time()
         meant = [r for r in all_ if r["state"] == WAITING
-                 and (r["id"] == about if about else now - r["asked"] <= JUST_ASKED_S)]
+                 and (r["id"] == about if about else now - r["asked"] <= JUST_ASKED_S)
+                 and (line != household.MAC or r["line"] == household.MAC)]
         if len(meant) != 1:                   # with two waiting, "yes, spend it" could mean either
             return None
         meant[0].update(state=YES if yes else NO, answered=now)
@@ -189,6 +203,10 @@ def server(line: str, tell_owner):
             r = ask(given.get("what"), given.get("most_dollars"), given.get("service"), line, given.get("uses") or 1)
         except Refused as e:
             return reply(f"Not asked: {e}.")
+        if line == household.MAC:
+            return reply(f"Request {r['id']}: {describe(r)}. Ask out loud now what it's for and the most it can "
+                         "cost, then stop: it's answered only by someone at the Mac saying yes to spend it, in "
+                         "those words. Nothing is spent until then.")
         told = await tell_owner(r)
         return reply(f"Request {r['id']}: {describe(r)}. " + ("The owner has been asked." if told else
                      "The question did NOT reach the owner, so say it to them now, if this is them.")

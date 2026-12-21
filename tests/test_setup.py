@@ -95,8 +95,8 @@ class Setup(unittest.TestCase):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed", "",
-                 "no"]
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "", "no", "read", "closed",
+                 *[""] * 7, "", "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.load().kind, "one")
@@ -131,7 +131,7 @@ class Setup(unittest.TestCase):
         self.assertNotIn("already has a CLAUDE.md", said)
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", "", "no"]
+        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "", "no", "read", "read", *[""] * 7, "", "no"]
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         setup._undo(setup.progress(), "household")

@@ -130,6 +130,9 @@ def doing(tool: str, given: dict | None) -> str:
         return f"{'read' if tool == 'Read' else 'write' if tool == 'Write' else 'change'} the file {name}"
     if tool in hooks.SEARCHES:
         return "search the files"
+    if tool in hooks.NOTES_TOOL_WRITES:
+        name = os.path.basename(str(d.get("note") or "a note"))
+        return f"{'write' if tool.endswith('write_note') else 'add to' if 'add' in tool else 'change'} the note {name}"
     if tool == "WebSearch":
         return "search the web"
     if tool == "WebFetch":
@@ -247,14 +250,17 @@ def before_turn(session: str | None, prompt: str | None) -> str | None:
 class Brain:
     def __init__(self, line: str, *, servers: dict | None = None, ask=None, job: bool = False, aloud: bool = True,
                  model: str = "", effort: str = "", resume: str | None = None, told: str = "", desk: bool = False,
-                 bound: str | None = None):
+                 bound: str | None = None, then: str | None = None):
         """`servers` are this program's own tools, by their name in
         lockdown.SERVERS. `ask(question)` puts a question to the person and
         gives back what they said. `told` is anything more to know at the start.
         `desk` is the front desk's conversation: never the shell or files.
         `bound` is whose line it was when `resume` was read (household.binding);
-        a conversation is only ever carried on with the person it was had with."""
+        a conversation is only ever carried on with the person it was had with.
+        `then` is a background job's: what was open at the Mac when it was
+        asked for (household.mac_state). It never gets more than that."""
         self.line, self.job, self.desk = line, job, desk and not job
+        self.then = then if job and line == household.MAC else None
         self.bound = bound or household.binding(line)
         # Full names on purpose: a short one can quietly mean an older model.
         self.model, self.effort = model or CFG["model"], effort or CFG["effort"]
@@ -265,7 +271,7 @@ class Brain:
         self._servers = {}
         for name, server in (servers or {}).items():
             known = lockdown.SERVERS.get(name)
-            if known and household.may(line, known.feature) and name != "helpers" and not (job and name in DESKS_OWN) \
+            if known and self._has(known.feature) and name != "helpers" and not (job and name in DESKS_OWN) \
                     and not (not job and name in JOBS_OWN):
                 self._servers[name] = server
             else:
@@ -275,7 +281,7 @@ class Brain:
         self.meter.model, self.meter.effort = self.model, self.effort
         # A job's helpers are sized against the plan before a crowd of them starts (fanout_guard.py).
         self.helpers = fanout_guard.FanoutGuard(line, self.model, self.effort) if job else None
-        if self.helpers and household.may(line, lockdown.SERVERS["helpers"].feature):
+        if self.helpers and self._has(lockdown.SERVERS["helpers"].feature):
             self._servers["helpers"] = self.helpers.server()
         self._hidden = False                  # a turn only to keep things ready is running: no tool runs in it
         self._waiting = 0                     # people waiting for that to finish
@@ -297,6 +303,9 @@ class Brain:
 
     # ---- what it may do --------------------------------------------------------------
 
+    def _has(self, feature) -> bool:
+        return lockdown.has(self.line, feature, self.job, self.then)
+
     def _check(self, call: dict) -> str:
         if self._hidden:
             return HIDDEN
@@ -304,7 +313,7 @@ class Brain:
         server = lockdown.split(tool)[0]
         if server in lockdown.SERVERS and server not in self._servers and server not in (lockdown.GMAIL, lockdown.CALENDAR):
             return NOT_OURS                   # something else using one of our tools' names
-        return (lockdown.refused(self.line, tool, self.desk)
+        return (lockdown.refused(self.line, tool, self.desk, self.job, self.then)
                 or hooks.check(tool, given, str(call.get("cwd") or ""), job=self.job)
                 or (self.helpers.check(tool, given, call.get("agent_id")) if self.helpers else "")
                 or self.guard.check(tool, given, str(call.get("cwd") or "")))
@@ -358,10 +367,11 @@ class Brain:
     def _options(self, resume=None, fork=False, at=None, drops=None) -> ClaudeAgentOptions:
         owners = self._owners()
         # The owner's account connectors: on their own line, and at the Mac only when the owner
-        # chose to open their mail or calendar there. Every connector but those two is still
-        # refused there call by call (lockdown.refused), and the Mac's line stays nobody's.
-        connectors = owners or self.line == household.MAC and not self.job and any(
-            household.may(self.line, what) for what in household.AT_THE_MAC)
+        # chose to open their mail or calendar there (a job there: reading only). Every connector
+        # but those two is still refused there call by call (lockdown.refused), and the Mac's line
+        # stays nobody's.
+        connectors = owners or self.line == household.MAC and any(
+            self._has(what) for what in household.CONNECTED)
         added = [config.DISCIPLINE, CFG["discipline_append"]] if self._aloud else []
         secrets = f"//{str(private_logs.HOME / 'secrets').strip('/')}/**"
         free = CFG["permission_mode"] == "bypassPermissions" and owners and not self.job
@@ -375,7 +385,8 @@ class Brain:
             # allowed in their own Claude Code isn't allowed to somebody talking in the room.
             setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],
             settings=json.dumps({"permissions": {"deny": [f"Read({secrets})", f"Edit({secrets})"]}}),
-            tools=lockdown.builtins(self.line, self.desk), disallowed_tools=lockdown.denied(self.line, self.desk),
+            tools=lockdown.builtins(self.line, self.desk, self.job, self.then),
+            disallowed_tools=lockdown.denied(self.line, self.desk, self.job, self.then),
             mcp_servers=self._servers, strict_mcp_config=not connectors,
             env=ENV | ({} if connectors else {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}),
             permission_mode="bypassPermissions" if free else "default", can_use_tool=self._permit,
@@ -426,7 +437,7 @@ class Brain:
             self._resume = last_session(self.line, now)     # theirs, if they had one: a line coming back
         self.guard = web_guard.TurnGuard(self.line, self.job)
         self._servers = {name: server for name, server in self._servers.items()
-                         if (known := lockdown.SERVERS.get(name)) and household.may(self.line, known.feature)}
+                         if (known := lockdown.SERVERS.get(name)) and self._has(known.feature)}
 
     async def _still_theirs(self) -> None:
         """Before anything is said on an open conversation: if the line changed

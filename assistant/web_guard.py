@@ -58,6 +58,8 @@ KINDS = {
     "rules": ("changing how the assistant itself works", r"(?:change|update|edit|add|remove|rewrite|fix|mend|turn|set|put|"
               r"delete|switch)\b.{0,80}\b(?:rules?|settings?|instructions?|yourself|your \w+|claude\.?md|boot file|hooks?|"
               r"code|program)|from now on|call yourself"),
+    "notes": ("writing in their notes", r"write|wrote|note|jot|save|add|put|record|log|update|edit|change|append|"
+              r"remember|keep|fix|correct|rename|remove|delete|cross|tick|list"),
     "other": ("acting outside this Mac", r"(?!)"),
 }
 _ASKS = {k: re.compile(rf"\b(?:{words})(?!\w)", re.I) for k, (_, words) in KINDS.items()}
@@ -252,9 +254,13 @@ class TurnGuard:
                 return f"That page stays closed: {why}. Say so, and don't look for another way to it."
         if reads_outside(tool, given):
             self._read(lockdown.split(tool)[0] or tool)
+        elif self.line == household.MAC and tool in hooks.READS + hooks.SEARCHES:
+            self._read("a file on this Mac")     # a job's, or anyone at the Mac's: who wrote it can't be told
         return ""
 
     def _held(self, kind: str, tool: str) -> str:
+        if kind == "notes" and self.job:
+            return ""                         # as a job writes notes on the owner's line; read back, they're outside text
         if kind != "press" and browse_gate.reading(self.line):
             return ("A web page is open and you've read it, so nothing else that acts runs until it's closed. Tell "
                     "them, and if they still want it, close the page first.")

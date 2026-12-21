@@ -88,16 +88,13 @@ class WhatEachAnswerOpens(Case):
         self.assertTrue(hh.shared("mac"))
         self.assertEqual(hh.binding("mac"), "shared")
 
-    def test_an_item_whose_grant_isnt_built_stays_closed_whatever_the_answer_says(self):
-        later = {w: hh.MAC_ITEMS[w][-1] for w in hh.MAC_ITEMS if w not in hh.AT_THE_MAC}
-        self.assertTrue(later)
-        answer(**later)
-        for what in later:
-            self.assertEqual(hh.mac_level(what), hh.OFF, what)
+    def test_every_item_is_built_and_opens_only_what_its_answer_says(self):
+        self.assertEqual(set(hh.AT_THE_MAC), set(hh.MAC_ITEMS))
+        self.assertEqual(set(hh.CONNECTED), {"mail", "calendar"})
+        answer(mail="change", calendar="change")
+        for what in set(hh.MAC_ITEMS) - {"mail", "calendar"}:
+            self.assertEqual(hh.mac_level(what), hh.OFF, what)          # not picked, so closed
             self.assertFalse(hh.may("mac", what), what)
-        self.assertEqual(lockdown.builtins("mac"), list(lockdown.ALWAYS))
-        for tool in NEVER_AT_THE_MAC:
-            self.assertTrue(lockdown.refused("mac", tool), tool)
 
     def test_each_item_takes_only_its_own_levels(self):
         answer(mail="on", calendar="sending")
@@ -248,7 +245,7 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertEqual(hh.path().read_text(), before)
 
     def test_only_me_then_choices(self):
-        code, said, told = self.run_it([], ["no", "yes", "read", "changing"])
+        code, said, told = self.run_it([], ["no", "yes", "read", "changing", *[""] * 7])
         self.assertEqual(code, 0)
         self.assertIn("Alex Example", said)                       # the others listed are named before it's believed
         self.assertEqual(hh.mac_level("mail"), hh.READ)
@@ -256,7 +253,9 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertIn("whoever is at the Mac can answer", said)
         self.assertIn("We recommend: up to you", said)                  # each item's card, then the pick
         self.assertIn("The risk: Anyone at the Mac can ask it to read your mail", said)
-        self.assertIn("Not offered here yet, so closed: your notes", said)
+        self.assertNotIn("Not offered here yet", said)                   # every item is asked now
+        self.assertIn("The shell and the Mac's files here: on or closed?", said)
+        self.assertEqual(hh.mac_level("files"), hh.OFF)                    # Return leaves the shell closed
         told.assert_called_once()
         self.assertIn("mail and calendar were opened", told.call_args[0][1])
 
@@ -270,7 +269,7 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         told.assert_not_called()
 
     def test_others_use_it_and_the_owner_opens_one_anyway(self):
-        code, said, told = self.run_it([], ["yes", "no", "read", ""])
+        code, said, told = self.run_it([], ["yes", "no", "read", "", *[""] * 7])
         self.assertEqual(code, 0)
         self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.READ, hh.OFF))
         self.assertIn("children included", said)                         # the stronger warning, on each item
@@ -280,7 +279,7 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertTrue(told.call_args.kwargs["security"])
 
     def test_return_leaves_an_item_closed(self):
-        code, _, told = self.run_it([], ["no", "yes", "", ""])
+        code, _, told = self.run_it([], ["no", "yes", "", "", *[""] * 7])
         self.assertEqual(code, 0)
         self.assertTrue(hh.mac_answered())
         self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.OFF, hh.OFF))
@@ -318,7 +317,7 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         del d["people"]["jo"], d["lines"]["jo-phone"]
         hh.save(d)
         self.assertEqual(hh.mac_level("mail"), hh.OFF)
-        code, _, told = self.run_it([], ["no", "yes", "sending", "closed"])
+        code, _, told = self.run_it([], ["no", "yes", "sending", "closed", *[""] * 7])
         self.assertEqual(code, 0)
         self.assertEqual(hh.mac_level("mail"), hh.CHANGE)
         told.assert_called_once()
@@ -340,8 +339,9 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         said = " ".join(mac_use.describe())
         self.assertIn("reading only", said)
         self.assertIn("ask it to change events", said)
-        self.assertIn("Not offered here yet, so closed: your notes", said)
-        self.assertIn("the shell and the Mac's files", said)
+        self.assertNotIn("Not offered here yet", said)
+        self.assertIn("Your notes: closed here.", said)
+        self.assertIn("The shell and the Mac's files: closed here.", said)
 
     def test_the_self_check_says_whether_its_answered(self):
         self.assertIn("not answered yet", " ".join(system_check.setup()[1]))

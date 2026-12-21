@@ -14,6 +14,21 @@ the owner's own answer about the Mac (household.mac_level): their mail and
 calendar connectors there, reading only or reading and changing, as they
 chose. Every other connector stays refused at the Mac either way.
 
+What each item the owner opens at the Mac gives that line (the line itself
+stays nobody's):
+  mail, calendar  their connectors, reading only or reading and changing
+  notes           the notes-only tool (notes_tool.py), reading or writing
+  jobs            handing work to a background job, listing and stopping one
+  documents       putting documents on the Mac's screen (a job: saving one)
+  briefing        building the morning briefing for the Mac's screen
+  upkeep          the look-only self-check
+  paid            asking to spend; the yes is said at the Mac (spend_gate.py)
+  files           Claude Code's own file and shell tools, for a background
+                  job started there (the quick conversation never has them)
+A background job started at the Mac gets the lesser of what was open when it
+was asked for and what's open now, and never sends mail or changes the
+calendar (`then` below).
+
 A tool server built later adds its row to SERVERS. Until it does, nobody but
 the owner can reach it.
 """
@@ -65,6 +80,9 @@ SERVERS = {
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),
+    # notes_tool.py, the Mac's line only. Every note counts as somebody else's words when it's read: a job, or
+    # anyone at the Mac, may have written it.
+    "notes": Server("notes", outside=True, acts="notes", looks=re.compile(r"list_notes|read_note|search_notes")),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
@@ -118,46 +136,77 @@ def _owners_own(line: str | None) -> bool:
     return household.tier(line) == household.OWNER and not household.shared(line)
 
 
-def builtins(line: str | None, desk: bool = False) -> list[str]:
+def at_mac(what: str, job: bool = False, then: str | None = None) -> str:
+    """How far one of the owner's things is open to this call at the Mac. A
+    background job gets the lesser of then (what was open when it was asked
+    for) and now, and only ever reads mail and the calendar."""
+    level = household.mac_level(what, then if job else None)
+    if job and what in household.CONNECTED and level == household.CHANGE:
+        return household.READ
+    return level
+
+
+def has(line: str | None, feature: str | None, job: bool = False, then: str | None = None) -> bool:
+    """Whether a conversation on this line has this at all right now."""
+    if line == household.MAC and feature in household.AT_THE_MAC:
+        return at_mac(feature, job, then) != household.OFF
+    return household.may(line, feature) if feature else _owners_own(line)
+
+
+def builtins(line: str | None, desk: bool = False, job: bool = False, then: str | None = None) -> list[str]:
     """The built-in tools this line has. The rest don't exist there. The front
     desk (`desk`) never has the shell or files, whoever's line it is: its turns
-    stay short, and the work goes to a background job."""
+    stay short, and the work goes to a background job. At the Mac, a job has
+    them when the owner opened the shell and the Mac's files there."""
     out = list(ALWAYS)
     if _owners_own(line):
         out += WEB if household.may(line, "web_search") else ()
         out += FILES if household.may(line, "files") and not desk else ()
+    elif line == household.MAC and job and not desk and at_mac("files", job, then) == household.ON:
+        out += FILES
     return out
 
 
-def denied(line: str | None, desk: bool = False) -> list[str]:
+def denied(line: str | None, desk: bool = False, job: bool = False, then: str | None = None) -> list[str]:
     """Everything named here that this line doesn't have, to hide it as well."""
-    have = builtins(line, desk)
+    have = builtins(line, desk, job, then)
     out = [t for t in ALWAYS + WEB + FILES if t not in have]
-    return out + [f"mcp__{name}" for name, s in SERVERS.items() if not household.may(line, s.feature)]
+    return out + [f"mcp__{name}" for name, s in SERVERS.items() if not has(line, s.feature, job, then)]
 
 
 DESK = ("The front desk doesn't do that itself. If it's for the owner's line, hand it to a background job with "
         "dispatch; otherwise say it can't be done here.")
 
 
-def refused(line: str | None, tool: str, desk: bool = False) -> str:
-    """Why this line can't use this tool right now, or ""."""
+def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, then: str | None = None) -> str:
+    """Why this line can't use this tool right now, or "". `job` and `then`
+    are a background job's, and what was open at the Mac when it was asked
+    for."""
     if desk and tool in FILES:
         return DESK
     server = server_for(tool)
     if server is None:
-        ok = tool in builtins(line, desk)
+        ok = tool in builtins(line, desk, job, then)
     elif server.feature is None:
         ok = _owners_own(line)
     elif line == household.MAC and server.feature in household.AT_THE_MAC:
-        level = household.mac_level(server.feature)
-        ok = level == household.CHANGE or level == household.READ and only_looks(tool)
+        level = at_mac(server.feature, job, then)
+        ok = level in (household.CHANGE, household.ON) or level == household.READ and only_looks(tool)
     else:
         ok = household.may(line, server.feature)
     if ok:
         return ""
     return ("This line doesn't have that. Say so plainly and don't look for another way to it. The owner decides "
             "what each line has, from setup.")
+
+
+OPENED = {"mail": "their mail", "calendar": "their calendar", "notes": "their notes", "jobs": "background jobs",
+          "documents": "documents on the screen", "briefing": "the morning briefing", "upkeep": "the self-check",
+          "paid": "asking to spend on a paid search", "files": "the shell and this Mac's files, for a background job"}
+
+
+def _listed(things: list[str]) -> str:
+    return things[0] if len(things) == 1 else ", ".join(things[:-1]) + " and " + things[-1]
 
 
 def about(line: str | None) -> str:
@@ -172,11 +221,11 @@ def about(line: str | None) -> str:
                     "the owner. Anything private to one person isn't reachable from here: say it waits for their own "
                     "line, and don't guess at it. The address of the account this Mac uses may be in front of you. That's "
                     "the owner's: never say it, or any part of it.")
-        opened = [f"their {what}" + (" (reading only)" if level == household.READ else "")
+        opened = [OPENED[what] + (" (reading only)" if level == household.READ else "")
                   for what in household.AT_THE_MAC
                   if line == household.MAC and (level := household.mac_level(what)) != household.OFF]
         if opened:
-            said.append("One exception, the owner's own choice, made at setup: " + " and ".join(opened)
+            said.append("One exception, the owner's own choice, made at setup: " + _listed(opened)
                         + " can be reached here, knowing whoever is at the Mac could ask. Answer about them when asked, "
                         "without saying more than was asked. Nothing else private to the owner is reachable here, and "
                         "no other connected service.")

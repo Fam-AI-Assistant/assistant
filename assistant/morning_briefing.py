@@ -4,7 +4,10 @@
 
 Built at the morning recap's time (morning_recap.py), or when the owner asks
 (panel_tools.py), and saved on each of the owner's lines that has it switched
-on (household.CEILING "briefing", the owner's only). It's saved, never put up
+on (household.CEILING "briefing", the owner's only), and on the Mac's own
+screen when the owner opened it there (household.MAC_ITEMS "briefing"). At
+the Mac it leaves out the top of their priorities note unless their notes are
+open there too. It's saved, never put up
 by itself: the line in front of every turn says it's ready, and it goes up
 when they ask.
 
@@ -133,7 +136,8 @@ def compose(line: str | None, now: float | None = None, details: list[dict] | No
     week = week_lines(line, now)
     parts.append((WEEK, [{"type": "bullets", "items": week} if week else
                          {"type": "paragraph", "text": "No reminders this week."}]))
-    listed, jobs = briefing_status.list_items(), briefing_status.job_lines(line)
+    notes = line != household.MAC or household.may(line, "notes")
+    listed, jobs = briefing_status.list_items() if notes else None, briefing_status.job_lines(line)
     kids = []
     if listed:
         kids += [{"type": "heading", "text": "From your list"}, {"type": "bullets", "items": listed}]

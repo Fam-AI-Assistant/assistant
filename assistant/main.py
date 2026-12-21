@@ -78,8 +78,8 @@ from pathlib import Path
 
 from assistant import (
     alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, line_quiet,
-    line_watchdog, morning_recap, packets, private_logs, reminders, screen_tools, secret_shapes, signals, spend_gate,
-    transcript, upkeep, usage_gate, warmup, web_search)
+    line_watchdog, morning_recap, notes_tool, packets, private_logs, reminders, screen_tools, secret_shapes, signals,
+    spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -121,8 +121,10 @@ def conversation_tools(line: str) -> dict:
 
 
 def job_tools(line: str) -> dict:
-    """A background job's own: the web search, and saving a document for later."""
-    return {"search": web_search.server(line), **screen_tools.servers(line, lambda: ("", ""), job=True)}
+    """A background job's own: the web search, saving a document for later,
+    and at the Mac, the owner's notes if they opened them there."""
+    return {"search": web_search.server(line), **screen_tools.servers(line, lambda: ("", ""), job=True),
+            **notes_tool.servers(line)}
 
 
 # ---- the Mac's line ---------------------------------------------------------------------------------
@@ -259,7 +261,7 @@ class MacLine:
     async def _turn(self, text: str, device: str) -> None:
         await asyncio.to_thread(transcript.append, self.line, False, text, device)
         signals.add_said(False, text)
-        await asyncio.to_thread(spend_gate.heard, self.line, text)   # only ever the owner's own line
+        await asyncio.to_thread(spend_gate.heard, self.line, text)   # the owner's own line, or the Mac if they chose
         signals.set_state("thinking")
         signals.static_start()
         said, batch, cut = [], [], False

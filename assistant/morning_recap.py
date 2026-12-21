@@ -11,8 +11,10 @@ the owner gets one message instead of a scatter of them:
 
 Where it goes: the Messages of each of the owner's lines with the briefing
 switched on (told at that line's next turn), and by email while no phone can
-be pushed to and the settings' "email" is on, once email works. Never the
-Mac's shared screen: what the jobs did is the owner's.
+be pushed to and the settings' "email" is on, once email works. The Mac's
+shared screen gets it only when the owner opened the briefing there, and then
+only about the Mac's own jobs, messages and reminders (the self-check's
+findings only if that's open there too); never what the owner's own lines did.
 
 Every word is the program's own: job names and counts, never a job's report,
 and no model. It reads only the owner's own lines' jobs and Messages, the
@@ -102,12 +104,14 @@ def due(now: float | None = None, cfg: dict | None = None) -> bool:
 
 # ---- what happened ----------------------------------------------------------------------------------
 
-def gather(now: float | None = None) -> dict:
+def gather(now: float | None = None, lines: list[str] | None = None) -> dict:
     """The night, for the owner: {"ended": [(name, how, needs_you)], "running": n,
-    "unread": n, "security": n, "today": [(clock, words)], "runner": problem}."""
+    "unread": n, "security": n, "today": [(clock, words)], "runner": problem}.
+    `lines` are the ones to read: the owner's own lines with the briefing, or
+    the Mac's alone."""
     now = time.time() if now is None else now
     since = float(_state().get("at") or now - NIGHT_S)
-    owned = morning_briefing.lines()
+    owned = morning_briefing.lines() if lines is None else lines
     ended, running, unread = [], 0, 0
     for line in owned:
         try:
@@ -140,7 +144,8 @@ def gather(now: float | None = None) -> dict:
     today = [(clock, words) for _at, clock, words in sorted(today)]
     try:
         from assistant import system_check
-        upkeep = system_check.recap_problems(now)
+        upkeep = [] if household.MAC in owned and not household.may(household.MAC, "upkeep") \
+            else system_check.recap_problems(now)
     except Exception as e:
         upkeep = []
         log(f"[morning] the upkeep checks couldn't be read ({type(e).__name__})")
@@ -216,29 +221,42 @@ def _weather_line(now: float) -> str:
         if deg is not None else ""
 
 
-def compose(now: float | None = None, fetch: bool = True) -> dict:
-    """{"said", "details", "got"}: everything but the sending."""
+def compose(now: float | None = None, fetch: bool = True, lines: list[str] | None = None) -> dict:
+    """{"said", "details", "got"}: everything but the sending. `lines` as gather."""
     now = time.time() if now is None else now
     if fetch:
         with contextlib.suppress(Exception):
             dashboards.refresh_all(now)
-    got = gather(now)
+    got = gather(now, lines)
     return {"got": got, "details": details(got), "said": overview(got, _weather_line(now))}
 
 
 def send(now: float | None = None) -> dict:
     """Builds the briefings and sends the recap. What happened, for the log."""
     now = time.time() if now is None else now
-    out = compose(now)
-    made = []
-    for line in morning_briefing.lines():
+    everyone = morning_briefing.lines()
+    own = [line for line in everyone if line != household.MAC]
+    out = compose(now, lines=own)
+    mac = compose(now, fetch=False, lines=[household.MAC]) if household.MAC in everyone else None
+    made, made_mac = [], None
+    for line in everyone:
         try:
-            made.append(morning_briefing.make(line, now, details=out["details"]))
+            rec = morning_briefing.make(line, now, details=(mac if line == household.MAC else out)["details"])
+            if line == household.MAC:
+                made_mac = rec
+            else:
+                made.append(rec)
         except (canvas.Refused, ValueError, OSError) as e:
             log(f"[morning] a briefing wasn't made ({type(e).__name__})")
     json_state.write(_state_path(), {"day": date.fromtimestamp(now).isoformat(), "at": now})  # first: never twice
     said = out["said"] + (" " + morning_briefing.summary(made[0], now) if made else "")
-    saved = [line for line in morning_briefing.lines() if messages.record(line, TITLE, said, tag=TAG)]
+    saved = [line for line in own if messages.record(line, TITLE, said, tag=TAG)]
+    if mac is not None:
+        said_mac = mac["said"] + (" " + morning_briefing.summary(made_mac, now) if made_mac else "")
+        said = said if own else said_mac      # the owner's email: the Mac's night when it's their only briefing
+        if messages.record(household.MAC, TITLE, said_mac, tag=TAG):
+            saved.append(household.MAC)
+            made += [made_mac] if made_mac else []
     emailed = None
     try:
         if settings().get("email") and alerts.email_needed() and alerts.email_ready():

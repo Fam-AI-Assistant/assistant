@@ -25,8 +25,9 @@ theirs it may open there, item by item (mac_use.py asks it at the Mac's
 keyboard). It sits apart from the Mac's line on purpose: that line always
 belongs to nobody, whatever the answer, so nothing that asks "is this the
 owner's own line?" ever says yes for it. Each item opened is a grant on that
-line, read from the answer. Whether others use the Mac changes only what
-setup recommends and how strongly it warns: the owner decides. With no
+line, read from the answer (MAC_ITEMS; lockdown.py says what each grant
+gives). Whether others use the Mac changes only what setup recommends and how
+strongly it warns: the owner decides. With no
 answer, a damaged one, or one given when different people were listed or
 someone else was the owner, everything stays closed. Saving the file keeps
 whatever answer is already on disk unless mac_use.py hands in a new one, so
@@ -91,10 +92,11 @@ MAC_ITEMS = {
     "paid": (OFF, ON),                        # each paid use still asks
     "files": (OFF, ON),                       # the shell and the Mac's own files
 }
-# The ones whose grant on the Mac's line is built, so an answer opens them.
-# The rest stay closed whatever the answer says until theirs is: widening
-# this is a change to the walls, and gets its own review.
-AT_THE_MAC = ("mail", "calendar")
+# The ones whose grant on the Mac's line is built, so an answer opens them:
+# every item now. Adding one is a change to the walls, and gets its own review.
+AT_THE_MAC = tuple(MAC_ITEMS)
+CONNECTED = ("mail", "calendar")              # the owner's account connectors, of those
+_HOW_FAR = {OFF: 0, READ: 1, CHANGE: 2, ON: 2}
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -276,11 +278,28 @@ def _mac_level(house: Household, what: str) -> str:
     return level if isinstance(level, str) and level in MAC_ITEMS[what] else OFF
 
 
-def mac_level(what: str) -> str:
+def mac_level(what: str, then: str | None = None) -> str:
     """How far the owner opened one of their things at the Mac: "off", "read"
     or "change" (mail, calendar, notes), "off" or "on" (the rest). Off until
-    they've answered, and for anything whose grant isn't built yet."""
-    return _mac_level(load(), what)
+    they've answered, and for anything whose grant isn't built yet. `then` is
+    what was open when a background job was asked for (mac_state, kept with
+    the job): the job gets the lesser of then and now."""
+    now = _mac_level(load(), what)
+    if then is None:
+        return now
+    was = was_open(then).get(what, OFF)
+    return now if _HOW_FAR[now] <= _HOW_FAR[was] else was
+
+
+def was_open(state) -> dict[str, str]:
+    """mac_state's few letters read back: {"mail": "read", ...}. Anything that
+    doesn't make sense is closed."""
+    out = {}
+    for part in str(state or "").split():
+        what, _, level = part.partition(":")
+        if what in MAC_ITEMS and level in MAC_ITEMS[what]:
+            out[what] = level
+    return out
 
 
 def mac_answered() -> bool:

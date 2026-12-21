@@ -21,11 +21,12 @@ how strongly the risk is put: on a Mac others use, we recommend keeping it all
 closed, and the owner can still open any of it. Return, or no answer at all,
 leaves an item closed, whatever we recommend.
 
-Only the items whose grant on the Mac's line is built are asked
-(household.AT_THE_MAC: their mail and calendar, off, reading, or reading and
-changing). The rest are shown as not offered yet, and stay closed whatever an
-answer says. The Mac's line still belongs to nobody in particular whatever the
-answer: what's opened is a grant on that line, never the owner's own line.
+Every item is asked (household.AT_THE_MAC): their mail, calendar and notes
+(off, reading, or reading and changing), and background jobs, documents, the
+briefing, the self-check, spending and the shell (off or on). lockdown.py says
+what each grant gives. The Mac's line still belongs to nobody in particular
+whatever the answer: what's opened is a grant on that line, never the owner's
+own line.
 
 Not answered yet means closed. Adding or taking someone off the household list,
 or a different owner, puts it back to closed until the owner answers again.
@@ -72,7 +73,8 @@ MENU = {
                      "change events"),
     "notes": Item("your notes", "Reads your notes folder when asked; with writing picked, it also writes there. "
                   "Nothing outside that folder.",
-                  "A notes-only tool on the Mac's line.", "on",
+                  "Nothing more: a notes-only tool, kept inside your notes folder, away from its setup and hidden "
+                  "files.", "on",
                   "Anyone at the Mac can ask about anything in your notes, and what it reads on the web or in mail "
                   "can end up written there.", "writing", "write notes"),
     "jobs": Item("background jobs", "\"Look into this and get back to me\": work it does on its own and reports "
@@ -88,8 +90,10 @@ MENU = {
     "paid": Item("spending past the free searches", "Lets someone at the Mac say yes to a paid search; it asks "
                  "each time, out loud.", "Nothing more.", "on",
                  "Whoever's at the Mac, a child included, can say yes to a paid search."),
-    "files": Item("the shell and the Mac's files", "Claude Code's own file and shell tools at the Mac.",
-                  "Nothing more.", "off, even on a Mac only you use",
+    "files": Item("the shell and the Mac's files", "Background jobs started at the Mac get Claude Code's own file and "
+                  "shell tools, as a job on your own line has: reading any file this Mac account can, and writing "
+                  "notes. The quick conversation never has them.", "Background jobs opened here too.",
+                  "off, even on a Mac only you use",
                   "It can read, change or delete anything this Mac account can, text it reads (a web page, an "
                   "email) could steer it there, and anyone at the Mac could change every other choice on this "
                   "menu."),

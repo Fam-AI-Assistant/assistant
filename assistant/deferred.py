@@ -32,6 +32,14 @@ already started changing something. After a restart a job that was running
 goes back in the queue, once, if it hadn't changed anything yet; one that
 had is left for the person, since doing it twice might do harm.
 
+At the Mac, where the owner chose to let background jobs be started
+(household.MAC_ITEMS "jobs"), a job keeps what was open there when it was
+asked for (`mac`) and gets the lesser of that and what's open when it runs,
+never sending mail or changing the calendar (lockdown.at_mac). Fewer may wait
+there at once (MOST_WAITING_AT_MAC), since anyone at the Mac can ask. The
+owner closing jobs there, or their answer lapsing, cancels every one still
+waiting and stops one that's running.
+
 Each line's jobs are kept in that line's own folder, one file each, so one
 line never reads another's. The folder is the line and the person who has it
 (household.folder): a line handed to someone else has none of the last
@@ -64,6 +72,7 @@ WAITING, RUNNING, PAUSED, DONE, BLOCKED, FAILED, CANCELLED = (
     "waiting", "running", "paused", "done", "blocked", "failed", "cancelled")
 ENDED = (DONE, BLOCKED, FAILED, CANCELLED)
 MOST_WAITING = 20                             # per line: a runaway can't fill the disk
+MOST_WAITING_AT_MAC = 5                       # the Mac's: anyone in the room can ask for one
 BRIEF_MAX = 4000
 WORDS_MAX = 4000
 CONTEXT_MAX = 6000
@@ -187,8 +196,9 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
         open_ = [j for j in jobs(line, who) if j.get("state") in (WAITING, RUNNING, PAUSED)]
         if any(j.get("brief") == brief for j in open_):
             raise Refused("that job is already waiting or running")
-        if len(open_) >= MOST_WAITING:
-            raise Refused(f"{MOST_WAITING} jobs are already waiting; let some finish first")
+        most = MOST_WAITING_AT_MAC if line == household.MAC else MOST_WAITING
+        if len(open_) >= most:
+            raise Refused(f"{most} jobs are already waiting; let some finish first")
         job = {"id": secrets.token_hex(6), "line": line, "who": who, "name": job_names.clean(name), "brief": brief,
                "asked": asked, "outside": str(outside or "")[:60],
                "context": secret_shapes.cut(context, CONTEXT_MAX, tail=True),
@@ -196,7 +206,8 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
                "state": WAITING, "asked_at": now, "updated_at": now, "started_at": None, "ended_at": None,
                "runs": 0, "restarts": 0, "limit_pauses": 0, "paused_until": None, "first_write_at": None,
                "said_now_at": now if said_now else None, "cancel_asked": False, "result": "",
-               "error": "", "needs_you": False, "delivered": False}
+               "error": "", "needs_you": False, "delivered": False,
+               **({"mac": household.mac_state()} if line == household.MAC else {})}
         job = json_state.write(folder / f"{job['id']}.json", job)
     flight_recorder.record(line, "job taken", job_names.label(job))
     return dict(job)
@@ -360,6 +371,12 @@ def prompt(job: dict) -> str:
         "change notes (text files ending .md, .txt, .csv or .canvas) in the notes folder, outside hidden folders. "
         "Anything else is refused. When something is, say what you would have done, and the person decides.",
     ]
+    if job.get("line") == household.MAC:
+        parts.append(
+            "This job was asked for at the shared Mac, where anyone in the room could have asked. It has only what "
+            "the owner opened there, with whichever of the notes tools that leaves (read_note, search_notes, "
+            "list_notes, and write_note, add_to_note or change_note if writing is open); it never sends mail or "
+            "changes the calendar. Its report is said at the Mac, so keep anything private out of it.")
     if job.get("runs", 0) > 1 or job.get("limit_pauses"):
         parts.append(
             "This job already ran partway once, and stopped before it finished. Whatever it changed is still there. "
@@ -534,6 +551,33 @@ def left_behind(line: str | None, now: float | None = None) -> list[dict]:
     return out
 
 
+CLOSED_AT_MAC = "The owner closed background jobs at the Mac, or their answer about the Mac lapsed, so it didn't run."
+
+
+def mac_closed(now: float | None = None) -> list[dict]:
+    """With background jobs closed at the Mac, every Mac job still waiting or
+    paused is cancelled, so none can start later if they're opened again. As
+    with any cancel, it's told only if what ran before it changed something.
+    Nothing is done while the household file can't be used. The jobs it
+    cancelled."""
+    if household.load().problem or household.may(household.MAC, "jobs"):
+        return []
+    now = time.time() if now is None else now
+    out = []
+
+    def end(j):
+        if j.get("state") in (WAITING, PAUSED):
+            j.update(state=CANCELLED, ended_at=now, delivered=not j.get("first_write_at"),
+                     needs_you=bool(j.get("first_write_at")), error=CLOSED_AT_MAC)
+    for j in jobs(household.MAC):
+        if j.get("state") in (WAITING, PAUSED):
+            saved = update(household.MAC, j["id"], end)
+            if saved and saved.get("state") == CANCELLED:
+                out.append(saved)
+                flight_recorder.record(household.MAC, "job cancelled", job_names.label(saved))
+    return out
+
+
 def _say(line: str | None, text: str) -> None:
     flight_recorder.record(line, "told", text, alert=True)
 
@@ -617,6 +661,7 @@ class Runner:
         Only one step runs at a time, so a job still marked running here was
         left by a runner that's gone, and is sorted out first."""
         now = time.time() if now is None else now
+        await asyncio.to_thread(mac_closed, now)
         house = await asyncio.to_thread(household.load)
         waiting, paused = [], []
         for line in house.lines:
@@ -671,6 +716,8 @@ class Runner:
 
     def _brain(self, line, job):
         how = {"job": True, "model": job["model"], "effort": job["effort"], "servers": self._servers(line)}
+        if line == household.MAC:
+            how["then"] = str(job.get("mac") or "")     # an old job with nothing kept gets nothing of the owner's
         if self.make_brain:
             return self.make_brain(line, **how)
         from assistant import brain
@@ -766,7 +813,8 @@ class Runner:
                 if task.done():
                     break
                 now_job = await asyncio.to_thread(get, line, jid, who)
-                if now_job is None or now_job.get("cancel_asked"):
+                if now_job is None or now_job.get("cancel_asked") or line == household.MAC and not \
+                        await asyncio.to_thread(household.may, line, "jobs"):
                     stopped = "cancel"
                 elif time.monotonic() - started > MOST_RUN_S:
                     stopped = "time"
