@@ -3,9 +3,14 @@
 It's being built. There's nothing to install yet.
 
 It will run on a Mac you own, with your own Claude plan, and keep its notes and
-settings there. The code is under the GNU Affero General Public License,
-version 3 or later (`LICENSE`); whose code is whose is in `AUTHORS` and at the
-top of each file.
+settings there.
+
+It's open source, under the GNU Affero General Public License, version 3 or
+later (`LICENSE`): use it, change it and share it. A changed copy you share,
+or let others use over a network, stays under that license, with its source. Its voice at the Mac grew out of backtalk, by Jared Rhodenizer, the
+original author of that part, whose notice stays on each of his files. Whose
+code is whose is in `AUTHORS` and at the top of each file, and the other
+projects it uses are in `THIRD-PARTY-NOTICES.md`.
 
 ## For anyone changing this repo
 

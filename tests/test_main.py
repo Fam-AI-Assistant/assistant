@@ -1,0 +1,711 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Starting it: the Mac's line, the loops behind it, tidying, starting with the
+Mac, and the scripts and notices that come with it. No microphone, voice,
+model, launchctl or network is used: each is a stand-in."""
+import asyncio
+import os
+import plistlib
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
+from tests.test_walls import OWNER, Case
+
+from assistant import (
+    alerts, brain as brain_mod, compaction, config, dashboards, deferred, flight_recorder, heartbeat,
+    household as hh, line_watchdog, main, morning_recap, reminders, spend_gate, transcript, upkeep, warmup)
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+class Mouth:
+    """Stands in for the voice: what it was given, in order."""
+
+    def __init__(self):
+        self.said, self.speaking, self.shut, self.ended = [], False, 0, 0
+        self.hold = None                      # set: wait_done waits on it
+
+    def say(self, text):
+        self.said.append(("say", text))
+
+    def say_chunk(self, text, directions=None):
+        self.said.append(("chunk", text))
+
+    def end_reply(self):
+        self.ended += 1
+
+    def shut_up(self):
+        self.shut += 1
+        if self.hold:
+            self.hold.set()
+
+    def wait_done(self, timeout=None):
+        if self.hold:
+            self.hold.wait(timeout)
+        return True
+
+    def shutdown(self):
+        pass
+
+
+class Meter:
+    last_call = None
+
+
+class Brain:
+    def __init__(self):
+        self.error, self.interrupted, self._unfinished, self.wanted = None, 0, False, False
+        self.meter = Meter()
+
+    async def interrupt(self):
+        self.interrupted += 1
+
+
+class Desk:
+    """Stands in for desk.Desk: says what it's given to say."""
+
+    def __init__(self, line):
+        self.line, self.brain, self.asked, self.starts = line, Brain(), [], 0
+        self.say, self.hang, self.results, self.not_told_n = ["Sure thing.", "It's on.", "All set.", "Done."], None, "", 0
+
+    async def ask(self, text, own_words=None, outside="", images=None):
+        self.asked.append(text)
+        for s in self.say:
+            if self.hang:
+                await self.hang.wait()
+            yield s
+
+    async def tell_results(self):
+        return self.results
+
+    def not_told(self):
+        self.not_told_n += 1
+
+    async def start(self):
+        self.starts += 1
+        self.brain = Brain()
+
+    async def stop(self):
+        pass
+
+
+class LineCase(Case, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        self.mouth = Mouth()
+        self.clock = [time.time()]
+        self.line = main.MacLine(self.mouth, now=lambda: self.clock[0])
+        self.line.desk = Desk(hh.MAC)
+
+    def said(self):
+        return [(e["from_assistant"], e["text"]) for e in transcript.recent(hh.MAC)]
+
+    async def settle(self):
+        if self.line.task:
+            await asyncio.wait({self.line.task}, timeout=5)
+
+
+# ---- each conversation's tools ---------------------------------------------------------------------
+
+class Tools(Case):
+    def test_a_conversation_keeps_only_what_its_line_may_have(self):
+        mac = brain_mod.Brain(hh.MAC, servers=main.conversation_tools(hh.MAC))
+        own = brain_mod.Brain(OWNER, servers=main.conversation_tools(OWNER))
+        self.assertEqual(set(mac._servers), {"search"})                    # nobody at the Mac spends or sees usage
+        self.assertEqual(set(own._servers), {"search", "usage", "spend"})
+
+    def test_a_job_gets_the_search_and_saving_a_document_only(self):
+        self.assertEqual(set(main.job_tools(OWNER)), {"search", "drafts"})
+        job = brain_mod.Brain(OWNER, servers=main.job_tools(OWNER), job=True)
+        self.assertNotIn("desk", job._servers)
+        self.assertEqual(set(main.job_tools(hh.MAC)) - {"search"}, set())  # no documents on the shared Mac
+
+
+class AskingToSpend(Case, unittest.IsolatedAsyncioTestCase):
+    async def test_the_shared_screen_never_says_what_for(self):
+        r = {"id": "abc123", "most": 5.0, "service": "brave-search", "uses": 1, "what": "Robin's surprise party"}
+        with mock.patch.object(alerts, "owner", return_value={"mac": True, "phone": None, "email": None}) as owner:
+            self.assertTrue(await main.ask_owner_to_spend(r))
+        args, kw = owner.call_args
+        self.assertIn("surprise party", args[1])                           # the owner's own channels say it
+        self.assertNotIn("party", kw["on_screen"])
+        self.assertEqual(kw["packet"]["origin"], "outside")                # the model wrote what it's for
+        with mock.patch.object(alerts, "owner", return_value={"mac": False, "phone": None, "email": False}):
+            self.assertFalse(await main.ask_owner_to_spend(r))
+
+
+# ---- a turn at the Mac ------------------------------------------------------------------------------
+
+class Turns(LineCase):
+    async def test_a_turn_is_said_and_kept(self):
+        with mock.patch.object(spend_gate, "heard") as heard:
+            await self.line.heard("  what's   the weather ", typed=True)
+            await self.settle()
+        heard.assert_called_once_with(hh.MAC, "what's the weather")
+        self.assertEqual(self.line.desk.asked, ["what's the weather"])
+        self.assertEqual(self.mouth.said, [("chunk", "Sure thing."), ("chunk", "It's on. All set."), ("chunk", "Done.")])
+        self.assertEqual(self.mouth.ended, 1)
+        self.assertEqual(self.said(), [(False, "what's the weather"), (True, "Sure thing. It's on. All set. Done.")])
+        self.assertEqual(transcript.recent(hh.MAC)[0]["device"], main.TYPED)
+        self.assertIsNotNone(self.line.last_ask)
+
+    async def test_nothing_said_is_nothing_done(self):
+        await self.line.heard("   ")
+        self.assertIsNone(self.line.task)
+        self.assertEqual(self.said(), [])
+
+    async def test_a_new_turn_cuts_off_the_last(self):
+        self.line.desk.hang = asyncio.Event()
+        await self.line.heard("tell me a long story")
+        await asyncio.sleep(0.05)
+        first = self.line.task
+        self.line.desk.hang = None
+        await self.line.heard("never mind")
+        await self.settle()
+        self.assertTrue(first.cancelled())
+        self.assertEqual(self.line.desk.brain.interrupted, 1)
+        self.assertGreaterEqual(self.mouth.shut, 1)
+        self.assertEqual([t for f, t in self.said() if not f], ["tell me a long story", "never mind"])
+
+    async def test_a_reply_cut_off_partway_is_kept_marked(self):
+        gate = asyncio.Event()
+        self.line.desk.say = ["Once upon a time.", "There was more."]
+
+        async def ask(text, **kw):
+            yield "Once upon a time."
+            await gate.wait()
+            yield "There was more."
+        self.line.desk.ask = ask
+        await self.line.heard("a story")
+        await asyncio.sleep(0.05)
+        self.line.pressed()
+        await self.settle()
+        self.assertIn((True, "Once upon a time. [cut off]"), self.said())
+
+    async def test_no_answer_says_why_in_plain_words(self):
+        self.line.desk.say = []
+        self.line.desk.brain.error = {"kind": "limit", "text": "x"}
+        await self.line.heard("hello")
+        await self.settle()
+        self.assertEqual(self.mouth.said, [("chunk", main._NO_ANSWER["limit"])])
+        self.line.desk.brain.error = None
+        await self.line.heard("hello again")
+        await self.settle()
+        self.assertIn("Try me again", self.mouth.said[-1][1])
+
+    async def test_a_broken_turn_says_so_and_carries_on(self):
+        async def ask(text, **kw):
+            raise RuntimeError("boom")
+            yield ""
+        self.line.desk.ask = ask
+        await self.line.heard("hello")
+        await self.settle()
+        self.assertIn("went wrong", self.mouth.said[-1][1])
+        self.assertIsNone(self.line.task.exception())
+
+    async def test_a_turn_waits_for_the_conversation_being_opened(self):
+        order = []
+        release = asyncio.Event()
+
+        async def start():
+            order.append("opening")
+            await release.wait()
+            order.append("opened")
+        self.line.desk.brain = None
+        self.line.desk.start = start
+        opening = asyncio.ensure_future(self.line.open())
+        await asyncio.sleep(0.02)
+        orig = self.line.desk.ask
+
+        async def ask(text, **kw):
+            order.append("asked")
+            async for s in orig(text):
+                yield s
+        self.line.desk.ask = ask
+        await self.line.heard("hi")
+        await asyncio.sleep(0.05)
+        self.assertEqual(order, ["opening"])
+        release.set()
+        await opening
+        await self.settle()
+        self.assertEqual(order, ["opening", "opened", "asked"])
+
+
+class Questions(LineCase):
+    async def asking(self, ask_at_line=True):
+        got = {}
+
+        async def ask(text, **kw):
+            got["answer"] = await self.line.ask_person("Can I set that reminder?")
+            yield "Okay."
+        self.line.desk.ask = ask
+        await self.line.heard("remind us about the bins")
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.line.waiting_answer)
+        return got
+
+    async def test_the_next_thing_said_is_the_answer(self):
+        got = await self.asking()
+        task = self.line.task
+        self.line.pressed()                   # pressing to answer doesn't stop the turn
+        self.assertFalse(task.cancelled())
+        await self.line.heard("yes", spoke_from=time.monotonic())
+        await self.settle()
+        self.assertEqual(got["answer"], "yes")
+        self.assertIs(self.line.task, task)   # no new turn
+        self.assertIn(("say", "Can I set that reminder? Yes or no?"), self.mouth.said)
+        self.assertIn((False, "yes"), self.said())
+
+    async def test_talk_begun_before_the_question_is_a_new_turn(self):
+        began = time.monotonic() - 10
+        p = mock.patch.object(main, "ANSWER_WAIT_S", 0.3)     # the new turn asks again; nobody answers it
+        p.start()
+        self.addCleanup(p.stop)
+        got = await self.asking()
+        first = self.line.task
+        await self.line.heard("actually stop", spoke_from=began)
+        await self.settle()
+        self.assertIn(got.get("answer"), (None, ""))   # never taken for a yes; that turn is over
+        self.assertTrue(first.done())
+        self.assertIsNot(self.line.task, first)
+
+    async def test_no_answer_in_time_is_a_no(self):
+        with mock.patch.object(main, "ANSWER_WAIT_S", 0.05):
+            got = await self.asking()
+            await self.settle()
+        self.assertEqual(got["answer"], "")
+        self.assertIn(("say", "No answer, so I didn't."), self.mouth.said)
+        self.assertFalse(self.line.waiting_answer)
+
+
+class WithoutAVoice(Case, unittest.IsolatedAsyncioTestCase):
+    async def test_the_screen_goes_back_to_idle_after_a_typed_turn(self):
+        from assistant import signals
+        line = main.MacLine(main.Silent())
+        line.desk = Desk(hh.MAC)
+        await line.heard("hello", typed=True)
+        await asyncio.wait({line.task}, timeout=5)
+        self.assertEqual((signals.folder() / "voice_state").read_text(), "idle")
+
+
+class TheMacsLineItself(Case, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.dict(config.CFG, {"text_chat": {"enabled": False, "port": 8795}})
+        p.start()
+        self.addCleanup(p.stop)
+        self.stops = []
+
+        async def stop_desk(desk_self):
+            self.stops.append(1)
+        p = mock.patch("assistant.desk.Desk.stop", stop_desk)
+        p.start()
+        self.addCleanup(p.stop)
+
+    async def test_a_part_that_ends_by_itself_is_trouble_and_lets_everything_go(self):
+        async def ends(self_, stop):
+            return
+        with mock.patch.object(main.Listening, "serve", ends):
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(main.mac_line(asyncio.Event(), False), 5)
+        self.assertEqual(self.stops, [1])
+
+    async def test_trouble_while_starting_still_lets_go_of_what_started(self):
+        with mock.patch.dict(config.CFG, {"text_chat": {"enabled": True, "port": 8795}}), \
+                mock.patch("assistant.text_chat.start", side_effect=OSError("no")):
+            with self.assertRaises(OSError):
+                await asyncio.wait_for(main.mac_line(asyncio.Event(), False), 5)
+        self.assertEqual(self.stops, [1])
+
+    async def test_stopped_on_purpose_is_no_trouble(self):
+        stop = asyncio.Event()
+        going = asyncio.ensure_future(main.mac_line(stop, False))
+        await asyncio.sleep(0.1)
+        stop.set()
+        await asyncio.wait_for(going, 5)
+        self.assertEqual(self.stops, [1])
+
+
+# ---- finished background work ------------------------------------------------------------------------
+
+class Telling(LineCase):
+    def setUp(self):
+        super().setUp()
+        self.clock[0] = self.line.started + 60
+
+    async def test_told_when_quiet_and_kept(self):
+        self.line.desk.results = "The gutter quotes are in."
+        self.assertTrue(await self.line.tell_finished())
+        await self.settle()
+        self.assertEqual(self.mouth.said, [("say", "The gutter quotes are in.")])
+        e = transcript.recent(hh.MAC)[-1]
+        self.assertEqual((e["text"], e["kind"]), ("The gutter quotes are in.", "job result"))
+
+    async def test_never_over_somebody(self):
+        self.line.desk.results = "Done."
+        self.mouth.speaking = True
+        self.assertFalse(await self.line.tell_finished())
+        self.mouth.speaking = False
+        transcript.append(hh.MAC, False, "hello", "x")
+        self.clock[0] = time.time() + 2       # said a moment ago
+        self.assertFalse(await self.line.tell_finished())
+        self.clock[0] = time.time() + main.TELL_AFTER_QUIET_S + 1
+        self.assertTrue(await self.line.tell_finished())
+
+    async def test_cut_off_partway_is_told_again(self):
+        self.line.desk.results = "A long report."
+        self.mouth.hold = __import__("threading").Event()
+        await self.line.tell_finished()
+        await asyncio.sleep(0.05)
+        self.line.pressed()
+        await self.settle()
+        self.assertEqual(self.line.desk.not_told_n, 1)
+        self.assertEqual(self.said(), [])
+
+    async def test_nothing_finished_says_nothing(self):
+        await self.line.tell_finished()
+        await self.settle()
+        self.assertEqual(self.mouth.said, [])
+
+
+# ---- keeping it ready -----------------------------------------------------------------------------------
+
+class Ready(LineCase):
+    async def test_opened_a_little_after_the_start_and_not_before(self):
+        self.line.desk.brain = None
+        self.assertEqual(await self.line.keep_ready(), "")
+        self.clock[0] = self.line.started + warmup.START_DELAY_S + 1
+        with mock.patch.object(config, "load", return_value={**config.load(), "warm_up": False}):
+            self.assertEqual(await self.line.keep_ready(), "")
+        self.assertEqual(await self.line.keep_ready(), "opened")
+        self.assertEqual(self.line.desk.starts, 1)
+
+    async def test_compacting_is_asked_with_how_quiet_the_line_is(self):
+        self.clock[0] = self.line.started + 1000
+        with mock.patch.object(compaction, "run", return_value="done") as run:
+            self.assertEqual(await self.line.keep_ready(), "compacting: done")
+        kw = run.call_args.kwargs
+        self.assertEqual((kw["busy"], kw["waiting_answer"], kw["unfinished"], kw["on_screen"]),
+                         (False, False, False, False))
+        self.assertAlmostEqual(kw["quiet_s"], 1000, delta=1)
+
+    async def test_kept_warm_only_when_its_due(self):
+        brain = self.line.desk.brain
+        with mock.patch.object(compaction, "run", return_value=""), \
+                mock.patch.object(warmup, "keep_warm", return_value="done") as warm:
+            self.assertEqual(await self.line.keep_ready(), "")           # off to start
+            with mock.patch.object(warmup, "ping_due", return_value=""):
+                self.assertEqual(await self.line.keep_ready(), "kept warm: done")
+                self.mouth.speaking = True
+                self.assertEqual(await self.line.keep_ready(), "")
+        self.assertIs(warm.call_args.args[0], brain)
+        self.assertEqual(warm.call_count, 1)
+
+
+# ---- listening ----------------------------------------------------------------------------------------
+
+class Source:
+    """A talk key that's pressed once, held for a moment, then never again."""
+
+    def __init__(self, presses=1):
+        self.presses, self.held = presses, 0
+
+    def wait_press(self):
+        if self.presses <= 0:
+            return False                      # closed
+        self.presses -= 1
+        self.held = 2
+        return True
+
+    def is_held(self):
+        self.held -= 1
+        return self.held > 0
+
+
+class Listening(LineCase):
+    async def test_a_press_stops_what_is_said_and_its_words_are_a_turn(self):
+        loop = asyncio.get_running_loop()
+        hearing = main.Listening(self.line, loop)
+        pressed = []
+        self.line.pressed = lambda: pressed.append(1)
+        await asyncio.to_thread(hearing.hold_to_talk, Source(), lambda is_held: "turn the lights on")
+        await asyncio.sleep(0.05)
+        text, began, typed = hearing.inbox.get_nowait()
+        self.assertEqual((text, typed, pressed), ("turn the lights on", False, [1]))
+        self.assertLessEqual(began, time.monotonic())
+
+    async def test_one_microphone_at_a_time(self):
+        hearing = main.Listening(self.line, asyncio.get_running_loop())
+        hearing._recording.acquire()
+        self.line.pressed = lambda: None
+        await asyncio.to_thread(hearing.hold_to_talk, Source(), lambda is_held: "words")
+        await asyncio.sleep(0.05)
+        self.assertTrue(hearing.inbox.empty())
+
+    async def test_what_comes_in_is_handed_on_in_order_until_stopped(self):
+        hearing = main.Listening(self.line, asyncio.get_running_loop())
+        got = []
+
+        async def heard(text, spoke_from=None, typed=False):
+            got.append((text, typed))
+        self.line.heard = heard
+        stop = asyncio.Event()
+        serving = asyncio.ensure_future(hearing.serve(stop))
+        hearing.typed("one")
+        hearing.put("two", time.monotonic(), False)
+        await asyncio.sleep(0.05)
+        stop.set()
+        await asyncio.wait_for(serving, 2)
+        self.assertEqual(got, [("one", True), ("two", False)])
+        hearing.typed("three")                # after it stopped: dropped
+        self.assertTrue(hearing.inbox.empty())
+
+    def test_the_greeting_fills_in_only_its_two_words(self):
+        self.assertEqual(main._greeting("{name} here. Hold {key}. {other}", "right_option"),
+                         "Juniper here. Hold right option. {other}")
+
+
+# ---- tidying --------------------------------------------------------------------------------------------
+
+class Tidying(Case):
+    def test_old_records_and_old_jobs_go(self):
+        with mock.patch.object(transcript, "forget_earlier", return_value=3) as forget, \
+                mock.patch.object(deferred, "prune", return_value=2) as prune:
+            self.assertEqual(main.tidy_once(), (3, 2))
+        forget.assert_called_once_with()
+        prune.assert_called_once_with()
+
+    def test_someone_who_no_longer_has_a_line_loses_their_old_records(self):
+        old = private_logs_folder(OWNER, "sam.owner")
+        (old / "transcript.jsonl").write_text("")
+        stale = old / "desk.json"
+        stale.write_text("{}")
+        long_ago = time.time() - 400 * 86400
+        os.utime(stale, (long_ago, long_ago))
+        d = {**__import__("copy").deepcopy(__import__("tests.test_walls", fromlist=["HOUSE"]).HOUSE)}
+        d["lines"][OWNER] = {**d["lines"][OWNER], "person": "alex"}
+        hh.save(d)
+        main.tidy_once()
+        self.assertFalse(stale.exists())
+
+
+def private_logs_folder(line, bound):
+    f = hh.folder(line, bound)
+    f.mkdir(parents=True, exist_ok=True)
+    return f
+
+
+# ---- the whole program ----------------------------------------------------------------------------------
+
+class TheProgram(Case, unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        super().setUp()
+        for target, name, value in (
+                (dashboards, "run_due", None), (morning_recap, "due", False),
+                (upkeep, "tick", {}), (main, "STOP_WAIT_S", 5)):
+            p = mock.patch.object(target, name, value) if name == "STOP_WAIT_S" else \
+                mock.patch.object(target, name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.dict(config.CFG, {"text_chat": {"enabled": False, "port": 8795}})
+        p.start()
+        self.addCleanup(p.stop)
+
+    async def test_every_loop_starts_and_beats_and_it_stops_cleanly(self):
+        stop = asyncio.Event()
+        running = asyncio.ensure_future(main.run(voice=False, stop=stop, signals_too=False))
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if all(heartbeat.state(n) == heartbeat.OK for n in heartbeat.RUNNERS if n != heartbeat.WATCHDOG):
+                break
+        for name in heartbeat.RUNNERS:
+            if name != heartbeat.WATCHDOG:
+                self.assertEqual(heartbeat.state(name), heartbeat.OK, name)
+        self.assertEqual(heartbeat.stopped_inside(), [])
+        stop.set()
+        await asyncio.wait_for(running, 10)
+        events = [e["event"] for e in flight_recorder_rows()]
+        self.assertEqual((events[0], events[-1]), ("assistant started", "assistant stopped"))
+
+    async def test_the_macs_line_is_started_again_after_trouble(self):
+        calls = []
+
+        async def once(stop, voice, wake=None):
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("broke")
+            await stop.wait()
+        stop = asyncio.Event()
+        with mock.patch.object(main, "mac_line", once):
+            going = asyncio.ensure_future(main.run_mac(stop, False, again_s=0.01))
+            await asyncio.sleep(0.2)
+            stop.set()
+            await asyncio.wait_for(going, 2)
+        self.assertEqual(len(calls), 2)
+
+    def test_only_one_at_a_time(self):
+        first = main.one_at_a_time()
+        self.addCleanup(first.close)
+        self.assertIsNone(main.one_at_a_time())
+        with mock.patch("builtins.print") as said:
+            self.assertEqual(main.main([]), 1)
+        self.assertIn("already running", said.call_args.args[0])
+
+    def test_anything_else_asked_shows_how_to_use_it(self):
+        with mock.patch("builtins.print"):
+            for argv in (["--open-mic"], ["agents", "wipe"], ["x", "y"]):
+                self.assertEqual(main.main(argv), 2, argv)
+
+
+def flight_recorder_rows():
+    from assistant import json_state
+    return json_state.read_log(flight_recorder.path(None), 100)
+
+
+# ---- starting with the Mac -------------------------------------------------------------------------------
+
+class Launch(Case):
+    def setUp(self):
+        super().setUp()
+        self.folder = Path(tempfile.mkdtemp(prefix="agents-"))
+        self.python = self.folder / "python"
+        self.python.write_text("")
+        self.python.chmod(0o700)
+        self.calls = []
+
+    def launchctl(self, args):
+        self.calls.append(args)
+        return args[0] != "print"             # nothing is still loaded
+
+    def install(self, **kw):
+        return main.install_agents(self.folder, kw.pop("launchctl", self.launchctl), str(self.python),
+                                   sleep=lambda s: None, **kw)
+
+    def test_the_two_are_named_as_the_watch_knows_them(self):
+        files = main.agent_files(str(self.python))
+        self.assertEqual(files["main"]["Label"], line_watchdog.label("main"))
+        self.assertEqual(files["watchdog"]["Label"], line_watchdog.label("watchdog"))
+        self.assertEqual(files["main"]["ProgramArguments"][1:], ["-m", "assistant.main"])
+        self.assertEqual(files["watchdog"]["ProgramArguments"][1:], ["-m", "assistant.line_watchdog"])
+        self.assertEqual(files["watchdog"]["StartInterval"], 60)
+        self.assertEqual(files["main"]["KeepAlive"], {"SuccessfulExit": False})      # stopped on purpose stays stopped
+        self.assertEqual(files["main"]["EnvironmentVariables"]["ASSISTANT_HOME"], str(main.private_logs.HOME))
+
+    def test_install_sets_the_program_up_before_the_watch(self):
+        said = self.install()
+        self.assertEqual(len(said), 2)
+        self.assertTrue(all("and started" in x for x in said))
+        main_label, watch_label = line_watchdog.label("main"), line_watchdog.label("watchdog")
+        boots = [c for c in self.calls if c[0] == "bootstrap"]
+        self.assertEqual([Path(c[2]).stem for c in boots], [main_label, watch_label])
+        outs = [c[1].rsplit("/", 1)[1] for c in self.calls if c[0] == "bootout"]
+        self.assertEqual(outs, [watch_label, main_label])               # what was there goes first, the watch first
+        self.assertLess(self.calls.index(["bootout", f"gui/{os.getuid()}/{main_label}"]),
+                        self.calls.index(boots[0]))
+        got = plistlib.loads((self.folder / f"{main_label}.plist").read_bytes())
+        self.assertEqual(got["Label"], main_label)
+        self.assertEqual((self.folder / f"{main_label}.plist").stat().st_mode & 0o777, 0o644)
+        self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".")], [])
+
+    def test_starting_again_waits_for_macos_to_let_go(self):
+        still = {"n": 3}
+
+        def launchctl(args):
+            self.calls.append(args)
+            if args[0] == "print":
+                still["n"] -= 1
+                return still["n"] > 0         # loaded for a moment after bootout
+            return True
+        self.install(launchctl=launchctl)
+        first_boot = next(i for i, c in enumerate(self.calls) if c[0] == "bootstrap")
+        self.assertGreaterEqual(sum(1 for c in self.calls[:first_boot] if c[0] == "print"), 3)
+
+    def test_a_start_that_fails_is_tried_again_then_said_plainly(self):
+        tries = {"n": 0}
+
+        def flaky(args):
+            self.calls.append(args)
+            if args[0] == "bootstrap":
+                tries["n"] += 1
+                return tries["n"] > 2         # the first two fail
+            return args[0] != "print"
+        said = self.install(launchctl=flaky)
+        self.assertIn("and started", said[0])
+        said = self.install(launchctl=lambda args: args[0] == "bootout")
+        self.assertTrue(all("next login" in x for x in said))
+
+    def test_remove_stops_the_watch_first(self):
+        self.install()
+        self.calls.clear()
+        said = main.remove_agents(self.folder, self.launchctl)
+        self.assertEqual([c[1].rsplit("/", 1)[1] for c in self.calls],
+                         [line_watchdog.label("watchdog"), line_watchdog.label("main")])
+        self.assertFalse(any(p.suffix == ".plist" for p in self.folder.iterdir()))
+        self.assertTrue(all("taken out" in s for s in said))
+        self.assertTrue(all("not set up" in s for s in main.remove_agents(self.folder, self.launchctl)))
+
+    def test_nothing_is_set_up_without_its_python(self):
+        said = main.install_agents(self.folder, self.launchctl, str(self.folder / "missing"), sleep=lambda s: None)
+        self.assertIn("install.sh", said[0])
+        self.assertEqual(self.calls, [])
+
+    def test_status_without_anything_set_up(self):
+        self.assertTrue(all("not set to start" in s for s in main.agents_status(self.folder)))
+
+
+# ---- what comes with it ----------------------------------------------------------------------------------
+
+class Shipped(unittest.TestCase):
+    def test_each_script_keeps_its_authors_notice_and_says_how_it_changed(self):
+        for name in ("install.sh", "run.sh", "update.sh"):
+            text = (REPO / name).read_text()
+            self.assertTrue(text.startswith("#!/bin/bash\n"), name)
+            self.assertIn("Copyright (C) 2026 Jared Rhodenizer", text, name)
+            self.assertIn("Changes: Copyright (C) 2026 Project Maintainers", text, name)
+            self.assertRegex(text, r"# Changed \d{4}-\d\d-\d\d: ", name)
+            self.assertIn("set -euo pipefail", text, name)
+            self.assertNotIn("pkill", text, name)                       # nothing is stopped by its name
+            self.assertTrue(os.access(REPO / name, os.X_OK), name)
+
+    def test_packages_come_only_at_their_tested_versions(self):
+        for name in ("install.sh", "update.sh"):
+            text = (REPO / name).read_text()
+            self.assertIn("uv pip sync", text)
+            self.assertIn("--require-hashes requirements.txt", text)
+        install = (REPO / "install.sh").read_text()
+        self.assertRegex(install, r'UV_VERSION="\d+\.\d+\.\d+"')
+        self.assertIn('https://astral.sh/uv/$UV_VERSION/install.sh', install)
+        self.assertNotIn("brew install", install)
+
+    def test_an_update_never_overwrites_a_change_made_here(self):
+        text = (REPO / "update.sh").read_text()
+        self.assertNotIn("reset", text)
+        self.assertIn("--ff-only", text)
+        self.assertIn("git status --porcelain", text)
+        self.assertIn("assistant.line_quiet", text)                    # restarts only when that cuts nothing off
+
+    def test_every_package_it_installs_is_in_the_notices(self):
+        notices = (REPO / "THIRD-PARTY-NOTICES.md").read_text()
+        req = (REPO / "requirements.txt").read_text()
+        for name, marker in re.findall(r"^([A-Za-z0-9_.\-]+)(?:==| @ )[^;\n]*;([^\\\n]*)", req, re.M):
+            if "linux" in marker:
+                continue
+            self.assertIn(f"| {name} |", notices, name)
+        for model in ("Kokoro-82M", "Whisper small.en"):
+            self.assertIn(model, notices)
+        self.assertNotRegex(notices, r"Copyright\s*(\(C\)|©)")
+
+    def test_the_readme_credits_the_original_author_and_the_license(self):
+        readme = (REPO / "README.md").read_text()
+        self.assertIn("Jared Rhodenizer", readme)
+        self.assertIn("GNU Affero General Public License", readme)
+        self.assertIn("THIRD-PARTY-NOTICES.md", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()
