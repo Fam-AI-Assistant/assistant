@@ -60,6 +60,8 @@ SERVERS = {
     # briefing saves a document of the program's own, whose outside parts are marked when it's read.
     "weather": Server("weather", outside=False),
     "briefing": Server("briefing", outside=False, acts="screen"),
+    # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
+    "upkeep": Server("upkeep", outside=False),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }

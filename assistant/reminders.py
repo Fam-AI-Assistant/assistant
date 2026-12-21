@@ -55,7 +55,7 @@ import secrets
 import time
 from datetime import date, datetime, timedelta
 
-from assistant import alerts, household, json_state, messages, packets, private_logs, secret_shapes
+from assistant import alerts, heartbeat, household, json_state, messages, packets, private_logs, secret_shapes
 from assistant.vlog import log
 
 FAMILY, PERSONAL = "family", "personal"
@@ -707,6 +707,7 @@ def tick(now: float | None = None) -> None:
     rest. A list that can't be read stops the pass (json_state.Unreadable)."""
     now = time.time() if now is None else now
     json_state.write(_heartbeat(), {"at": round(now, 1)})
+    heartbeat.beat("reminders", now)
     for rid in [r["id"] for r in everything() if r.get("status") in OPEN]:
         try:
             _one(rid, now)

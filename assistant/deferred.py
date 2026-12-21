@@ -584,12 +584,18 @@ class Runner:
             await self._call(self.tell, line, text)
 
     async def forever(self, stop: asyncio.Event | None = None) -> None:
-        """Runs until `stop` is set. Waits while another runner has the list."""
-        lock = None
+        """Runs until `stop` is set. Waits while another runner has the list.
+        Once it has the list it beats (heartbeat.py) for as long as it runs, a
+        long job included: a job's own time limit (MOST_RUN_S) is what ends
+        one that hangs."""
+        lock = beating = None
+        from assistant import heartbeat
         try:
             while not (stop and stop.is_set()):
                 try:
                     lock = lock or await asyncio.to_thread(_runner_lock)
+                    if lock and beating is None:  # only the runner that has the list counts as running it
+                        beating = asyncio.ensure_future(heartbeat.keep_beating("jobs"))
                     if lock:
                         await self.step()
                 except Exception as e:
@@ -598,6 +604,10 @@ class Runner:
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._wake.wait(), self.every_s)
         finally:
+            if beating:
+                beating.cancel()
+                with contextlib.suppress(BaseException):
+                    await beating
             if lock:
                 lock.close()
 
@@ -785,6 +795,10 @@ class Runner:
         if err:
             what = ("Claude Code isn't signed in, so it couldn't run. Sign in again in Claude Code."
                     if err.get("kind") == "sign-in" else f"It stopped partway ({err.get('kind')}).")
+            if err.get("kind") in ("service", "stopped"):
+                from assistant import vendor_status
+                why = await asyncio.to_thread(vendor_status.explained, f"{err.get('kind')} {err.get('text') or ''}")
+                what += f" {why}" if why else ""
             return {"state": FAILED, "result": said, "error": what}
         why = blocked_reason(said, watch.tools_ok, watch.refused)
         if why:

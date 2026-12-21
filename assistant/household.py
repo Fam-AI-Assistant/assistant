@@ -61,8 +61,9 @@ CEILING = {
     "usage": ONLY_OWNER,
     "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
     "settings": ONLY_OWNER,
+    "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
 }
-ALWAYS_ON = frozenset({"reminders", "weather", "screen"})
+ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
 
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")

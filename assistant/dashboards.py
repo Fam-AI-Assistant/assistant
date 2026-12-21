@@ -39,7 +39,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from assistant import cards, config, dash_markets, dash_news, dash_scores, json_state, private_logs, weather_here
+from assistant import (
+    cards, config, dash_markets, dash_news, dash_scores, heartbeat, json_state, private_logs, weather_here)
 from assistant.vlog import log
 
 PANELS = {"scores": (dash_scores, "teams"), "news": (dash_news, "topics"), "markets": (dash_markets, "tickers")}
@@ -218,6 +219,15 @@ class Runner:
         self._stop.set()
 
     async def run(self) -> None:
+        beating = asyncio.ensure_future(heartbeat.keep_beating("panels"))   # a slow pass isn't a stopped one
+        try:
+            await self._loop()
+        finally:
+            beating.cancel()
+            with contextlib.suppress(BaseException):
+                await beating
+
+    async def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 await asyncio.to_thread(run_due)

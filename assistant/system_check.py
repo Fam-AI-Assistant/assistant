@@ -1,0 +1,233 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Check myself: what's wrong, in plain words, and where to look.
+
+Two ways in:
+  * At the Mac: `python -m assistant.system_check` runs every check and says
+    what needs doing first, then what's fine. The owner's own Claude Code
+    starts here when something breaks.
+  * The owner's own lines get one tool, system_check, with a fixed menu
+    (ITEMS). Nothing in it is ever a path, a command or a name the model
+    makes up, and nothing in it reads anyone's words: no conversation, no
+    Messages, no notes, no log, and none of the status pages' own words.
+    Every answer says how old its reading is.
+
+It only looks. Nothing here restarts, changes or sends anything, except the
+command line's test-alert, which sends one alert through every way that's on
+so the owner can see each one arrive.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import time
+
+from assistant import (
+    alerts, config, credentials, heartbeat, household, line_watchdog, private_logs, signin_expiry, vendor_status)
+
+ITEMS = ("everything", "running", "signin", "services", "disk", "setup", "alerts", "privacy")
+DISK = "/System/Volumes/Data"
+LOW_GB, DANGER_GB = 20.0, 8.0
+KEYS = {"brave-search": "web search", "safe-browsing": "opening web pages"}
+
+
+def _free_gb() -> float | None:
+    for where in (DISK, "/"):
+        try:
+            return shutil.disk_usage(where).free / 1e9
+        except OSError:
+            continue
+    return None
+
+
+# ---- each check: (problems, fine) --------------------------------------------------------------
+
+def running(now: float | None = None) -> tuple[list[str], list[str]]:
+    if heartbeat.state(heartbeat.PROGRAM, now) == heartbeat.NOT_STARTED:
+        return [], ["The assistant hasn't been started on this Mac yet, so there's nothing running to check."]
+    probs = heartbeat.problems(now)
+    if probs and not heartbeat.program_running(now):
+        probs += [s for s in line_watchdog.status_lines(now) if not s.startswith("Nothing wrong")]
+    return probs, ([] if probs else ["Everything that should be running is running."])
+
+
+def signin(now: float | None = None) -> tuple[list[str], list[str]]:
+    why = signin_expiry.problem(now)
+    lines = signin_expiry.status_lines(now)
+    return ([why + ". " + signin_expiry.FIX] if why else []), ([] if why else lines)
+
+
+def services(now: float | None = None) -> tuple[list[str], list[str]]:
+    probs = [p + "; it isn't ours to fix, and it clears by itself" for p in vendor_status.problems(now)]
+    return probs, ([] if probs else vendor_status.status_lines(now))
+
+
+def disk(now: float | None = None) -> tuple[list[str], list[str]]:
+    free = _free_gb()
+    if free is None:
+        return ["the Mac's free space couldn't be read"], []
+    said = f"{free:.0f} gigabytes free (looked at just now)"
+    if free < DANGER_GB:
+        return [f"the Mac is almost out of space, {said}: below {DANGER_GB:.0f} the assistant's records and notes "
+                "stop saving. Clearing old downloads and the Trash is the quickest help"], []
+    if free < LOW_GB:
+        return [f"the Mac is getting low on space, {said}"], []
+    return [], [f"The Mac has {said}."]
+
+
+def setup(now: float | None = None) -> tuple[list[str], list[str]]:
+    cfg = config.load()
+    probs = [f"a setting needs fixing: {p}" for p in cfg.get("problems") or []]
+    house = household.load()
+    if house.problem:
+        probs.append(f"the household file can't be used ({house.problem}), so nobody is treated as the owner until "
+                     "it's mended")
+    if not cfg.get("cli_path") or not os.path.exists(cfg["cli_path"]):
+        probs.append("Claude Code isn't installed where the settings say")
+    notes = cfg.get("agent_dir") or ""
+    if not os.path.isdir(notes):
+        probs.append("the notes folder isn't there")
+    elif not os.path.isfile(os.path.join(notes, "CLAUDE.md")):
+        probs.append("the notes folder has no CLAUDE.md, so the assistant doesn't know who it is")
+    keys = dict(KEYS, **({"google-vision": "checking pictures (with no key and the check on, no pictures show)"}
+                         if cfg.get("picture_check") else {}))
+    for name, what in keys.items():
+        try:
+            if not credentials.get(name):
+                probs.append(f"the key for {what} hasn't been saved")
+        except (OSError, ValueError) as e:
+            probs.append(f"the key for {what} can't be used ({type(e).__name__})")
+    return probs, ([] if probs else ["The settings, the household file, Claude Code, the notes folder and the keys "
+                                     "are all in place."])
+
+
+def reaching(now: float | None = None) -> tuple[list[str], list[str]]:
+    probs = alerts.problems()
+    return probs, ([] if probs else ["Email alerts: " + (alerts.email_problem() or "on") + "."])
+
+
+def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
+    home = private_logs.HOME
+    if not home.exists():
+        return [], ["The assistant's own folder hasn't been made yet."]
+    if not private_logs.is_private(home):
+        return ["the assistant's own folder can be opened by other accounts on this Mac. Running "
+                "python -m assistant.system_check tighten closes it"], []
+    opened = private_logs.open_entries(home)
+    if opened:
+        return [f"{len(opened)} thing{'s' if len(opened) != 1 else ''} inside the assistant's own folder can be "
+                "opened by other accounts on this Mac. Running python -m assistant.system_check tighten closes "
+                "them"], []
+    return [], ["Only this Mac account can open the assistant's own folder."]
+
+
+CHECKS = {"running": running, "signin": signin, "services": services, "disk": disk, "setup": setup,
+          "alerts": reaching, "privacy": privacy}
+
+
+def everything(now: float | None = None) -> tuple[list[str], list[str]]:
+    probs, fine = [], []
+    for name, fn in CHECKS.items():
+        try:
+            p, f = fn(now)
+        except Exception as e:
+            p, f = [f"the {name} check couldn't run ({type(e).__name__})"], []
+        probs += p
+        fine += f
+    return probs, fine
+
+
+def _said(probs: list[str], fine: list[str]) -> str:
+    out = []
+    if probs:
+        out.append("Needs doing:")
+        out += [f"- {p[0].upper()}{p[1:]}{'' if p.endswith('.') else '.'}" for p in probs]
+    if fine:
+        out.append("Fine:" if probs else "All fine:")
+        out += [f"- {f}" for f in fine]
+    return "\n".join(out)
+
+
+def run(item: str = "everything", now: float | None = None) -> str:
+    """One menu item's plain answer. Never raises."""
+    item = str(item or "").strip().lower()
+    if item not in ITEMS:
+        return "The self-check's menu is: " + ", ".join(ITEMS) + ". Nothing else."
+    try:
+        return _said(*(everything(now) if item == "everything" else CHECKS[item](now)))
+    except Exception as e:
+        return f"That check couldn't run just now ({type(e).__name__})."
+
+
+def recap_problems(now: float | None = None) -> list[str]:
+    """The few things the morning recap should mention, in a few words each."""
+    out = list(heartbeat.problems(now))
+    why = signin_expiry.problem(now)
+    if why:
+        out.append(why)
+    out += vendor_status.problems(now)
+    free = _free_gb()
+    if free is not None and free < LOW_GB:
+        out.append(f"the Mac has only {free:.0f} gigabytes free")
+    return out
+
+
+# ---- the tool ---------------------------------------------------------------------------------------
+
+def _reply(text: str) -> dict:
+    return {"content": [{"type": "text", "text": text}]}
+
+
+def tool_answer(line: str | None, given: dict) -> str:
+    from assistant import lockdown
+    if lockdown.refused(line, "mcp__upkeep__system_check"):
+        return "The self-check is only on the owner's own line."
+    return run(str((given or {}).get("item") or "everything"))
+
+
+def servers(line: str | None) -> dict:
+    """This line's tools by their name in lockdown.SERVERS."""
+    if not household.may(line, "upkeep"):
+        return {}
+    import asyncio
+
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+
+    @tool("system_check", "Check whether the assistant itself is working: everything, or one of running (its own "
+          "parts), signin (when the Claude sign-in runs out), services (outages at Anthropic, Google and the rest), "
+          "disk, setup, alerts (whether the owner can be reached) or privacy. It only looks.", {
+              "type": "object", "properties": {"item": {"type": "string", "enum": list(ITEMS)}}})
+    async def check_tool(given):
+        return _reply(await asyncio.to_thread(tool_answer, line, given or {}))
+    return {"upkeep": create_sdk_mcp_server(name="upkeep", version="1.0.0", tools=[check_tool])}
+
+
+# ---- at the Mac ---------------------------------------------------------------------------------------
+
+def main(argv: list[str]) -> int:
+    """python -m assistant.system_check [item] | tighten | test-alert"""
+    if argv == ["tighten"]:
+        n = private_logs.tighten(private_logs.HOME)
+        print(f"Closed {n} thing{'s' if n != 1 else ''} to other accounts on this Mac.")
+        return 0
+    if argv == ["test-alert"]:
+        went = alerts.owner("A test alert", "This is a test of every way the assistant reaches its owner. If you "
+                            "can read it, this way works.")
+        for way, ok in went.items():
+            print(f"{way}: " + ("not on" if ok is None else "sent" if ok else "DIDN'T GO"))
+        return 0
+    item = argv[0] if argv else "everything"
+    if len(argv) > 1 or item not in ITEMS:
+        print("usage: python -m assistant.system_check [" + " | ".join(ITEMS) + "] | tighten | test-alert")
+        return 2
+    try:
+        probs, fine = everything() if item == "everything" else CHECKS[item]()
+    except Exception as e:
+        probs, fine = [f"that check couldn't run ({type(e).__name__})"], []
+    print(_said(probs, fine))
+    return 1 if probs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

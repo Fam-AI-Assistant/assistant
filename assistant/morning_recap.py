@@ -35,8 +35,8 @@ import sys
 import time
 from datetime import date, datetime
 
-from assistant import (alerts, canvas, config, dashboards, deferred, household, job_names, json_state, messages,
-                       morning_briefing, private_logs, reminders, weather_here)
+from assistant import (alerts, canvas, config, dashboards, deferred, heartbeat, household, job_names, json_state,
+                       messages, morning_briefing, private_logs, reminders, weather_here)
 from assistant.vlog import log
 
 TITLE = "Morning recap"
@@ -138,8 +138,14 @@ def gather(now: float | None = None) -> dict:
                 seen.add(r.get("id"))
                 today.append((due_at, datetime.fromtimestamp(due_at).strftime("%-I:%M %p"), str(r.get("text") or "")))
     today = [(clock, words) for _at, clock, words in sorted(today)]
+    try:
+        from assistant import system_check
+        upkeep = system_check.recap_problems(now)
+    except Exception as e:
+        upkeep = []
+        log(f"[morning] the upkeep checks couldn't be read ({type(e).__name__})")
     return {"ended": ended, "running": running, "unread": unread, "security": security, "today": today,
-            "runner": reminders.runner_problem(now)}
+            "runner": reminders.runner_problem(now), "upkeep": upkeep}
 
 
 _NUMS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
@@ -168,6 +174,10 @@ def overview(got: dict, weather: str = "", briefing: str = "") -> str:
         bits.append(f"{_n(len(got['today']), 'reminder', 'reminders')} today, the first at {got['today'][0][0]}.")
     if got["runner"]:
         bits.append("Reminders aren't going out right now: " + got["runner"] + ".")
+    upkeep = [p for p in got.get("upkeep") or [] if p != "the reminder runner has stopped" or not got["runner"]]
+    if upkeep:
+        bits.append("Worth a look: " + "; ".join(upkeep[:3]) + (f", and {len(upkeep) - 3} more" if len(upkeep) > 3
+                                                               else "") + ".")
     if briefing:
         bits.append(briefing)
     return " ".join(b[:1].upper() + b[1:] for b in bits)
@@ -185,6 +195,9 @@ def details(got: dict) -> list[dict]:
     if got["today"]:
         out += [{"type": "heading", "text": "Today's reminders"},
                 {"type": "bullets", "items": [f"{at}: {words}" for at, words in got["today"][:20]]}]
+    if got.get("upkeep"):
+        out += [{"type": "heading", "text": "Worth a look"},
+                {"type": "bullets", "items": [p[:1].upper() + p[1:] + "." for p in got["upkeep"][:10]]}]
     if got["security"] or got["unread"]:
         out.append({"type": "paragraph", "text": f"Waiting for you: {got['security']} security alerts at the Mac, "
                                                  f"{got['unread']} unread messages."})
@@ -249,6 +262,15 @@ class Runner:
         self._stop.set()
 
     async def run(self) -> None:
+        beating = asyncio.ensure_future(heartbeat.keep_beating("recap"))   # a slow pass isn't a stopped one
+        try:
+            await self._loop()
+        finally:
+            beating.cancel()
+            with contextlib.suppress(BaseException):
+                await beating
+
+    async def _loop(self) -> None:
         while not self._stop.is_set():
             try:
                 if await asyncio.to_thread(due):
