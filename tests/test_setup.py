@@ -16,7 +16,7 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 
 from assistant import (
     choices, config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
-    signin_expiry)
+    signin_expiry, web_search)
 
 FAKE_KEY = "test-token-brave-0123456789"       # made up
 
@@ -73,6 +73,10 @@ class Setup(unittest.TestCase):
                          {"Sam Example": hh.OWNER, "Robin Example": hh.KID})
         self.assertEqual(hh.owner().called, ("Sam",))
         self.assertTrue(hh.line(hh.MAC).person is None)                    # the Mac stays nobody's
+        self.assertTrue(hh.may(hh.MAC, "web_search"))                      # on from the start...
+        self.assertTrue(web_search.strict(hh.MAC))                         # ...and filtered for a child
+        self.assertEqual({f for f in hh.CEILING if hh.may(hh.MAC, f)},     # nothing else came with it
+                         {"reminders", "weather", "screen", "web_search"})
         boot = (self.notes / "CLAUDE.md").read_text()
         self.assertIn("You're Juniper", boot)
         self.assertIn("librarian", boot)

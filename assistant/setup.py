@@ -307,7 +307,8 @@ def step_household(p: dict) -> bool:
     raw = _raw_household()
     lines = {lid: d for lid, d in (raw.get("lines") or {}).items()
              if lid == household.MAC or isinstance(d, dict) and d.get("person") in found}
-    lines.setdefault(household.MAC, {"shared": True, "device": "the Mac"})
+    # Web search is on at the Mac from the start, filtered for a child; it finds nothing until both its keys are saved.
+    lines.setdefault(household.MAC, {"shared": True, "device": "the Mac", "on": ["web_search"]})
     data = {"version": household.VERSION, "assistant": p["answers"].get("name") or household.DEFAULT_NAME,
             "kind": kind, "people": found, "lines": lines}
     if isinstance(raw.get("quiet"), dict):
