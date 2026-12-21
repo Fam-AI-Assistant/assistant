@@ -300,6 +300,7 @@ class News(MorningCase):
 
 class Markets(MorningCase):
     def test_before_the_open_an_index_card_is_its_futures(self):
+        NOW = datetime(2031, 3, 4, 7, 5, tzinfo=dash_markets.ET).timestamp()   # the market's morning, wherever this Mac is
         self.settings(follow={"tickers": ["EXMP", "TSTC", "NOPE"]})
         self.fetching()
         self.assertEqual(dashboards.refresh("markets", NOW)["failed"], 0)
@@ -443,11 +444,11 @@ class Briefing(MorningCase):
         self.assertTrue(mine[1]["items"][1].endswith("\u2026"))
 
     def test_the_note_has_to_be_inside_the_notes_folder(self):
-        outside = Path(self.notes).parent / "elsewhere.md"
+        outside = Path(self.notes).parent / f"elsewhere-{os.getpid()}.md"     # two runs at once don't share it
         outside.write_text("- secret\n")
         self.addCleanup(outside.unlink)
         (self.notes / "link.md").symlink_to(outside)
-        for name in ("../elsewhere.md", str(outside), "link.md", ".hidden/x.md", "Priorities.json"):
+        for name in (f"../{outside.name}", str(outside), "link.md", ".hidden/x.md", "Priorities.json"):
             self.settings(morning={"priorities_note": name})
             self.assertIsNone(briefing_status.list_items(), name)
 
