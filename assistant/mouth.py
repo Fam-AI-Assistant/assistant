@@ -23,7 +23,9 @@
 # its way; and it looks for new speakers before each reply.
 # Changed 2026-12-21: it keeps the last thing it said, to say again, and can be
 # muted. The voice's files are checked, and read from this Mac.
-# Changed 2026-12-22: it can say something in another of its voices, for setup.
+# Changed 2026-12-22: it can say something in another of its voices, for setup,
+# and in one of ElevenLabs's before that's switched on. ffmpeg is the one setup
+# brought, never whichever is found on this Mac.
 """The mouth: turns text into speech a sentence at a time and plays it.
 
 The voice is Kokoro, on this Mac. With an ElevenLabs account switched on it's
@@ -141,7 +143,7 @@ def stream_kokoro(text: str, voice: str = ""):
 def _elevenlabs_key() -> str:
     """"" when it isn't switched on and set up, or failed a moment ago."""
     el = CFG["elevenlabs"]
-    if time.monotonic() < _el_resting_until or not (el["enabled"] and el["voice_id"] and shutil.which("ffmpeg")):
+    if time.monotonic() < _el_resting_until or not (el["enabled"] and el["voice_id"] and models.ffmpeg().exists()):
         return ""
     try:
         return credentials.get("elevenlabs")
@@ -150,22 +152,23 @@ def _elevenlabs_key() -> str:
         return ""
 
 
-def _stream_elevenlabs(text: str, key: str, stopped):
+def stream_elevenlabs(text: str, key: str, stopped, voice_id: str = ""):
     """Their sound as it arrives, through ffmpeg, which evens it out.
+    `voice_id`: another one than the settings name.
 
     Learned the expensive way: ask for mp3_44100_128 (raw sound that good needs
-    a dearer plan), the turbo model, stability 0.5 and similarity 0.75. The
+    a dearer plan), the flash model, stability 0.5 and similarity 0.75. The
     multilingual model for English, or any style above 0, sounds slow and dull."""
     import httpx
     el = CFG["elevenlabs"]
     ffmpeg = subprocess.Popen(
-        ["ffmpeg", "-loglevel", "quiet", "-i", "pipe:0", "-af", el["master"], "-f", "s16le", "-ar", str(EL_RATE),
+        [str(models.ffmpeg()), "-loglevel", "quiet", "-i", "pipe:0", "-af", el["master"], "-f", "s16le", "-ar", str(EL_RATE),
          "-ac", "1", "pipe:1"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     failed = []
 
     def feed():
         try:
-            with httpx.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{el['voice_id']}/stream",
+            with httpx.stream("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id or el['voice_id']}/stream",
                               params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": key},
                               json={"text": text, "model_id": el["model"],
                                     "voice_settings": {"stability": 0.5, "similarity_boost": 0.75}},
@@ -220,7 +223,7 @@ def synth_stream(text: str, stopped=lambda: False):
     key = _elevenlabs_key()
     if key:
         try:
-            for pcm in _stream_elevenlabs(text, key, stopped):
+            for pcm in stream_elevenlabs(text, key, stopped):
                 yield EL_RATE, pcm
             return
         except Exception as e:

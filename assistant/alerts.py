@@ -39,6 +39,7 @@ import ssl
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
@@ -52,6 +53,32 @@ SECRET = "alert-email"
 TITLE_MAX, TEXT_MAX = 80, 1500
 _ADDRESS = re.compile(r"[A-Za-z0-9._%+-]{1,64}@(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}")
 _SERVER = re.compile(r"(?:[A-Za-z0-9-]{1,63}\.){1,8}[A-Za-z]{2,24}")
+NOT_ARRIVED = "nobody has said the test email arrived yet"
+
+
+@dataclass(frozen=True)
+class Provider:
+    """A mail service: its outgoing server, and how to get a password from it
+    that's only for this."""
+    name: str
+    domains: tuple[str, ...]
+    server: str
+    port: int
+    how: str
+
+
+PROVIDERS = (
+    Provider("Gmail", ("gmail.com", "googlemail.com"), "smtp.gmail.com", 587,
+             "at myaccount.google.com/apppasswords (2-Step Verification has to be on for that account first)"),
+    Provider("iCloud", ("icloud.com", "me.com", "mac.com"), "smtp.mail.me.com", 587,
+             "at account.apple.com, under Sign-In and Security, App-Specific Passwords"),
+    Provider("Yahoo", ("yahoo.com", "ymail.com", "rocketmail.com"), "smtp.mail.yahoo.com", 465,
+             "in your Yahoo account's Security page, App passwords"),
+    Provider("AOL", ("aol.com",), "smtp.aol.com", 465, "in your AOL account's Security page, App passwords"),
+    Provider("Fastmail", ("fastmail.com", "fastmail.fm"), "smtp.fastmail.com", 465,
+             "in Fastmail's settings, Privacy & Security, App passwords"))
+# Microsoft's own addresses no longer let any program sign in with a password.
+NO_PASSWORDS = ("outlook.com", "hotmail.com", "live.com", "msn.com")
 _NOTIFY = ('on run argv\n'
            'display notification (item 2 of argv) with title (item 1 of argv)\n'
            'end run')
@@ -126,6 +153,22 @@ def _fingerprint(s: dict) -> str:
     return hashlib.sha256(f"{s['address'].lower()}|{s['server'].lower()}|{s['port']}|{s['user']}".encode()).hexdigest()[:16]
 
 
+def domain(address: str) -> str:
+    return address.rpartition("@")[2].lower()
+
+
+def provider(address: str) -> Provider | None:
+    return next((p for p in PROVIDERS if domain(address) in p.domains), None)
+
+
+def is_address(typed: str) -> bool:
+    return bool(_ADDRESS.fullmatch(typed))
+
+
+def is_server(typed: str) -> bool:
+    return bool(_SERVER.fullmatch(typed))
+
+
 def _state_file():
     return private_logs.HOME / "alerts" / "email.json"
 
@@ -144,7 +187,7 @@ def email_problem() -> str:
         return f"the email alert sign-in can't be used ({type(e).__name__})"
     got = json_state.read(_state_file(), {})
     if not isinstance(got, dict) or got.get("confirmed_for") != _fingerprint(s):
-        return "nobody has said the test email arrived yet"
+        return NOT_ARRIVED
     return ""
 
 
@@ -152,33 +195,40 @@ def email_ready() -> bool:
     return not email_problem()
 
 
+_WENT_WRONG = (OSError, smtplib.SMTPException, ssl.SSLError, ValueError, PermissionError)
+
+
+def _send(s: dict, password: str, subject: str, body: str) -> None:
+    """Sends from the owner's own account to itself, or raises. Encrypted from
+    the start on port 465, or switched to it before signing in on any other
+    port; a server whose certificate doesn't check out is never signed in to."""
+    msg = EmailMessage()
+    msg["From"] = msg["To"] = s["address"]
+    msg["Subject"] = _one_line(subject, 120)
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain(s["address"]))
+    msg.set_content(str(body or "").strip()[:TEXT_MAX] + "\n")
+    tls = ssl.create_default_context()
+    if s["port"] == 465:
+        box = smtplib.SMTP_SSL(s["server"], s["port"], timeout=EMAIL_WAIT_S, context=tls)
+    else:
+        box = smtplib.SMTP(s["server"], s["port"], timeout=EMAIL_WAIT_S)
+    with box:
+        if s["port"] != 465:
+            box.starttls(context=tls)
+        box.login(s["user"] or s["address"], password)
+        box.send_message(msg)
+
+
 def _send_email(subject: str, body: str) -> bool:
-    """Sends from the owner's own account to itself. Encrypted from the start
-    on port 465, or switched to it before signing in on any other port; a
-    server whose certificate doesn't check out is never signed in to."""
     s = _email_settings()
     try:
         password = credentials.get(SECRET)
         if not password or not _ADDRESS.fullmatch(s["address"]) or not _SERVER.fullmatch(s["server"]):
             return False
-        msg = EmailMessage()
-        msg["From"] = msg["To"] = s["address"]
-        msg["Subject"] = _one_line(subject, 120)
-        msg["Date"] = formatdate(localtime=True)
-        msg["Message-ID"] = make_msgid(domain=s["address"].rsplit("@", 1)[1])
-        msg.set_content(str(body or "").strip()[:TEXT_MAX] + "\n")
-        tls = ssl.create_default_context()
-        if s["port"] == 465:
-            box = smtplib.SMTP_SSL(s["server"], s["port"], timeout=EMAIL_WAIT_S, context=tls)
-        else:
-            box = smtplib.SMTP(s["server"], s["port"], timeout=EMAIL_WAIT_S)
-        with box:
-            if s["port"] != 465:
-                box.starttls(context=tls)
-            box.login(s["user"] or s["address"], password)
-            box.send_message(msg)
+        _send(s, password, subject, body)
         return True
-    except (OSError, smtplib.SMTPException, ssl.SSLError, ValueError, PermissionError) as e:
+    except _WENT_WRONG as e:
         log(f"[alerts] an email alert didn't go ({type(e).__name__})")
         return False
 
@@ -188,18 +238,51 @@ def email_owner(subject: str, body: str) -> bool:
     return email_ready() and _send_email(subject, body)
 
 
-def send_test_email() -> str:
-    """Setup's test, and the owner's own: sends one and says what to do next."""
-    s = _email_settings()
-    why = email_problem()
-    if why and why != "nobody has said the test email arrived yet":
-        return f"Not sent: {why}."
+def _the_test() -> tuple[str, str]:
     name = household.assistant_name()
-    if not _send_email(f"{name}: a test email",
-                       f"This is a test from {name}, your assistant. If you're reading it, email alerts reach you. "
-                       "Tell it the test email arrived."):
+    return (f"{name}: a test email", f"This is a test from {name}, your assistant. If you're reading it, email alerts "
+                                     "reach you. Say so in setup, where it asks whether this arrived.")
+
+
+def _tested(s: dict) -> None:
+    """A test has gone to these settings. Whether it arrives is a new question,
+    even if an earlier one did."""
+    json_state.write(_state_file(), {"tested_for": _fingerprint(s), "tested_at": round(time.time())})
+
+
+def tested() -> bool:
+    """Whether a test email has gone to the settings as they are now."""
+    return _state().get("tested_for") == _fingerprint(_email_settings())
+
+
+def try_email(s: dict, password: str) -> str:
+    """Setup's test, before anything is saved: sends one with these settings.
+    "" once it's gone, or why it didn't, in words for the owner."""
+    try:
+        _send(s, password, *_the_test())
+    except smtplib.SMTPAuthenticationError:
+        return ("The mail service turned the sign-in down. It wants an app password (one made just for this), not the "
+                "password you read your mail with.")
+    except ssl.SSLError:
+        return "The mail server couldn't be reached safely, so nothing was sent and no password was given to it."
+    except (smtplib.SMTPServerDisconnected, smtplib.SMTPConnectError):
+        return "The mail server hung up. Check its name and its port."
+    except (smtplib.SMTPException, ValueError) as e:
+        return f"The mail service wouldn't send it ({type(e).__name__})."
+    except OSError:
+        return "The mail server couldn't be reached. Check its name, its port, and this Mac's connection."
+    _tested(s)
+    return ""
+
+
+def send_test_email() -> str:
+    """The owner's own test, of the settings that are saved: sends one and says what to do next."""
+    why = email_problem()
+    if why and why != NOT_ARRIVED:
+        return f"Not sent: {why}."
+    if not _send_email(*_the_test()):
         return "The test email didn't go. Check the address, the mail server and the sign-in, then try again."
-    json_state.write(_state_file(), {**_state(), "tested_for": _fingerprint(s), "tested_at": round(time.time())})
+    _tested(_email_settings())
     return "Sent. Once it's arrived, say so, and email alerts are on."
 
 

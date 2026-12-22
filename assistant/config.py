@@ -101,13 +101,14 @@ DEFAULTS = {
     "voice": "bm_lewis",
     "speed": 1.0,
     # A better voice from ElevenLabs, on your own paid account: the words it
-    # speaks go to them. Its key is the saved secret "elevenlabs". If it fails,
-    # the voice on this Mac takes over.
+    # speaks go to them. Its key is the saved secret "elevenlabs", and setup
+    # brings ffmpeg, which it needs (models.py). If it fails, the voice on this
+    # Mac takes over.
     "elevenlabs": {
         "enabled": False,
         "voice_id": "",
         "voice_note": "",                     # for you: an id means nothing six months on
-        "model": "eleven_turbo_v2_5",
+        "model": "eleven_flash_v2_5",
         # Their samples are polished and the raw sound isn't. This brings it
         # closer: a little presence and chest, evened out, never clipping.
         # atempo is the pace.

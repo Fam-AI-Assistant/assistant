@@ -37,9 +37,16 @@ shows nothing.
 - Asking it out loud whether it's working, saying yes to a paid search, and
   letting background jobs read the Mac's files.
 
-**Built, but setup can't switch them on yet:** the weather, the morning recap
-(a short summary sent on its own each morning), alerts by email, and which
-teams and stocks the briefing follows. See "Not in setup yet" below.
+**Only if you turn them on in setup:**
+
+- The weather, for the town you name (never your address).
+- The teams, news and stocks you pick, for the cards and the morning briefing.
+- Alerts by email, from your own mail account to yourself. Setup sends you a
+  test first, and they're on once you say it arrived.
+- A morning recap: a few sentences at the time you pick, on the Mac if you
+  opened the briefing there, by email if that's on, or both.
+- A premium voice from ElevenLabs, on your own account with them. What it says
+  goes to them to be spoken.
 
 **Not here yet:** the iPhone app, the smart home, pictures,
 and personal reminders. Nobody has a private line of their own, the owner
@@ -173,6 +180,7 @@ beside the orb.
 | Name | What your assistant is called |
 | Personality | How it talks: warm, butler, cheerful, calm, businesslike, each with an example you can hear, or a sentence of your own |
 | Voice | One of three, each of which you can hear first |
+| Premium voice | A voice from ElevenLabs instead, if you want one: your key, then the voices in your account, each of which you can hear. No keeps the one above |
 | Household | Just you, or you and others. You're the owner. In this build the others get only what the Mac gets |
 | Quiet hours | When no background job starts and it brings nothing up by itself: 9:30 PM to 7 AM, other times, or none |
 | Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another), and Obsidian to read it in |
@@ -180,6 +188,10 @@ beside the orb.
 | The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. An item stays as it is, which is closed, until you pick something else |
 | Mail and calendar | Only if you opened them in the step before: how to connect them, and a check that it worked |
 | Choices | Clean language, asking before acting, open mic, how it treats what it reads, and whether the Mac shows how full your plan is |
+| Weather | Your town or its postal code, and Fahrenheit or Celsius. None is fine |
+| What to follow | Teams, news topics and stocks |
+| Alert email | Your email address and an app password made just for this, then a test email that you say arrived |
+| Morning recap | Whether you want one, when, and how. It's asked only when there's a way for one to reach you: the morning briefing opened at the Mac, or alert email that works |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 
 In setup's window you can also **say** your answer for the name, how it talks
@@ -292,7 +304,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
+| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
@@ -307,25 +319,6 @@ Mac until you answer that step again, so setup asks it right after.
 Every other rule is written down in `RECOMMENDATIONS.md`, with why we
 recommend it and what turning it off risks. Your own Claude Code can change
 any of them: it's your code.
-
-## Not in setup yet
-
-- **Teams, stocks and news for the briefing:** the first line here finds a
-  team's id, and the rest say what to follow (a comma between several):
-
-      .venv/bin/python -m assistant.dashboards find nfl bears
-      .venv/bin/python -m assistant.dashboards follow teams nfl:3
-      .venv/bin/python -m assistant.dashboards follow tickers AAPL,MSFT
-      .venv/bin/python -m assistant.dashboards follow topics top,tech
-
-- **The weather and the morning recap:** open Claude Code in the
-  `assistant-app` folder and ask it, for example, "Set the weather in this assistant's
-  settings to my town, using the change function in `assistant/config.py`" or
-  "Turn on the morning recap in the settings, the same way." The recap shows
-  up at the Mac only if you've opened the morning briefing there.
-- **Alerts by email:** leave these until setup asks for them. There's no safe
-  way to type in the email password yet. Until then the self-check says email
-  alerts aren't set up, and alerts show only on the Mac.
 
 ## If something isn't working
 
@@ -346,6 +339,8 @@ if you left them out on purpose.
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
 | Web search finds nothing | Both keys have to be saved: `./setup.sh open keys` |
 | It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
+| The test email doesn't arrive | Look in Junk. Then `./setup.sh open alert email`, which can send another or change the address |
+| It's back to its first voice | ElevenLabs couldn't be reached, or this month's allowance there is used up. It tries again by itself |
 | It doesn't talk | It may be muted: press Unmute on the orb, or `.venv/bin/python -m assistant.orb_controls unmute` |
 | The orb is gone | It was quit. Open it from the Applications folder in your home folder |
 | The orb says the assistant isn't running | Run `.venv/bin/python -m assistant.main agents install` |
@@ -372,7 +367,14 @@ if setup brought it: it's an app of its own, in the Applications folder.
 ## What it keeps, and where
 
 Your voice is turned into words on the Mac, and its own voice is made there
-too. The words themselves go to Claude, under your own account.
+too, unless you turned on the premium one: then whatever it says out loud goes
+to ElevenLabs, under your own account there. The words themselves go to Claude,
+under your own account.
+
+The weather services are told only where the middle of your town is. The scores,
+news and stock prices come from public sites, which see which teams and
+stocks are asked for, and are told nothing about you. Alert emails go through your own mail
+service, and nothing here reads your mail for them.
 
 Everything it keeps about you is in `~/.assistant`, which only your Mac account can
 open: settings, who's in the household, saved keys, and each line's

@@ -56,6 +56,16 @@ def say(text: str = "") -> None:
                         break_on_hyphens=False))
 
 
+def _numbered(p: setup_engine.Pick) -> bool:
+    """One of a long list, which its number picks too."""
+    return bool(p.also) and p.also[0].isdecimal()
+
+
+def _listed(q: setup_engine.Question) -> bool:
+    """Whether the answers go on lines of their own."""
+    return any(p.says or _numbered(p) for p in q.picks)
+
+
 def _show(q: setup_engine.Question) -> None:
     """What there is to read before answering."""
     for text in q.about:
@@ -64,11 +74,12 @@ def _show(q: setup_engine.Question) -> None:
         print(f"\n{q.title}")
         for label, text in q.card:
             print(textwrap.fill(f"{label}: {text}", WIDE, initial_indent="  ", subsequent_indent="    "))
-    if any(p.says for p in q.picks):
+    if _listed(q):
         print("")
         for p in q.picks:
-            print(textwrap.fill(p.says, WIDE, initial_indent=f"  {p.words()[0]:<14}", subsequent_indent=" " * 16)
-                  if p.says else f"  {p.words()[0]}")
+            word = (f"{p.also[0]:>2}. " if _numbered(p) else "") + p.words()[0]
+            print(textwrap.fill(p.says, WIDE, initial_indent=f"  {word:<14}" + ("  " if len(word) > 13 else ""),
+                                subsequent_indent=" " * 16) if p.says else f"  {word}")
 
 
 def _prompt(q: setup_engine.Question) -> str:
@@ -81,7 +92,7 @@ def _prompt(q: setup_engine.Question) -> str:
         return f'{q.ask} Type "{words[0]}" (Ctrl-C stops, and nothing is changed):'
     if q.keep_says and words:
         return f"{q.ask} ({' / '.join(words)}; Return {q.keep_says})"
-    if words and not any(p["says"] for p in shown["picks"]):
+    if words and not _listed(q):
         return f"{q.ask} ({' or '.join(words)})" + (f" [{shown['keep']}]" if shown["keep"] else "")
     return q.ask + (f" [{shown['keep']}]" if shown["keep"] else "")
 

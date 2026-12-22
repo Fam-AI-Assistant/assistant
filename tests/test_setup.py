@@ -113,9 +113,11 @@ class Typed(unittest.TestCase):
     ANSWERS = {
         "talk key": ["right_option", "no"], "this Mac": ["no"], "name": ["Juniper"],
         "personality": ["own", "Calm and brief, like a librarian who likes jokes."], "voice": [""],
+        "premium voice": [""],
         "household": ["household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no"],
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
-        "choices": [""] * len(choices.CHOICES), "start": ["yes"]}
+        "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
+        "morning recap": [], "start": ["yes"]}      # it isn't asked while there's no way for one to reach them
     HOUSEHOLD = flat(*ANSWERS.values())
 
     def but(self, **other):
@@ -199,8 +201,8 @@ class Setup(Typed):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(flat(["", "", ""], ["", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
-                                      [""] * len(choices.CHOICES), ["no"]),
+        code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
+                                      [""] * len(choices.CHOICES), [""] * 5, ["no"]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])

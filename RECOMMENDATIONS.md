@@ -23,6 +23,9 @@ hiding what they're doing; at the Mac nothing has a shell that could try.)
 | Outside text is data | the same | On |
 | After outside text, acting needs fresh words (your own, asking for it) | the same | On |
 | Plan usage at the Mac: how full your Claude plan is, on the screen and said when asked | the same | Off |
+| Premium voice: what it says out loud goes to ElevenLabs to be spoken | `./setup.sh open premium voice` | Off: the voice made on the Mac |
+| Alert email: how it reaches you away from the Mac | `./setup.sh open alert email` | On, with an app password made just for it |
+| Morning recap | `./setup.sh open morning recap` | Your pick |
 
 `./setup.sh open` changes one of them by itself, and `./setup.sh again` goes
 through all of setup. Each one shows what it does, what
@@ -139,6 +142,16 @@ Without it, one edited file could give a child's line your mail.
 you open there is a grant on that line, never "your" line, so the household's
 walls keep working for everyone else at the Mac. Your Claude account's other
 connectors stay closed there.
+
+**The weather gets a town, never an address** (`place_lookup.py`,
+`weather_here.py`). Setup turns a street address down, and what's kept and sent
+is rounded to about half a mile. Without it, outside services learn where you
+live.
+
+**An alert email is only ever from you to you** (`alerts.py`). It goes from your
+own account to the same address, over an encrypted connection or not at all, and
+it's on only after a test you said arrived. Without it, an alert could go to
+somebody else, or nowhere, and nobody would know.
 
 **One way to remind anyone** (`reminders.py`). Every reminder goes through
 one runner that checks it went out. Gentle unless asked: once, and once more

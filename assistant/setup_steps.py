@@ -16,6 +16,9 @@
   personality   how it talks: one of a few starting styles, each with what it
                 might say, or their own words
   voice         one of three, each of which can be heard first (voice_samples.py)
+  premium voice, and after the choices: weather, what to follow, alert email,
+  morning recap
+                the extras, each off until it's asked for (setup_extras.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
                 child or a guest). Nobody is the owner but the person setting
@@ -59,9 +62,10 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, config, connections, credentials, household, install_steps, mac_use, obsidian, orb_build,
-    permissions, private_logs, setup_record, signin_expiry, voice_samples, what_they_have)
+    permissions, private_logs, setup_extras, setup_record, signin_expiry, voice_samples, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
+from assistant.setup_extras import a_time as _a_time, clock_words as _clock_words, saved as _saved
 
 # The plain-words notice. A plain-words summary only: the LICENSE file governs,
 # and this adds no terms to it. NOTICE_DATE changes whenever the words do, so
@@ -106,7 +110,7 @@ conversation can find things.)
 """
 # The settings the program reads only when it starts, so changing one of these
 # by itself takes a restart (take_hold).
-AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice")
+AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice", "elevenlabs")
 
 
 # ---- the steps -----------------------------------------------------------------------------
@@ -335,25 +339,6 @@ def _voice(s: Session, part: str) -> Asking:
 USUAL = ("21:30", "07:00")
 
 
-def _clock_words(at: str) -> str:
-    hour, minute = map(int, at.split(":"))
-    return f"{hour % 12 or 12}:{minute:02} {'AM' if hour < 12 else 'PM'}"
-
-
-def _a_time(typed: str) -> str | None:
-    """"9:30 pm", "9pm", "21:30" or "07:00", as "21:30". One that could be
-    morning or evening, like 9:30, doesn't fit."""
-    got = re.fullmatch(r"(\d{1,2})(?::(\d\d))?\s*(?:([ap])\.?m\.?)?", " ".join(typed.lower().split()))
-    if not got or not (got.group(2) or got.group(3)):
-        return None
-    hour, minute, half = int(got.group(1)), int(got.group(2) or 0), got.group(3)
-    if not half and 1 <= hour <= 12 and not got.group(1).startswith("0"):
-        return None
-    if minute > 59 or not (1 <= hour <= 12 if half else hour <= 23):
-        return None
-    return f"{hour % 12 + (12 if half == 'p' else 0) if half else hour:02}:{minute:02}"
-
-
 def _hours_now() -> tuple[str, str] | None:
     hours = household.load().quiet
     return tuple(f"{t.hour:02}:{t.minute:02}" for t in hours) if hours else None
@@ -525,13 +510,6 @@ def _open_in_obsidian(s: Session, folder: Path):
           f"Whenever you like: in Obsidian, \"Open folder as vault\", then {_short(str(folder))}.")
 
 
-def _saved(name: str) -> bool:
-    try:
-        return bool(credentials.get(name))
-    except (OSError, ValueError):
-        return False
-
-
 def _keys(s: Session, part: str) -> Asking:
     if not part:
         s.say("Three optional keys, each from your own account with that service. Paste one when asked (it won't show "
@@ -546,8 +524,7 @@ def _keys(s: Session, part: str) -> Asking:
             f"keys.{key.secret}", "Paste it, or press Return:", HIDDEN, keep="",
             keep_says="keeps the one that's saved" if there else "skips it",
             about=(f"For {key.what}: your {key.called}." + (" One is saved already; Return keeps it." if there else ""),),
-            fits=lambda typed: typed if re.fullmatch(r"[\x21-\x7e]{10,300}", typed) else None,
-            no="That doesn't look like a key (no spaces, 10 to 300 letters and digits). Try again, or press Return.")
+            **setup_extras.A_KEY)
         if value:
             credentials.put(key.secret, value)
             s.kept += 1
@@ -647,13 +624,14 @@ def _talk_key(s: Session, part: str) -> Asking:
 def _the_mac(s: Session, part: str) -> Asking:
     def opened() -> list[str]:
         return [household.mac_level(what) for what in connections.NAMES]
-    before = opened()
+    before, ways = opened(), setup_extras.recap_ways()
     if not household.mac_answered():          # an old answer that no longer stands: all of it is asked
         s.all_of_it()
     if not (yield from mac_use.questions(s.say, part)):
         return False
     if opened() != before:
         s.undo("mail and calendar")           # so whether they're connected is looked at again
+    setup_extras.ask_the_recap_again(s, ways)
     return True
 
 
@@ -759,6 +737,7 @@ STEPS = (
     Step("name", _name, lambda _: household.assistant_name(), owner_only=False, waits=False),
     Step("personality", _personality, _style_now, owner_only=False),
     Step("voice", _voice, _voice_now, owner_only=False),
+    Step("premium voice", setup_extras.premium, setup_extras.premium_now),
     Step("household", _household, _who_now, waits=False),
     Step("quiet hours", _quiet, _hours_words),
     Step("memory", _memory, lambda _: _short(config.load()["agent_dir"]), waits=False),
@@ -766,6 +745,10 @@ STEPS = (
     Step("the Mac", _the_mac, parts=tuple(_mac_part(what) for what in household.AT_THE_MAC)),
     Step("mail and calendar", _mail_and_calendar),
     Step("choices", _choices, parts=tuple(_choice_part(c) for c in choices.CHOICES)),
+    Step("weather", setup_extras.weather, setup_extras.weather_now),
+    Step("what to follow", setup_extras.follow, setup_extras.follow_now, parts=setup_extras.FOLLOWED),
+    Step("alert email", setup_extras.email, setup_extras.email_now),
+    Step("morning recap", setup_extras.recap, setup_extras.recap_now),
     Step("start", _start, _start_now),
 )
 

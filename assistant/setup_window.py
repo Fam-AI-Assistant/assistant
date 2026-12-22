@@ -122,13 +122,14 @@ def _for_the_assistant(view: str, step: str, q: setup_engine.Question | None) ->
     if q is None:
         return out
     if q.kind == setup_engine.HIDDEN:
-        return {**out, "ask": "One of the optional keys, for web search, for checking web pages or for checking "
-                              "pictures. It's typed where nobody sees it. Skipping it is fine."}
+        what = ("One of the optional keys, for web search, for checking web pages or for checking pictures."
+                if q.key.startswith("keys.") else "A password or key for the optional thing this step is about.")
+        return {**out, "ask": what + " It's typed where nobody sees it. Skipping it is fine."}
 
     def clean(text: str) -> str:
         return canvas.clean(text, 1200)
     return {**out, "ask": clean(q.ask), "about": [clean(t) for t in q.about if not isinstance(t, setup_engine.Now)], "title": clean(q.title),
-            "card": [[label, clean(text)] for label, text in q.card],
+            "card": [[label, clean(text)] for label, text in q.card if not isinstance(text, setup_engine.Now)],
             "picks": [{"word": p.words()[0], "says": clean(p.says)} for p in q.picks
                       if not isinstance(p.says, setup_engine.Now)]}
 

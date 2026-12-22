@@ -469,7 +469,7 @@ class ASample(unittest.TestCase):
         import numpy as np
         wrote = []
         with mock.patch.object(orb_controls, "was_muted", return_value=False), \
-                mock.patch.object(mouth, "stream_kokoro", return_value=[np.ones(voice_samples.BLOCK * 5, np.int16)]) as made, \
+                mock.patch.object(mouth, "stream_kokoro", return_value=[np.ones(mouth.KOKORO_RATE // 10 * 5, np.int16)]) as made, \
                 mock.patch.object(voice_samples.sd, "OutputStream"), mock.patch.object(voice_samples.audio_guard, "restart"), \
                 mock.patch.object(voice_samples.audio_guard, "write", side_effect=lambda out, pcm, start: wrote.append(len(pcm))):
             voice_samples.play("af_heart", "Hello.")

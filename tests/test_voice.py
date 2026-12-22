@@ -570,14 +570,13 @@ class Voices(unittest.TestCase):
             (Path(d) / "ffmpeg").chmod(0o755)
             reply = mock.MagicMock()
             reply.__enter__.return_value.iter_bytes.return_value = iter(chunks)
-            real = subprocess.Popen
             with mock.patch("httpx.stream", return_value=reply) as sent, mock.patch.object(mouth, "EL_WAIT_S", 0.3), \
-                    mock.patch.object(mouth.subprocess, "Popen",
-                                      side_effect=lambda a, **k: real([f"{d}/{a[0]}", *a[1:]], **k)):
+                    mock.patch.object(mouth.models, "ffmpeg", return_value=Path(d) / "ffmpeg"):
                 try:
-                    return b"".join(p.tobytes() for p in mouth._stream_elevenlabs("hi", "made-up", stopped))
+                    return b"".join(p.tobytes() for p in mouth.stream_elevenlabs("hi", "made-up", stopped, "another"))
                 finally:
                     self.assertEqual(sent.call_args[1]["headers"], {"xi-api-key": "made-up"})
+                    self.assertIn("/another/stream", sent.call_args[0][1])
 
     def test_their_sound_through_ffmpeg(self):
         self.assertEqual(self.elevenlabs("exec cat"), b"abcdef")       # whole samples only
@@ -599,11 +598,11 @@ class Voices(unittest.TestCase):
             yield
         self.assertEqual([self.say(theirs=bad)[1], self.say(theirs=bad)[1]], [1, 0])
 
-    def say(self, text="Hello.", on=True, theirs=None):
+    def say(self, text="Hello.", on=True, theirs=None, ffmpeg=True):
         el = {**config.DEFAULTS["elevenlabs"], "enabled": on, "voice_id": "abc"}
         with mock.patch.dict(config.CFG, elevenlabs=el), mock.patch.object(mouth, "stream_kokoro") as here, \
-                mock.patch.object(mouth, "_stream_elevenlabs", side_effect=theirs) as there, \
-                mock.patch.object(mouth.shutil, "which", return_value="/usr/bin/true"):
+                mock.patch.object(mouth, "stream_elevenlabs", side_effect=theirs) as there, \
+                mock.patch.object(mouth.models, "ffmpeg", return_value=Path("/usr/bin/true" if ffmpeg else "/none")):
             here.side_effect = lambda t: iter([np.ones(1, np.int16)])
             return [r for r, _ in mouth.synth_stream(text)], there.call_count
 
@@ -619,6 +618,7 @@ class Voices(unittest.TestCase):
         self.addCleanup(credentials.forget, "elevenlabs")
         self.assertEqual(self.say(theirs=good), ([44100], 1))
         self.assertEqual(self.say(theirs=good, on=False), ([24000], 0))
+        self.assertEqual(self.say(theirs=good, ffmpeg=False), ([24000], 0))
         self.assertEqual(self.say("...", theirs=good), ([], 0))
         private_logs.write_bytes(config.HOME / "secrets" / "elevenlabs", b"\xff\xfe")
         self.assertEqual(self.say(theirs=good), ([24000], 0))

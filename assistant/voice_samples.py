@@ -21,8 +21,6 @@ import sounddevice as sd
 from assistant import audio_guard, models, mouth, orb_controls, permissions, setup_engine
 from assistant.downloads import Failed
 
-BLOCK = mouth.KOKORO_RATE // 10
-
 
 @dataclass(frozen=True)
 class Voice:
@@ -35,6 +33,7 @@ class Voice:
 VOICES = (Voice("bm_lewis", "Lewis", "A man's voice, British, low and unhurried. It's the one it starts with.", ("british",)),
           Voice("af_heart", "Heart", "A woman's voice, American, warm and clear.", ("woman",)),
           Voice("am_michael", "Michael", "A man's voice, American, easygoing.", ("american man",)))
+NO_SPEAKER = "No speaker could be opened. Look at System Settings, Sound, Output."
 MUTED = "The orb is muted, so nothing plays. Press Unmute on it, then Listen again."
 
 
@@ -48,19 +47,20 @@ def _sound(voice: str, text: str) -> np.ndarray:
     return np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
 
 
-def _to_the_speaker(pcm: np.ndarray, stopped: Callable[[], bool]) -> None:
+def to_the_speaker(pcm: np.ndarray, stopped: Callable[[], bool], rate: int = mouth.KOKORO_RATE) -> None:
+    block = rate // 10
     with audio_guard.LOCK:
         audio_guard.restart()                 # the speakers may have changed since the last one
         start = audio_guard.starts
-        out = sd.OutputStream(samplerate=mouth.KOKORO_RATE, channels=1, dtype="int16")
+        out = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
         out.start()
     try:
-        for i in range(0, len(pcm), BLOCK):
+        for i in range(0, len(pcm), block):
             if stopped():
                 return
             permissions.playing()             # so an open microphone doesn't take it for somebody talking
-            audio_guard.write(out, pcm[i:i + BLOCK], start)
-        audio_guard.write(out, np.zeros(3 * BLOCK, dtype=np.int16), start)      # the last word, out of its buffer
+            audio_guard.write(out, pcm[i:i + block], start)
+        audio_guard.write(out, np.zeros(3 * block, dtype=np.int16), start)      # the last word, out of its buffer
     finally:
         with audio_guard.LOCK:
             out.close(ignore_errors=True)
@@ -74,11 +74,11 @@ def play(voice: str, text: str, stopped: Callable[[], bool] = lambda: False) -> 
     try:
         pcm = _sound(voice, text)
         if len(pcm) and not stopped():
-            _to_the_speaker(pcm, stopped)
+            to_the_speaker(pcm, stopped)
     except Failed as e:
         raise setup_engine.Problem(f"That voice isn't here yet: {e}.") from None
     except (sd.PortAudioError, audio_guard.Gone):
-        raise setup_engine.Problem("No speaker could be opened. Look at System Settings, Sound, Output.") from None
+        raise setup_engine.Problem(NO_SPEAKER) from None
 
 
 class Playing:

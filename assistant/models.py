@@ -11,12 +11,19 @@ unless the settings name one that isn't here.
 Moving one to a newer version is a release step: the new version's id and
 checksums here, then hear it talk and talk to it.
 
+With an ElevenLabs voice switched on there's one thing more: ffmpeg, the
+program that turns what they send into sound. It isn't part of the assistant or
+packed with it. It comes ready-made from the imageio project's own package,
+checked the same way, and only once the owner has said yes to that voice.
+
     python -m assistant.models      brings down the ones the settings name and the voices setup offers, and checks them
 """
 from __future__ import annotations
 
+import os
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 from assistant import config, downloads, private_logs
@@ -82,6 +89,15 @@ VOICES = {
 }
 
 
+# From pypi.org/project/imageio-ffmpeg: the package for Apple silicon, and the one file wanted out of it.
+FFMPEG_VERSION = "9.0"
+FFMPEG_FROM = ("https://files.pythonhosted.org/packages/dc/4d/6dd3d55215c69761ffcdd5042ac761cc8b70f2777f363e0e7850336523d0/"
+               "imageio_ffmpeg-0.8.2-py3-none-macosx_12_0_arm64.whl")
+FFMPEG_PACKAGE = "113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3"
+FFMPEG_INSIDE = "imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v9.0"
+FFMPEG_SHA256 = "591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e"
+
+
 def _files(repo: str, version: str, files: dict[str, str], folder: Path, check: bool, say) -> Path:
     """The folder with these files in it, bringing down any that aren't there,
     and with `check` any that aren't what they should be."""
@@ -133,6 +149,37 @@ def _voice_folder() -> Path:
     return FOLDER / f"kokoro-{VOICE_VERSION[:12]}"
 
 
+def ffmpeg() -> Path:
+    """Where it is, once it's here. Never one from somewhere else on this Mac: that may be anything."""
+    return FOLDER / f"ffmpeg-{FFMPEG_VERSION}-{FFMPEG_SHA256[:12]}" / "ffmpeg"
+
+
+def bring_ffmpeg(check: bool = False, say=print) -> Path:
+    here = ffmpeg()
+    if here.exists() and (not check or downloads.sha256(here) == FFMPEG_SHA256):
+        return here
+    say("Downloading ffmpeg (about 23 MB)...")
+    package, part = here.with_name("package.zip"), here.with_name("ffmpeg.part")
+    try:
+        downloads.fetch(FFMPEG_FROM, FFMPEG_PACKAGE, package, 100_000_000)
+        try:
+            with zipfile.ZipFile(package) as z, z.open(FFMPEG_INSIDE) as there, \
+                    open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700), "wb") as out:
+                shutil.copyfileobj(there, out)
+            if downloads.sha256(part) != FFMPEG_SHA256:
+                raise downloads.Failed("wasn't the file it should be inside its package, so it wasn't used")
+            os.replace(part, here)
+        except (OSError, KeyError, zipfile.BadZipFile) as e:
+            raise downloads.Failed(f"couldn't be put on this Mac ({type(e).__name__})") from None
+    except downloads.Failed as e:
+        raise downloads.Failed(f"ffmpeg {e}") from None
+    finally:
+        part.unlink(missing_ok=True)
+        if here.exists():                     # else a half-finished download stays, to go on from
+            package.unlink(missing_ok=True)
+    return here
+
+
 def missing() -> bool:
     """Whether any file the settings call for isn't here. It only looks."""
     cfg = config.load()
@@ -140,12 +187,14 @@ def missing() -> bool:
     want += [_voice_folder() / "voices" / f"{v}.pt" for v in (cfg["voice"] or DEFAULT_VOICE).split(",") if v in VOICES]
     if cfg["stt_model"] in LISTENING:
         want += [_listening_folder(cfg["stt_model"]) / name for name in LISTENING[cfg["stt_model"]][1]]
+    if cfg["elevenlabs"]["enabled"]:
+        want.append(ffmpeg())
     return not all(f.exists() for f in want)
 
 
 def clear_old() -> None:
     """Takes away the versions an update has moved on from."""
-    now = {_voice_folder(), *map(_listening_folder, LISTENING)}
+    now = {_voice_folder(), ffmpeg().parent, *map(_listening_folder, LISTENING)}
     for folder in FOLDER.iterdir():
         if folder not in now and folder.is_dir() and not folder.is_symlink():
             shutil.rmtree(folder, ignore_errors=True)
@@ -161,6 +210,8 @@ def main(argv: list[str]) -> int:
         speaking(check=True)
         for one in dict.fromkeys((cfg["voice"], *SAMPLES)):
             voice(one, check=True)
+        if cfg["elevenlabs"]["enabled"]:
+            bring_ffmpeg(check=True)
         clear_old()
     except (downloads.Failed, OSError) as e:
         print(f"The speech models aren't all here: {e}.")

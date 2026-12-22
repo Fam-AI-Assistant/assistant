@@ -59,6 +59,16 @@ github.com/obsidianmd/obsidian-releases), at the version and checksum in
 `assistant/obsidian.py`. It isn't open source: it's free to use under its own
 terms, at obsidian.md/terms.
 
+## A program setup can bring
+
+ffmpeg isn't part of this project or packed with it. Only when the owner turns on
+the premium voice, setup brings version 9.0 for it, as the program built and
+published in the Python package imageio-ffmpeg 0.8.2
+(github.com/imageio/imageio-ffmpeg), at the version and checksum in
+`assistant/models.py`. This build is under the GNU General Public License,
+version 2 or later. The assistant runs it as a program of its own. Its source is
+at ffmpeg.org, and running it with `-L` shows its license.
+
 ## Python packages
 
 Two packages in `requirements.txt` are only for Linux (evdev and
