@@ -22,7 +22,7 @@ The steps, in order:
                 first, then anyone else with what they are (an adult, a
                 child or a guest). Nobody is the owner but the person setting
                 it up.
-  personality   how it talks: the starting one, or their own words
+  personality   how it talks: one of a few starting styles, or their own words
   memory        the notes folder it keeps its memory in, with the CLAUDE.md
                 that says who it is, a first "Start here" note, and the
                 checks for the owner's own Claude Code sessions there
@@ -41,7 +41,7 @@ The steps, in order:
   choices       the rest of the menu (clean language, ask before acting,
                 open mic and the two outside-text switches): each with our
                 recommendation and its risk (choices.py asks it)
-  start         whether it starts with the Mac
+  start         whether it starts with the Mac; no takes out a start set before
 
 Every rule the assistant ships with is our recommended default; the owner
 keeps, loosens, tightens or removes any of them. The ones without a switch
@@ -330,12 +330,19 @@ def _raw_household() -> dict:
 
 def step_personality(p: dict) -> bool:
     keep = p["answers"].get("personality") or boot_file.WARM
-    say("How should it talk? This is how it starts:")
+    now = next((name for name, words in boot_file.STYLES.items() if words == keep), "yours")
+    say("How should it talk? Pick one to start from, or say it in your own words. (Clean language is its own")
+    say("choice, in a later step, and holds whichever you pick.)")
     say("")
-    say("  " + keep)
+    for name, words in [*boot_file.STYLES.items(), *([("yours", keep)] if now == "yours" else []),
+                        ("own", "Your own words, typed next.")]:
+        for line in textwrap.wrap(words, 80, initial_indent=f"  {name:<14}", subsequent_indent=" " * 16):
+            say(line)
     say("")
-    if yes_no("Keep that?", True):
-        p["answers"]["personality"] = keep
+    answers = {name: name for name in (*boot_file.STYLES, "own", now)}
+    pick = choose("Which one?", answers, now)
+    if pick != "own":
+        p["answers"]["personality"] = boot_file.STYLES.get(pick, keep)
         return True
     while True:
         words = " ".join(input("Say in a sentence or two how you'd like it to talk: ").split())
@@ -361,6 +368,8 @@ def step_memory(p: dict) -> bool:
         if yes_no("Write a fresh one with this name and personality? The old one is kept as CLAUDE.md.old.", False):
             private_logs.write(folder / "CLAUDE.md.old", boot.read_text(encoding="utf-8"))
             boot.unlink()
+        else:
+            say("Left as it is. If you just picked a new name or personality, it isn't in that file.")
     did = boot_file.install(personality)
     start = folder / "Start here.md"
     if not start.exists():
@@ -419,7 +428,8 @@ def step_talk_key(p: dict) -> bool:
     say("  right_option  the Option key on the right (a good choice on a laptop)")
     say("  right_cmd, right_ctrl, right_shift, f13 or home (not a letter: every press of it, in any app,")
     say("  would cut the assistant off and start it listening)")
-    keep = cfg["ptt_key"] if cfg["ptt_key"] != "home" else "right_option"
+    # Home is only the program's own default, so it's kept just when they picked it.
+    keep = cfg["ptt_key"] if cfg["ptt_key"] != "home" or "ptt_key" in config._saved() else "right_option"
     while True:
         key = ask("Talk key:", keep).lower()
         if key in TALK_KEYS:
@@ -479,11 +489,20 @@ def step_choices(p: dict) -> bool:
 
 
 def step_start(p: dict) -> bool:
-    if yes_no("Start the assistant whenever you log in to this Mac?", True):
-        from assistant import main as program
+    from assistant import main as program
+    already = bool(program.agents_set())
+    if already:
+        yes = yes_no("The assistant starts whenever you log in to this Mac. Keep that? (no stops it now, and takes "
+                     "that out)", True)
+    else:                                     # Return keeps an earlier no
+        yes = yes_no("Start the assistant whenever you log in to this Mac?", "start" not in p["answers"])
+    p["answers"]["start"] = "on" if yes else "off"
+    if yes:
         for line in program.install_agents():
             say(line)
     else:
+        for line in program.remove_agents() if already else ():
+            say(line)
         say("Then start it yourself with ./run.sh in this folder (or ./run.sh --no-voice for typing only).")
     return True
 
@@ -504,6 +523,20 @@ def describe(p: dict | None = None) -> list[str]:
     probs, fine = system_check.setup()
     out += [f"Needs doing: {x}." for x in probs] + fine
     return out
+
+
+def what_next() -> str:
+    """What to do now, going by whether it's really running or set to start."""
+    from assistant import main as program
+    if "main" not in program.agents_set():
+        return "Next: ./run.sh to try it in this window"
+    if not program.running_with_the_mac():
+        return ("It's set to start when you log in, but it isn't running right now. python -m assistant.main agents "
+                "install starts it")
+    cfg = config.load()
+    talk = "just talk" if cfg["mic_mode"] == "open" else f"hold your talk key ({cfg['ptt_key']}) and talk"
+    return (f"It's running already, so there's nothing to start. Type to it at "
+            f"http://127.0.0.1:{cfg['text_chat']['port']}/ or {talk}")
 
 
 def run(again: bool = False) -> int:
@@ -534,7 +567,8 @@ def run(again: bool = False) -> int:
     for line in describe(p)[1:]:
         say("  " + line)
     say("")
-    say("Next: ./run.sh to try it in this window, and python -m assistant.system_check any time to see that it's right.")
+    say(what_next() + ".")
+    say("python -m assistant.system_check, any time, says whether everything's right.")
     return 0 if not skipped else 1
 
 

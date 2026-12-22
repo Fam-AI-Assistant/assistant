@@ -285,6 +285,43 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar")), (hh.OFF, hh.OFF))
         told.assert_not_called()
 
+    def test_return_keeps_what_was_opened_before(self):
+        answer(mail="change", calendar="read", jobs="on")
+        was = hh.mac_state()
+        code, said, told = self.run_it([], [""] * 11)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(hh.mac_state(), was)
+        self.assertTrue(hh.load().mac_use["only_owner"])
+        self.assertIn("Return keeps it as it is, reading and sending", said)
+        self.assertIn("Return keeps it as it is, on", said)
+        self.assertIn("Return leaves it closed", said)                  # the ones never opened
+        told.assert_not_called()
+        self.run_it([], ["", "", "closed", *[""] * 8])                  # one closed by typing it
+        self.assertEqual((hh.mac_level("mail"), hh.mac_level("calendar"), hh.mac_level("jobs")),
+                         (hh.OFF, hh.READ, hh.ON))
+
+    def test_return_keeps_it_on_a_mac_others_use_too(self):
+        answer(only_owner=False, mail="read")
+        was = hh.mac_state()
+        code, said, told = self.run_it([], [""] * 11)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(hh.mac_state(), was)
+        self.assertFalse(hh.load().mac_use["only_owner"])
+        self.assertIn("Open here now: your mail (reading only).", said)
+        told.assert_not_called()
+        self.run_it([], ["", "yes"])
+        self.assertEqual(hh.mac_level("mail"), hh.OFF)
+
+    def test_others_using_it_now_takes_a_typed_answer_about_what_was_open(self):
+        answer(mail="read")
+        code, said, _ = self.run_it([], ["yes", ""])                    # Return alone isn't an answer here
+        self.assertEqual(code, 1)
+        self.assertIn("Type one of", said)
+        self.assertEqual(hh.mac_level("mail"), hh.READ)                  # stopped, so nothing changed
+        self.run_it([], ["yes", "yes"])
+        self.assertEqual(hh.mac_level("mail"), hh.OFF)
+        self.assertFalse(hh.load().mac_use["only_owner"])
+
     def test_not_sure_about_the_others_listed_means_others(self):
         self.run_it([], ["no", "no", ""])
         self.assertEqual(hh.mac_level("mail"), hh.OFF)

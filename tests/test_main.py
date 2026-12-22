@@ -876,6 +876,7 @@ class Launch(Case):
 
     def test_remove_stops_the_watch_first(self):
         self.install()
+        self.assertEqual(main.agents_set(self.folder), ["main", "watchdog"])
         self.calls.clear()
         said = main.remove_agents(self.folder, self.launchctl)
         self.assertEqual([c[1].rsplit("/", 1)[1] for c in self.calls],
@@ -883,6 +884,7 @@ class Launch(Case):
         self.assertFalse(any(p.suffix == ".plist" for p in self.folder.iterdir()))
         self.assertEqual(["taken out" in s for s in said], [True, False, True])
         self.assertTrue(all("not set up" in s for s in main.remove_agents(self.folder, self.launchctl)))
+        self.assertEqual(main.agents_set(self.folder), [])
 
     def test_nothing_is_set_up_without_its_python(self):
         said = main.install_agents(self.folder, self.launchctl, str(self.folder / "missing"), sleep=lambda s: None)

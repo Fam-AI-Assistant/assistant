@@ -902,6 +902,16 @@ def remove_agents(folder: Path = AGENTS, launchctl=_launchctl) -> list[str]:
     return said
 
 
+def agents_set(folder: Path = AGENTS) -> list[str]:
+    """Which of them macOS is set to start, by kind."""
+    return [kind for kind in AGENT_KINDS if (folder / f"{line_watchdog.label(kind)}.plist").exists()]
+
+
+def running_with_the_mac() -> bool:
+    """Whether the program is running now because macOS started it."""
+    return bool(line_watchdog.loaded(line_watchdog.label("main"))[1])
+
+
 def agents_status(folder: Path = AGENTS) -> list[str]:
     said = []
     for kind, what in AGENT_KINDS.items():

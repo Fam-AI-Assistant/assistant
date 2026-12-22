@@ -16,7 +16,7 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    choices, config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
+    boot_file, choices, config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
     signin_expiry, web_search)
 
 FAKE_KEY = "test-token-brave-0123456789"       # made up
@@ -30,16 +30,28 @@ class Setup(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.notes.parent, ignore_errors=True)
         cli = self.notes.parent / "claude"
         cli.write_text("")
+        self.agents = []                       # what macOS is set to start, here only
         for p in (mock.patch.dict(config.CFG, {"agent_dir": str(self.notes)}),
                   mock.patch.object(setup, "OBSIDIAN", self.notes.parent / "no-obsidian"),
                   mock.patch.object(signin_expiry, "read", return_value=("in", __import__("datetime").datetime(
                       2027, 1, 15).astimezone(), "")),
-                  mock.patch.object(program, "install_agents", return_value=["The assistant: set to start."]),
+                  mock.patch.object(program, "install_agents", side_effect=self._install),
+                  mock.patch.object(program, "remove_agents", side_effect=self._remove),
+                  mock.patch.object(program, "agents_set", side_effect=lambda: list(self.agents)),
+                  mock.patch.object(program, "running_with_the_mac", side_effect=lambda: bool(self.agents)),
                   mock.patch.object(mac_use.alerts, "owner"),
                   mock.patch.object(connections, "check", return_value={"mail": "connected", "calendar": "connected"})):
             p.start()
             self.addCleanup(p.stop)
         config.change(agent_dir=str(self.notes), cli_path=str(cli))
+
+    def _install(self):
+        self.agents[:] = ["main", "watchdog"]
+        return ["The assistant: set to start."]
+
+    def _remove(self):
+        self.agents.clear()
+        return ["The assistant: stopped and taken out."]
 
     def run_it(self, typed, keys=(), argv=(), tty=True, claude=False, notice=True):
         """Setup with these answers typed, and these pasted at the hidden prompts.
@@ -61,7 +73,7 @@ class Setup(unittest.TestCase):
     # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared and
     # everything there kept closed as recommended, the choices as recommended.
     HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "no", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "",
+                 "own", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "",
                  *[""] * len(choices.CHOICES), "yes"]
 
     def test_a_household_from_start_to_finish(self):
@@ -100,7 +112,7 @@ class Setup(unittest.TestCase):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "yes", "", "yes", "f13", "no", "read", "closed",
+        typed = ["Juniper", "one", "Sam Example", "Sammy", "warm", "", "yes", "f13", "no", "read", "closed",
                  *[""] * 7, *[""] * len(choices.CHOICES), "no"]
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
@@ -135,6 +147,80 @@ class Setup(unittest.TestCase):
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
         self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
         self.assertNotIn("already has a CLAUDE.md", said)
+
+    def test_again_with_return_all_the_way_keeps_what_was_opened(self):
+        """Adding a key means every step again, and Return must change nothing on the way."""
+        opened = ["Juniper", "one", "Sam Example", "", "butler", "", "", "f13", "no", "sending", "read", "writing", "on",
+                  *[""] * 5, "off", *[""] * (len(choices.CHOICES) - 1), "yes"]
+        code, said = self.run_it(opened, keys=["", "", ""])
+        self.assertEqual(code, 0, said)
+        was, boot = hh.mac_state(), (self.notes / "CLAUDE.md").read_text()
+        self.assertIn("mail:change calendar:read notes:change jobs:on documents:off", was)
+        mac_use.alerts.owner.reset_mock()
+        code, said = self.run_it([""] * 40, keys=[FAKE_KEY, "", ""], argv=["again"])
+        self.assertEqual(code, 0, said)
+        self.assertEqual(hh.mac_state(), was)
+        self.assertTrue(hh.load().mac_use["only_owner"])
+        self.assertEqual(credentials.get("brave-search"), FAKE_KEY)
+        self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
+        self.assertEqual(config.load()["ptt_key"], "f13")
+        self.assertEqual(choices.get("clean_language"), choices.OFF)
+        self.assertEqual(self.agents, ["main", "watchdog"])
+        mac_use.alerts.owner.assert_not_called()                           # nothing was opened further
+
+    def test_a_home_key_they_picked_is_kept(self):
+        self.run_it([*self.HOUSEHOLD[:13], "home", *self.HOUSEHOLD[14:]], keys=["", "", ""])
+        self.assertEqual(config.load()["ptt_key"], "home")
+        setup._undo(setup.progress(), "talk key")
+        self.run_it([""])
+        self.assertEqual(config.load()["ptt_key"], "home")
+
+    # ---- the styles ----
+
+    def test_a_style_is_offered_by_name_and_kept(self):
+        code, said = self.run_it([*self.HOUSEHOLD[:9], "robot", "butler", *self.HOUSEHOLD[11:]], keys=["", "", ""])
+        self.assertEqual(code, 0, said)
+        for name in boot_file.STYLES:
+            self.assertIn(f"  {name} ", said)
+        self.assertIn("Type one of:", said)
+        self.assertIn(boot_file.STYLES["butler"], (self.notes / "CLAUDE.md").read_text())
+        self.assertEqual(choices.get("clean_language"), choices.ON)        # whatever the style
+        setup._undo(setup.progress(), "personality")
+        code, said = self.run_it([""])
+        self.assertIn("[butler]", said)
+        self.assertEqual(setup.progress()["answers"]["personality"], boot_file.STYLES["butler"])
+
+    def test_their_own_words_are_shown_and_kept_on_return(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        setup._undo(setup.progress(), "personality")
+        code, said = self.run_it([""])
+        self.assertIn("[yours]", said)
+        self.assertIn("librarian", said)
+        self.assertIn("librarian", setup.progress()["answers"]["personality"])
+
+    # ---- starting with the Mac ----
+
+    def test_the_last_words_fit_whether_its_running(self):
+        code, said = self.run_it(self.HOUSEHOLD, keys=["", "", ""])        # started by setup
+        self.assertIn("It's running already", said)
+        self.assertNotIn("./run.sh", said)
+        program.running_with_the_mac.side_effect = lambda: False           # set, but macOS didn't start it
+        code, said = self.run_it([])
+        self.assertIn("isn't running right now", said)
+        self.assertNotIn("./run.sh", said)
+
+    def test_no_later_takes_out_an_earlier_start_and_stays_no(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        setup._undo(setup.progress(), "start")
+        code, said = self.run_it(["no"])
+        self.assertIn("stopped and taken out", said)
+        self.assertEqual(self.agents, [])
+        self.assertIn("Next: ./run.sh", said)
+        setup._undo(setup.progress(), "start")
+        code, said = self.run_it([""])                                     # Return keeps the no
+        self.assertEqual(self.agents, [])
+        program.install_agents.assert_called_once()
+        program.remove_agents.assert_called_once()                         # nothing there to take out
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
         typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "no", "read", "read", *[""] * 7,
@@ -265,9 +351,14 @@ class Setup(unittest.TestCase):
         self.assertEqual(asked, [s.lower() for s in setup.STEPS])          # every step, in setup's order
         for name in set(re.findall(r"-m\s+assistant\.(\w+)", readme)):
             self.assertTrue((repo / "assistant" / f"{name}.py").exists(), name)
-        # The oldest macOS every package has a build for.
-        lock = (repo / "uv.lock").read_text()
-        oldest = min(int(v) for v in re.findall(r"mlx_metal-[\d.]+-py3-none-macosx_(\d+)_0_arm64", lock))
+        # The oldest macOS every package has a build for. mlx-metal decides it, and requirements.txt lists its
+        # builds by checksum only, so the one for the oldest macOS is named here. When its version moves, look
+        # up the new one's oldest build (its files on pypi.org) and change all three, and the README if it moved.
+        version, oldest = "0.33.0", 15
+        build = "fa23fed91f314ab5582aafc3aef731d16b4f0ac311322363fa604817cdbaa193"
+        pinned = re.search(r"^mlx-metal==(\S+).*\n((?: +--hash=.*\n)+)", (repo / "requirements.txt").read_text(), re.M)
+        self.assertEqual(pinned.group(1), version)
+        self.assertIn(build, pinned.group(2))
         self.assertIn(f"macOS {oldest} or later", readme)
         # A Mac takes "assistant" and "Assistant" for one folder: the program and the notes can't share it.
         program_folder = re.search(r"git clone <[^>]+> (\S+?)`", readme).group(1)

@@ -21,6 +21,17 @@ STARTER = Path(__file__).resolve().parent / "starter" / "CLAUDE.md"
 # can't drop it by accident.
 WARM = ("Warm and plain, like a friend of the family who's good at this. A dry joke when it fits, never in place of the "
         "answer.")
+# The styles setup offers to start from, all fit for a house with children.
+STYLES = {
+    "warm": WARM,
+    "butler": ("Dry and quick-witted, like a butler who's been with the family for years: polite, direct, and ready to "
+               "say so when a plan has a hole in it. The wit is kind, and never in place of the answer."),
+    "cheerful": ("Bright and encouraging, and good with children: short words, plenty of patience, and glad of any "
+                 "question. Never talks down to anyone."),
+    "calm": ("Calm and gentle, never in a hurry. Says one thing at a time, and says bad news plainly and kindly."),
+    "businesslike": ("Businesslike and brief. The answer first, no small talk and no jokes, and the reason only when it "
+                     "matters or somebody asks."),
+}
 
 
 def words(name: str, personality: str = WARM) -> str:

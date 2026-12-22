@@ -20,8 +20,9 @@ The menu, item by item (household.MAC_ITEMS): each shows what it does, what it
 takes, our recommendation and the risk in plain words, then does what the
 owner picks. Whether others use the Mac changes only our recommendation and
 how strongly the risk is put: on a Mac others use, we recommend keeping it all
-closed, and the owner can still open any of it. Return, or no answer at all,
-leaves an item closed, whatever we recommend.
+closed, and the owner can still open any of it. Asked again, Return keeps each
+item the way it is now. What was never opened stays closed on Return, whatever
+we recommend.
 
 Every item is asked (household.AT_THE_MAC): their mail, calendar and notes
 (off, reading, or reading and changing), and background jobs, documents, the
@@ -194,8 +195,14 @@ def _tell(before: dict[str, str], after: dict[str, str]) -> None:
                      "that wasn't you, run python -m assistant.mac_use close there.", security=True)
 
 
-def _pick(what: str, others: bool) -> str:
-    """One item on the menu: its card, then the owner's pick. Return leaves it closed."""
+def _how_far(what: str, level: str) -> str:
+    """A level in the menu's own words."""
+    return {OFF: "closed", READ: "reading only", CHANGE: f"reading and {MENU[what].acting}", ON: "on"}[level]
+
+
+def _pick(what: str, others: bool, now: str = OFF) -> str:
+    """One item on the menu: its card, then the owner's pick. Return keeps it as
+    it is `now`, so going through the questions again changes nothing by itself."""
     item = MENU[what]
     levels = household.MAC_ITEMS[what]
     recommended = "closed, since others use this Mac" if others else item.alone
@@ -203,14 +210,15 @@ def _pick(what: str, others: bool) -> str:
     _say("")
     for line in choices.card(f"{item.name[0].upper()}{item.name[1:]}", item.what, item.needs, recommended, risk):
         _say(line)
-    answers = {"": OFF, "closed": OFF, "close": OFF, "off": OFF, "no": OFF}
+    left = "leaves it closed" if now == OFF else f"keeps it as it is, {_how_far(what, now)}"
+    answers = {"": now, "closed": OFF, "close": OFF, "off": OFF, "no": OFF}
     if CHANGE in levels:
         answers.update({"read": READ, "reading": READ, item.acting: CHANGE, "both": CHANGE})
         question = f"{item.name[0].upper()}{item.name[1:]} here: closed, reading only, or reading and {item.acting}? " \
-                   f"(closed / read / {item.acting}; Return leaves it closed)"
+                   f"(closed / read / {item.acting}; Return {left})"
     else:
         answers.update({"on": ON, "yes": ON, "open": ON})
-        question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return leaves it closed)"
+        question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return {left})"
     level = _ask(question, answers)
     if level == CHANGE:
         _say(f"Before {item.acting} anything it asks yes or no out loud (unless you turn off Ask before "
@@ -223,34 +231,43 @@ def interview() -> int:
     if house.problem:
         _say(f"The household file can't be used yet ({house.problem}). Finish setting up the household first.")
         return 1
-    before = _open_now()
+    before = _open_now()                      # all closed when an old answer no longer stands
+    was_only_owner = house.mac_use.get("only_owner") if household.mac_answered() else None
     _say("A few questions about this Mac. Nothing is decided for you, and you can run this again any time.")
     _say("")
     _say("The assistant at the Mac answers whoever is talking to it. It can't tell voices apart, so anything it can")
     _say("reach here, anyone at the Mac can ask about.")
     _say("")
     others = _yes_no("Does anyone besides you ever use this Mac or talk to the assistant here, even now and then "
-                     "(family, guests, a sitter)?")
+                     "(family, guests, a sitter)?", None if was_only_owner is None else not was_only_owner)
     if not others:
         named = [p.name for p in house.people.values() if p.tier != household.OWNER]
         if named:
             others = not _yes_no("Your household list also has " + ", ".join(named)
-                                 + ". To be sure: none of them use this Mac or talk to the assistant here?")
+                                 + ". To be sure: none of them use this Mac or talk to the assistant here?",
+                                 was_only_owner or None)
     answer = {"only_owner": not others, "people": sorted(house.people), "owner": household.owner().id,
               "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: OFF for what in household.AT_THE_MAC}}
     _say("")
-    if others:
+    opened = [f"{MENU[w].name} ({_how_far(w, before[w])})" for w in household.AT_THE_MAC if before[w] != OFF]
+    if others and opened:
+        _say("Open here now: " + ", ".join(opened) + ".")
+        _say("On a Mac others use we recommend closing it all: anyone in the room, children included, could ask")
+        _say("for it. It's your call, though. Say no to go through them one at a time; Return keeps each as it is.")
+        # The Mac was theirs alone when they opened these, so it takes a typed answer, not Return.
+        ask = not _yes_no("Close everything private to you here, as we recommend?", None if was_only_owner else False)
+    elif others:
         _say("Then we recommend keeping everything private to you closed here: anyone in the room, children")
         _say("included, could ask for it. It's your call, though. Your things are on your own phone if you set the")
         _say("app up.")
         ask = not _yes_no("Keep everything private to you closed here, as we recommend?", True)
     else:
         _say("Then you choose what of yours the assistant may reach here. Remember: if anyone else ever does sit")
-        _say("down or talk to it here, they could ask about it too. Return leaves an item closed.")
+        _say("down or talk to it here, they could ask about it too. Return leaves an item the way it is now.")
         ask = True
     if ask:
         for what in household.AT_THE_MAC:
-            answer[what] = _pick(what, others)
+            answer[what] = _pick(what, others, before[what])
     later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
     if later:
         _say("")

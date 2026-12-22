@@ -119,14 +119,14 @@ Open Terminal (in Applications, Utilities) and type each command yourself.
 | Claude | Checks Claude Code is here and signed in |
 | Name | What your assistant is called |
 | Household | Just you, or you and others. You're the owner. In this build the others get only what the Mac gets |
-| Personality | How it talks: ours, or a sentence of your own |
+| Personality | How it talks: warm, butler, cheerful, calm, businesslike, or a sentence of your own |
 | Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another) |
 | Keys | The keys above, hidden as you paste them. Return skips one |
 | Talk key | Which key you hold to talk. The right Option key is a good choice on a laptop |
-| The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. Return leaves an item closed |
+| The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. Return leaves an item as it is, which is closed until you open it |
 | Mail and calendar | Only if you opened them in the step before: how to connect them, and a check that it worked |
 | Choices | Clean language, asking before acting, open mic, and how it treats what it reads |
-| Start | Whether it starts when you log in |
+| Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 
 **The first time it listens,** macOS asks to let it use the microphone; say
 yes. The talk key also needs Input Monitoring (System Settings, Privacy &
