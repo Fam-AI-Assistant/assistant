@@ -149,27 +149,32 @@ class TheWindow(unittest.TestCase):
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 9)
+        self.assertEqual(len(heard), 11)
         for one in heard:
             self.assertTrue(any(check in one for check in ("fromTheOrb(e)", "from(e, cards, CARDS_PAGE)",
-                                                           "from(e, install, INSTALL_PAGE)")), one[:80])
+                                                           "from(e, install, INSTALL_PAGE)",
+                                                           "from(e, setup.win, SETUP_PAGE)")), one[:80])
         preload = (ORB / "preload.js").read_text()
         said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
         # Each page is given one thing: a way to hear what to show. It can't say anything.
         given = [g[:g.index("\n  });")] for g in preload.split("contextBridge.exposeInMainWorld")[1:]]
-        self.assertEqual(len(given), 3)
+        self.assertEqual(len(given), 4)
         for one in given:
             self.assertEqual(re.findall(r"^    (\w+):", one, re.M), ["hear"])
             self.assertNotIn(".send(", one)
 
-    def test_it_can_start_one_program_and_nothing_else(self):
-        """What it starts is fixed when it's built; a page only says which of two words."""
+    def test_it_can_start_two_programs_and_nothing_else(self):
+        """What it starts is fixed when it's built; a page only says which of three words."""
         main = (ORB / "main.js").read_text()
         self.assertEqual((main.count("child_process"), main.count("spawn(")), (1, 1))
-        self.assertIn('spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", "assistant.install_steps", what],', main)
-        self.assertIn('const MAY_START = ["again", "rename"];', main)
-        self.assertIn("if (!MAY_START.includes(what) ||", main)
+        self.assertIn('spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", ...MAY_START[what]],', main)
+        table = main[main.index("const MAY_START = {"):].split("};")[0]
+        self.assertEqual(re.findall(r"^  (\w+): (\[.*\]),$", table, re.M), [
+            ("again", '["assistant.install_steps", "again"]'), ("rename", '["assistant.install_steps", "rename"]'),
+            ("setup", '["assistant.setup_window"]')])
+        self.assertIn("if (!Object.hasOwn(MAY_START, what) ||", main)
+        self.assertEqual(re.findall(r"\brun\((\S+)", main), ["what,", "what,", '"setup",'])     # itself, the card's, setup's
         for name in o.PAGES:
             if name != "main.js":
                 self.assertNotIn("child_process", (ORB / name).read_text())

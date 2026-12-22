@@ -259,8 +259,8 @@ def _who(say, house: household.Household, was_only_owner: bool | None):
     named = [p.name for p in house.people.values() if p.tier != household.OWNER]
     if not others and named:
         others = not (yield setup_engine.yes_no(
-            "the Mac.sure", "Your household list also has " + ", ".join(named) + ". To be sure: none of them use this "
-            "Mac or talk to the assistant here?", was_only_owner or None))
+            "the Mac.sure", "To be sure: none of them use this Mac or talk to the assistant here?", was_only_owner or None,
+            about=(setup_engine.Now("Your household list also has " + ", ".join(named) + "."),)))
     return others
 
 
@@ -275,7 +275,7 @@ def _open_any(say, others: bool, was_only_owner: bool | None, before: dict[str, 
         # When the Mac was theirs alone when they opened these, it takes a real answer, not just Return.
         return not (yield setup_engine.yes_no(
             "the Mac.close", "Close everything private to you here, as we recommend?", None if was_only_owner else False,
-            about=("Open here now: " + ", ".join(opened) + ".",
+            about=(setup_engine.Now("Open here now: " + ", ".join(opened) + "."),
                    "On a Mac others use we recommend closing it all: anyone in the room, children included, could ask "
                    "for it. It's your call, though. Say no to go through them one at a time; each stays as it is "
                    "unless you change it.")))

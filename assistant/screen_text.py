@@ -19,6 +19,8 @@ says and what the screen shows can't drift.
                 (old figures, a screen showing an older version or other
                 figures, a part written hours ago). It hands back whether the
                 words it read were somebody else's, so the turn can be marked.
+  setup(...)    what setup's window is asking, while it's open at the Mac:
+                never an answer, or how something is set now
   handled(...)  marks one line handled, as a new version of the same record,
                 so the next read and the next draw both carry it.
 
@@ -32,7 +34,7 @@ import re
 import time
 from typing import NamedTuple
 
-from assistant import canvas, cards, household
+from assistant import canvas, cards, household, signals
 
 DIGEST_MOST = 600
 READ_MOST = 6000
@@ -203,7 +205,7 @@ def shown(sent: dict | None, drew: dict | None) -> bool:
 def front(line: str | None, bound: str | None = None, now: float | None = None) -> str:
     """The line in front of a turn about this line's screen, or ""."""
     now = time.time() if now is None else now
-    said = []
+    said = [x for x in (setup_open(line),) if x]
     up = canvas.on_screen(line, bound)
     where = household.line(line).device or "this line's screen"
     if up:
@@ -336,6 +338,45 @@ def read_block(b, ctx) -> list[str]:
     if reader is None:
         raise UnreadableBlock(f"no reader for a {b.get('type') if isinstance(b, dict) else b!r} block")
     return reader(b, ctx)
+
+
+# ---- setup's window -----------------------------------------------------------------------------
+
+SETUP_HOW = "Only the owner's own clicks and typing in that window answer it, never anything said here."
+_SETUP_VIEWS = {"working": "It's working on the last answer; nothing is being asked right now.",
+                "list": "It's showing the list of what can be changed, with how each is set. That isn't told here.",
+                "over": "It's finished with what was asked, and says how that went.",
+                "trouble": "Something didn't work. The window says what, and has a button to try again."}
+
+
+def setup_open(line: str | None) -> str:
+    """The line in front of a turn at the Mac while setup's window is open."""
+    now = signals.setup_now() if line == household.MAC else None
+    if now is None:
+        return ""
+    step = f", on {now['step']!r}" if now.get("step") else ""
+    return (f"Setup's window is open on the Mac's screen{step}. " + ("" if now.get("drawn") is True else
+            "It hasn't said it drew what's next, so it may not be showing yet. ") + SETUP_HOW + " To say what it's "
+            "asking or what a choice means, read it first: read_screen, document \"setup\".")
+
+
+def setup(line: str | None) -> str:
+    """What it's asking, in setup's own words. What's typed there and how
+    things are set now aren't in what it's given (setup_window.py)."""
+    now = signals.setup_now() if line == household.MAC else None
+    if now is None:
+        return ""
+    said = [setup_open(line).split(" To say")[0]]
+    if now.get("view") != "asking":
+        return "\n".join(said + [_SETUP_VIEWS.get(now.get("view"), "")]).strip()
+    said += [str(x) for x in now.get("about") or []]
+    if now.get("card"):
+        said += [f"{now.get('title') or 'This one'}:", *(f"  {label}: {text}" for label, text in now["card"])]
+    said.append(f"It asks: {now.get('ask')}")
+    said += [f"  {p['word']}" + (f": {p['says']}" if p.get("says") else "") for p in now.get("picks") or []]
+    said.append("Explain it in a sentence or two, with our recommendation if it has one. The pick is theirs. How it's set "
+                "now isn't told here.")
+    return "\n".join(said)
 
 
 # ---- the read ----------------------------------------------------------------------------------

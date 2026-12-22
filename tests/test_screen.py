@@ -5,6 +5,7 @@ the short line in front of every turn, the full read with what to check first,
 and updates that share the record."""
 import copy
 import json
+import os
 import time
 import unittest
 from unittest import mock
@@ -15,8 +16,8 @@ from tests.test_jobs import DeskCase
 from tests.test_walls import HOUSE, OWNER, Case
 
 from assistant import (
-    brain as brain_mod, canvas, cards, desk, household as hh, json_state, lockdown, screen_text, screen_tools,
-    web_guard)
+    brain as brain_mod, canvas, cards, desk, household as hh, json_state, lockdown, orb_build, screen_text,
+    screen_tools, signals, web_guard)
 
 BRIEFING = {"title": "Morning briefing", "blocks": [
     {"type": "section", "title": "Weather", "blocks": [{"type": "card", "panel": "weather", "key": "Exampleton"}]},
@@ -167,8 +168,9 @@ class Records(ScreenCase):
             rec = saved(LIST, kind=kind, by="program")
             self.assertTrue(screen_text.digest(rec))
             self.assertIn("Socks", screen_text.read(rec, OWNER).text)
-        with self.assertRaises(canvas.Refused):
-            saved(kind="alert_panel")                             # that one's record is the Mac's Messages
+        for elsewhere in ("alert_panel", "setup_step"):           # the Mac's Messages, and setup's own note
+            with self.assertRaises(canvas.Refused):
+                saved(kind=elsewhere)
         with self.assertRaises(canvas.Refused):
             saved(by="someone")
 
@@ -222,6 +224,70 @@ class Digest(ScreenCase):
         front = screen_text.front(OWNER)
         self.assertIn("a document a background job made", front)
         self.assertNotIn("Ignore", front)
+
+
+class SetupsWindow(ScreenCase):
+    """What it's asking can be read at the Mac, and nowhere else."""
+    ASKING = {"view": "asking", "step": "the Mac", "drawn": True, "ask": "Your mail:", "about": ["Now, item by item."],
+              "title": "Your mail", "card": [["The risk", "Anyone at the Mac can ask."]],
+              "picks": [{"word": "off", "says": "Closed."}, {"word": "read", "says": ""}]}
+
+    def setUp(self):
+        super().setUp()
+        signals.set_setup(self.ASKING)
+        self.addCleanup(signals.set_setup, None)
+
+    def read(self, line, **given):
+        return screen_tools.read_screen(line, given)
+
+    def test_what_its_asking(self):
+        front = screen_text.front(hh.MAC)
+        self.assertIn("Setup's window is open on the Mac's screen, on 'the Mac'.", front)
+        self.assertNotIn("Your mail", front)
+        for text in (self.read(hh.MAC, document="setup"), self.read(hh.MAC)):          # or with nothing else up
+            for part in ("Now, item by item.", "The risk: Anyone at the Mac can ask.", "It asks: Your mail:", "  off: Closed.",
+                         "  read", "Only the owner's own clicks"):
+                self.assertIn(part, text)
+        self.assertNotIn("hasn't said it drew", front)
+        signals.set_setup({**self.ASKING, "drawn": False})
+        self.assertIn("hasn't said it drew", screen_text.front(hh.MAC))
+
+    def test_no_other_line_hears_of_it(self):
+        self.assertNotIn("Setup", screen_text.front(OWNER))
+        self.assertEqual(self.read(OWNER, document="setup"), "Setup's window isn't open here.")
+
+    def test_every_screen_it_can_be_on(self):
+        for view in ("working", "list", "over", "trouble", "something new"):
+            signals.set_setup({"view": view, "step": "", "drawn": True})
+            text = self.read(hh.MAC, document="setup")
+            self.assertIn("Setup's window is open", text)
+            self.assertNotIn("It asks", text)
+            self.assertTrue(view == "something new" or len(text.splitlines()) == 2)
+
+    def test_its_gone_once_its_program_is(self):
+        for odd in ({"pid": 2 ** 22 + 5}, {"pid": 1}, {"pid": "x"}, {"at": None}):
+            json_state.write(signals.folder() / "setup.json", {**self.ASKING, "pid": os.getpid(), "at": time.time(), **odd})
+            self.assertEqual(screen_text.front(hh.MAC), "", odd)
+        json_state.write(signals.folder() / "setup.json", {**self.ASKING, "pid": os.getppid(), "at": time.time()})
+        signals.set_setup(None)               # this one closing isn't that one
+        self.assertIn("Setup's window", screen_text.front(hh.MAC))
+        signals.set_setup(self.ASKING)
+        signals.clear()                                           # the assistant starting says nothing about setup
+        self.assertIn("Setup's window", screen_text.front(hh.MAC))
+        signals.set_setup(None)
+        self.assertEqual(screen_text.front(hh.MAC), "")
+
+    def test_every_window_the_orb_opens_can_be_read_back(self):
+        """A new one needs a place its words are read from, listed here."""
+        self.assertEqual({p.name for p in orb_build.ORB.glob("*.html")}, {
+            "orb.html",                                           # what the assistant is doing, which it knows
+            "alert.html",                                         # the Mac's Messages, by its Messages tools
+            "installer.html",                                     # before there's an assistant to ask
+            "setup.html"})                                        # read_screen, document "setup"
+
+    def test_the_desk_knows_it_cant_answer(self):
+        self.assertIn("you can't open it, answer it", desk.instruction(hh.MAC))
+        self.assertNotIn("Setup has a window", desk.instruction(OWNER))
 
 
 class Front(ScreenCase):

@@ -8,10 +8,11 @@ draws on a card (orb/installer.html). As soon as the orb is built, it's
 opened. The same card says what went wrong and has a button to go on, and
 another gives the orb the assistant's new name.
 
-  orb/install.json   the record, this program's alone to write: {"go", "what",
+  orb/install.json   the record, written only by way of Shown: {"go", "what",
                      "state", "at", "pid", "title", "steps", "words", "ask",
                      "trouble", "next", "amount"}. "what" is "install" or
-                     "rename"; "state" is "working", "stopped" or "done". One
+                     "rename" (or "setup": setup_window.py, when its window
+                     is gone before it could say how it went); "state" is "working", "stopped" or "done". One
                      that's "working" with nobody behind it was cut off, and
                      the orb says so.
 
@@ -83,6 +84,13 @@ def _path() -> Path:
 def record() -> dict:
     got = json_state.read(_path(), {})
     return got if isinstance(got, dict) else {}
+
+
+def forget(what: str) -> None:
+    """Takes the card down if that's what it's about."""
+    if record().get("what") == what:
+        with contextlib.suppress(OSError):
+            _path().unlink(missing_ok=True)
 
 
 class Shown:
@@ -214,12 +222,21 @@ def _said(text: str) -> str:
 
 # ---- the orb: opening it, and starting it again as the new one ---------------------------------------
 
-def open_orb(new: bool = False) -> bool:
+def open_orb(new: bool = False, sleep=time.sleep) -> bool:
     """Opens the orb. `new`: it was just built again, so one that's open is the
     old one, and is ended first."""
     service = f"gui/{os.getuid()}/{label('orb')}"
     if _ok([LAUNCHCTL, "print", service]):    # it starts with the Mac, so macOS starts it now too
-        return _ok([LAUNCHCTL, "kickstart", *(["-k"] if new else []), service])
+        if not new:
+            return _ok([LAUNCHCTL, "kickstart", service])
+        # Only starting it again isn't enough: macOS would hold the new one to the old one's signature, and refuse it.
+        _ok([LAUNCHCTL, "bootout", service])
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{label('orb')}.plist"
+        for _ in range(100):                  # it lets go of the old one a moment later
+            if _ok([LAUNCHCTL, "bootstrap", service.rpartition("/")[0], plist]):
+                return True
+            sleep(0.25)
+        return False
     if new:
         try:
             from assistant import line_watchdog           # it needs the packages, which may not be here yet
@@ -337,8 +354,8 @@ def _finish(shown: Shown, code: int) -> None:
         if set_up():
             shown.done("Everything is here, and as it should be.", trouble=warned)
         else:
-            shown.done("Everything is here. Next, the owner sets it up: open Terminal (in Applications, Utilities) and "
-                       "type this.", next="setup", trouble=warned)
+            shown.done("Everything is here. Next, the owner sets it up: a few questions, in a window of its own.",
+                       next="setup", trouble=warned)
             _speak("That's all of me. The card beside me says what to do next.")
         return
     if code == 4:

@@ -15,7 +15,8 @@ and nothing is decided for the owner. Run it once after start.sh:
 
 The questions are setup_steps.py's, and setup_engine.py checks the answers and
 keeps the record. This file is only the typing: it prints each question, reads
-what's typed and says what doesn't fit.
+what's typed and says what doesn't fit. The orb's setup window asks the very
+same ones (setup_window.py).
 
 Every rule the assistant ships with is our recommended default; the owner
 keeps, loosens, tightens or removes any of them. The ones without a switch
@@ -35,7 +36,7 @@ import os
 import sys
 import textwrap
 
-from assistant import config, household, setup_engine, setup_steps, system_check
+from assistant import config, household, install_steps, setup_engine, setup_steps, system_check
 from assistant.setup_steps import STEPS
 
 WIDE = 98
@@ -120,11 +121,12 @@ def describe() -> list[str]:
     return out + [f"Needs doing: {x}." for x in probs] + fine
 
 
-def what_next() -> str:
-    """What to do now, going by whether it's really running or set to start."""
+def what_next(where: str = "in this window") -> str:
+    """What to do now, going by whether it's really running or set to start.
+    `where`: how whoever is reading gets to type something."""
     from assistant import main as program
     if "main" not in program.agents_set():
-        return "Next: ./run.sh to try it in this window"
+        return f"Next: ./run.sh to try it {where}"
     if not program.running_with_the_mac():
         return ("It's set to start when you log in, but it isn't running right now. python -m assistant.main agents "
                 "install starts it")
@@ -177,16 +179,13 @@ def _one(step: str, part: str = "") -> int:
 
 
 def _guarded(run, *given) -> int:
+    install_steps.forget("setup")             # a card about an earlier time, now that they're back
     try:
         return run(*given)
     except (EOFError, KeyboardInterrupt):
         print("\nStopped. What's finished is kept; ./setup.sh picks up from here.")
-    except setup_engine.Problem as e:
-        print(e)
-    except household.Problem as e:
-        print(f"\nThe household couldn't be saved ({e}). What's finished is kept.")
-    except (OSError, ValueError) as e:
-        print(f"\nThat couldn't be saved ({type(e).__name__}). What's finished is kept.")
+    except (setup_engine.Problem, OSError, ValueError) as e:        # a household's Problem is a ValueError
+        print(("" if isinstance(e, setup_engine.Problem) else "\n") + setup_steps.went_wrong(e))
     return 1
 
 

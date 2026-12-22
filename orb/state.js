@@ -87,11 +87,14 @@ function controls(state) {
 
 const RECORD_STALE_S = 60;                    // install_steps.py writes it every ten seconds at least
 const MARKS = ["done", "now", "left"];
-const AGAIN = { install: { do: "again", label: "Go on" }, rename: { do: "rename", label: "Try again" } };
+const AGAIN = { install: { do: "again", label: "Go on" }, rename: { do: "rename", label: "Try again" },
+  setup: { do: "setup", label: "Try again" } };
+const SET_UP = { do: "setup", label: "Set it up" };
 const FRESH_S = 600;                          // how long the card says a repair is done
 const words = (s, most) => (typeof s === "string" ? s.slice(0, most) : "");
 
-// How far install_steps.py says it is, or null. One that says it's working
+// How far install_steps.py says it is, or null. Setup leaves one too, "setup",
+// when its window is gone before it could say how it went (setup_window.py). One that says it's working
 // with nobody behind it was cut off. `woke`: the Mac only just did, so
 // everything is old and nothing is judged by that.
 function install(home, now, woke = false) {
@@ -121,7 +124,7 @@ function newName(home, name) {
   return now !== name ? now : "";
 }
 
-// What to type to set it up. The folder is the one sealed inside the orb, never
+// What to type to set it up in Terminal, if its window won't. The folder is the one sealed inside the orb, never
 // one a file names.
 function setupLine(folder) {
   const home = os.homedir() + path.sep;
@@ -133,23 +136,23 @@ function setupLine(folder) {
 // something new to say, so a card that was closed comes back then. `button`
 // is the only thing on it main.js would do. `closed`: the keys of those that
 // were. One that only said it's done makes way for the next then.
-function card({ home, name, folder }, now = Date.now() / 1000, woke = false, closed = []) {
+function card({ home, name }, now = Date.now() / 1000, woke = false, closed = []) {
   const it = install(home, now, woke);
   const other = newName(home, name);
   const said = it && {
     working: () => true,
-    stopped: () => it.what === "install" || other,
-    done: () => !(it.next && setUp(home))
-      && (it.trouble || (it.what === "install" && (setUp(home) ? now - it.at < FRESH_S : !running(home, now)))),
+    stopped: () => it.what !== "rename" || other,
+    done: () => !(it.next && setUp(home)) && (it.trouble || (it.what === "setup" && now - it.at < FRESH_S)
+      || (it.what === "install" && (setUp(home) ? now - it.at < FRESH_S : !running(home, now)))),
   }[it.state]();
   if (said) {
     const key = `${it.go} ${it.state}`;
     if (it.state !== "done" || !other || !closed.includes(key)) return { ...it, key,
-      type: it.next === "setup" && it.state === "done" ? setupLine(folder) : "", close: it.state === "working" ? "Hide" : "Close",
-      button: it.state === "stopped" ? AGAIN[it.what] : null };
+      close: it.state === "working" ? "Hide" : "Close",
+      button: it.state === "stopped" ? AGAIN[it.what] : it.next === "setup" && it.state === "done" ? SET_UP : null };
   }
   if (!other) return null;
-  return { key: `name ${other}`, title: `It's called ${other} now`, steps: [], ask: "", type: "", trouble: "", amount: null,
+  return { key: `name ${other}`, title: `It's called ${other} now`, steps: [], ask: "", trouble: "", amount: null,
     words: `The orb still says ${name}. Changing that builds it again, so macOS asks for this Mac's login password twice.`,
     close: "Later", button: { do: "rename", label: "Change it" } };
 }
@@ -179,4 +182,4 @@ function look(home, name, held, now = Date.now() / 1000, alert = false, woke = f
     jobs: jobs(state), can };
 }
 
-module.exports = { look, card, json, NOTHING };
+module.exports = { look, card, json, setUp, setupLine, NOTHING };

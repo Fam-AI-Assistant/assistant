@@ -51,7 +51,8 @@ from pathlib import Path
 from assistant import (
     boot_file, choices, config, connections, credentials, household, install_steps, mac_use, orb_build, private_logs,
     setup_record, signin_expiry)
-from assistant.setup_engine import HIDDEN, ONE_OF, Asking, Part, Pick, Question, Session, Step, plain_words, yes_no
+from assistant.setup_engine import (
+    HIDDEN, ONE_OF, Asking, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
 
 # The plain-words notice. A plain-words summary only: the LICENSE file governs,
 # and this adds no terms to it. NOTICE_DATE changes whenever the words do, so
@@ -175,7 +176,7 @@ def _household(s: Session, part: str) -> Asking:
     before = household.load()
     old = [] if before.problem else list(before.people.values())
     kind = yield Question(
-        "household.kind", "one or household?", ONE_OF, about=("Is this assistant just for you, or for a household?",),
+        "household.kind", "Which is it?", ONE_OF, about=("Is this assistant just for you, or for a household?",),
         picks=(Pick("one", says="Just you.", also=("just me", "me")),
                Pick("household", says="You and others who live with you. You're the owner: only you can change its "
                     "settings, and what's private to you (your mail, calendar, notes and files) stays yours.",
@@ -190,7 +191,7 @@ def _household(s: Session, part: str) -> Asking:
     if kind == "household":
         others = [x for x in old if x.tier != household.OWNER]
         if others and (yield yes_no("household.same", "Keep them as they are?", True, about=(
-                "Already listed: " + ", ".join(f"{x.name} ({x.tier})" for x in others),))):
+                Now("Already listed: " + ", ".join(f"{x.name} ({x.tier})" for x in others)),))):
             people += [{"id": x.id, "name": x.name, "called": list(x.called), "tier": x.tier} for x in others]
         about = ("Each other person is an adult, a child or a guest. In this version they all get what the Mac in the "
                  "room gets (family reminders, and web search filtered for a child), and nothing of yours unless you "
@@ -241,7 +242,7 @@ def _personality(s: Session, part: str) -> Asking:
             "How should it talk? Pick one to start from, or say it in your own words. (Clean language is its own "
             "choice, in a later step, and holds whichever you pick.)",),
         picks=(*(Pick(name, says=words) for name, words in boot_file.STYLES.items()),
-               *((Pick("yours", says=keep),) if now == "yours" else ()), Pick("own", says="Your own words, typed next.")))
+               *((Pick("yours", says=Now(keep)),) if now == "yours" else ()), Pick("own", says="Your own words, typed next.")))
     words = boot_file.STYLES.get(pick, keep)
     if pick == "own":
         def fits(typed: str) -> str | None:
@@ -361,7 +362,7 @@ def _keys(s: Session, part: str) -> Asking:
             no="That doesn't look like a key (no spaces, 10 to 300 letters and digits). Try again, or press Return.")
         if value:
             credentials.put(key.secret, value)
-            s.kept = True
+            s.kept += 1
             setup_record.note("key", key.name, f"your {key.called.partition(' (')[0]}, in a file of its own")
             s.say("Saved.")
     if part != "google-vision" and _saved("brave-search") != _saved("safe-browsing"):
@@ -380,7 +381,7 @@ def _talk_key(s: Session, part: str) -> Asking:
     keep = cfg["ptt_key"] if cfg["ptt_key"] != "home" or theirs else "right_option"
     picks = [Pick(k, says=says) for k, says in TALK_KEYS.items()]
     if keep not in TALK_KEYS:                 # one they put in the settings themselves
-        picks.append(Pick(keep, says="The one you have now."))
+        picks.append(Pick(keep, says=Now("The one you have now.")))
     key = yield Question(
         "talk key", "Talk key:", ONE_OF, keep=keep, picks=tuple(picks), no="Type one of those names.",
         about=("To talk out loud you hold a key, talk, and let go. Which key? (Not a letter: every press of it, in any "
@@ -435,8 +436,8 @@ def _start(s: Session, part: str) -> Asking:
     from assistant import main as program
     already = bool(program.agents_set())
     if already:
-        yes = yield yes_no("start", "The assistant starts whenever you log in to this Mac. Keep that? (no stops it now, "
-                           "and takes that out)", True)
+        yes = yield yes_no("start", "Start the assistant whenever you log in to this Mac?", True, about=(
+            Now("It does that now. No takes that out, and stops it."),))
     else:                                     # no answer keeps an earlier no
         yes = yield yes_no("start", "Start the assistant whenever you log in to this Mac?", "start" not in s.answers)
     s.answers["start"] = "on" if yes else "off"
@@ -484,12 +485,12 @@ def _choice_part(c: choices.Choice) -> Part:
 
 
 STEPS = (
-    Step("notice", _notice, alone=False, stands=lambda answers: bool(acknowledged(answers))),
+    Step("notice", _notice, alone=False, stands=lambda answers: bool(acknowledged(answers)), waits=False),
     Step("claude", _claude),
-    Step("name", _name, lambda _: household.assistant_name(), owner_only=False),
-    Step("household", _household, _who_now),
+    Step("name", _name, lambda _: household.assistant_name(), owner_only=False, waits=False),
+    Step("household", _household, _who_now, waits=False),
     Step("personality", _personality, _style_now, owner_only=False),
-    Step("memory", _memory, lambda _: _short(config.load()["agent_dir"])),
+    Step("memory", _memory, lambda _: _short(config.load()["agent_dir"]), waits=False),
     Step("keys", _keys, parts=tuple(_key_part(k) for k in KEYS)),
     Step("talk key", _talk_key, lambda _: config.load()["ptt_key"], owner_only=False),
     Step("the Mac", _the_mac, parts=tuple(_mac_part(what) for what in household.AT_THE_MAC)),
@@ -533,6 +534,15 @@ def set_to(item: Item, record: dict) -> str:
     return (step.now(record["answers"]) if step.now else "") or f"answered {record['when'].get(item.step, 'before')}"
 
 
+def went_wrong(e: Exception) -> str:
+    """What stopped a session, in words for the owner."""
+    if isinstance(e, Problem):
+        return str(e)
+    why = f"The household couldn't be saved ({e})" if isinstance(e, household.Problem) else \
+        f"That couldn't be saved ({type(e).__name__})"
+    return why + ". What's finished is kept."
+
+
 # ---- afterwards --------------------------------------------------------------------------------------
 
 def name_the_orb(say) -> bool:
@@ -555,22 +565,24 @@ def at_start() -> dict:
     return {k: config.CFG[k] for k in AT_START}
 
 
-def take_hold(say, finished: list[str], before: dict) -> None:
+def take_hold(say, finished: list[str], before: dict) -> bool:
     """Something changed by itself is only read when the program starts: starts it
     again, at a moment that cuts nothing off. `before`: at_start() from before
-    the questions."""
+    the questions. False if it couldn't be started again."""
     from assistant import main as program
     if "start" in finished:                   # that step has just started it
-        return
+        return True
     renamed = "name" in finished and name_the_orb(say)
     changed = at_start() != before
     if (changed or renamed) and program.running_with_the_mac():
         say("Starting the assistant again so that takes hold, once it's been quiet for a bit (ten minutes at most)...")
-        if not install_steps.bring_in():
-            say("It couldn't be started again at a quiet moment, so that takes hold the next time it starts. "
-                "python -m assistant.main agents install starts it again now.")
-        return
+        if install_steps.bring_in():
+            return True
+        say("It couldn't be started again at a quiet moment, so that takes hold the next time it starts. "
+            "python -m assistant.main agents install starts it again now.")
+        return False
     if renamed:
         install_steps.open_orb(new=True)
     if changed:
         say("That takes hold the next time you start it.")
+    return True

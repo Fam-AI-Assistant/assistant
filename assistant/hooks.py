@@ -7,8 +7,9 @@
   the private folder  settings, who may do what, money records: only this
                       program changes them, never a conversation
   how the Mac is used the owner's own answers, given at the Mac's keyboard
-  and their choices   (mac_use.py, choices.py); a conversation or a job
-                      doesn't run those commands
+  and their choices   (mac_use.py, choices.py) or in setup's window; a
+                      conversation or a job doesn't run those commands, or
+                      click and type in another program's window
   how it behaves      a conversation doesn't touch the hooks and permissions,
                       and a background job doesn't touch the boot file or this
                       program either
@@ -51,12 +52,16 @@ NOTE = ("That has what looks like {} in it. Those never go in a note or a comman
         "(\"it's in the password manager, under Wi-Fi\").")
 PAID = ("That service costs money, so it's only used through the program, which asks the owner first. Ask to spend, "
         "and wait for the answer.")
-MAC_USE = ("How the Mac is used is the owner's own answer, typed at the Mac's keyboard in a Terminal window "
-           "(python -m assistant.mac_use). Say that; it isn't changed or run from here.")
-CHOICES = ("How the assistant behaves is the owner's own choice, typed at the Mac's keyboard in a Terminal window "
-           "(python -m assistant.choices). Say that; it isn't changed or run from here.")
-SETUP = ("Setup is the owner's own, typed at the Mac's keyboard in a Terminal window (./setup.sh in the program's "
-         "folder). Say that; it isn't run from here.")
+MAC_USE = ("How the Mac is used is the owner's own answer, given at the Mac: in setup's window (Control "
+           "and a click on the orb) or typed in Terminal (python -m assistant.mac_use). Say that; it isn't changed or run "
+           "from here.")
+CHOICES = ("How the assistant behaves is the owner's own choice, given at the Mac: in setup's window (Control and "
+           "a click on the orb) or typed in Terminal (python -m assistant.choices). Say that; it isn't changed or run "
+           "from here.")
+SETUP = ("Setup is the owner's own, answered at the Mac: in its window (Control and a click on the orb) or typed in "
+         "Terminal (./setup.sh in the program's folder). Say that; it isn't run from here.")
+DRIVES = ("Nothing here clicks or types in another program's window: that's how the owner answers setup and says yes to "
+          "macOS. Say what needs clicking, and they do it.")
 
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
@@ -67,9 +72,14 @@ _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync
 _MAC_USE = re.compile(r"mac[\W_]*use", re.I)
 _CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;&|]*\bchoices\b|"
                       r"\bclear_for_owner\b|\bconfig\s*\.\s*(?:change|apply)\s*\(", re.I)   # the settings and the owner's alerts too
-_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps)?\b(?!\.py)|\bsetup\.sh\b|"
-                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps)?\b(?!\.py)|"
-                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_engine|\bsetup_steps)\.py", re.I)
+_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_window)?\b(?!\.py)|\bsetup\.sh\b|"
+                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_window)?\b(?!\.py)|"
+                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|window))\.py", re.I)
+# The ways a command moves the pointer or presses keys for somebody.
+_DRIVES = re.compile(r"\bSystem\s+Events\b|\bkeystroke\b|\bkey\s+code\b|\bCGEvent|\bAXUIElement|\bAXPress\b|"
+                     r"\b(?:cliclick|pyautogui|pynput)\b|com\.apple\.systemevents|"
+                     r"\bosascript\b[\s\S]*(?:\bclick\s+(?:at|button|menu|checkbox|radio|pop|row|text|static|UI|window|the|item|"
+                     r"first|last|every|\()|\bperform\s+action\b|\bUI\s+elements?\b|\.(?:click|keyCode|keystroke)\s*\()", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -177,6 +187,8 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
             return NOTE.format(kind)
         looking = only_looks(command)
         if not typed and not looking:
+            if _DRIVES.search(command):
+                return DRIVES
             if _touches(command, cwd, home)[0]:
                 return PRIVATE
             if re.search(r"\.claude(?:/|\b(?!\.))", command, re.I):

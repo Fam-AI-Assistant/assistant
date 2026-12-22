@@ -63,7 +63,7 @@ License, version 3 or later, sections 15 to 17, in the `LICENSE` file. Every
 service you connect, Claude included, is used under your own account and its
 own terms.
 
-Setup shows this again and goes no further until you type "I understand".
+Setup shows this again and goes no further until you say "I understand".
 Every rule it ships with, and why we recommend it, is in
 `RECOMMENDATIONS.md`.
 
@@ -91,7 +91,7 @@ Every rule it ships with, and why we recommend it, is in
   result is checked with it before anything is shown.
 
 Setup also asks for a Google Cloud Vision key, for checking pictures. Nothing
-at the Mac shows pictures yet, so press Return to skip it.
+at the Mac shows pictures yet, so leave it empty to skip it.
 
 ## Install
 
@@ -141,10 +141,14 @@ Terminal (in Applications, Utilities) and type each command.
    may be months later at an update, when macOS doesn't ask. If you think you
    clicked it, don't wait for that. In Keychain Access, delete the certificate
    "Assistant, made on this Mac" with its key, then run `./start.sh` again.
-3. **Set it up.** `./setup.sh` asks one question at a time. Type it yourself;
-   it won't run from Claude Code. Stop any time: `./setup.sh` again picks up
-   where it stopped, and `./setup.sh again` goes through every step with your
-   answers kept. Later, `./setup.sh open` changes just one thing.
+3. **Set it up.** Press **Set it up** on the card beside the orb. A window asks
+   one question at a time, and only your own clicks and typing in it count. Close
+   it any time: what's finished is kept, and it picks up from there. Later,
+   right-click the orb and choose "Change how it's set up..." to change just one
+   thing.
+
+   Would you rather type? `./setup.sh` in Terminal asks the same questions. It
+   won't run from Claude Code.
 4. **Start it.** If you had it start when you log in, it's already running.
    If not, `./run.sh` starts it in that window (`./run.sh --no-voice` for
    typing only), and Ctrl-C stops it.
@@ -153,22 +157,23 @@ Terminal (in Applications, Utilities) and type each command.
 about the two passwords in step 2, in those words, and check they're at the
 Mac. It comes back in a minute or two and leaves the rest going. Look at
 `./start.sh status` every few minutes until it ends with 0. If it ends with 1,
-it says why. Don't run `./setup.sh`, and don't answer its questions for them:
-tell them to open Terminal and type it.
+it says why. Don't run `./setup.sh`, don't click or type in setup's window, and
+don't answer its questions for them: tell them to press **Set it up** on the card
+beside the orb.
 
 **What setup asks, in order:**
 
 | Step | What it's about |
 |---|---|
-| Notice | The notice above; type "I understand" to go on |
+| Notice | The notice above; say "I understand" to go on |
 | Claude | Checks Claude Code is here and signed in |
 | Name | What your assistant is called |
 | Household | Just you, or you and others. You're the owner. In this build the others get only what the Mac gets |
 | Personality | How it talks: warm, butler, cheerful, calm, businesslike, or a sentence of your own |
 | Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another) |
-| Keys | The keys above, hidden as you paste them. Return skips one |
+| Keys | The keys above, hidden as you paste them. Leave one empty to skip it |
 | Talk key | Which key you hold to talk. The right Option key is a good choice on a laptop |
-| The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. Return leaves an item as it is, which is closed until you open it |
+| The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. An item stays as it is, which is closed, until you pick something else |
 | Mail and calendar | Only if you opened them in the step before: how to connect them, and a check that it worked |
 | Choices | Clean language, asking before acting, open mic, how it treats what it reads, and whether the Mac shows how full your plan is |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
@@ -236,6 +241,11 @@ beside the orb offers to change it: press **Change it**. In Terminal, in the
   When the orb isn't open, or the screen is locked, you get the Mac's own
   notification instead, and the card is there when you're back. Closing a
   security alert doesn't clear it from your list.
+- **Setup** is in its right-click menu: "Set it up..." until you've been all the
+  way through, then "Change how it's set up...". While that window is open you can
+  ask the assistant what a question means, once it's running. It can't answer one
+  for you, see what you typed, or say how something is set now. If what you
+  changed starts the orb again, a card says how it went.
 - **Quit it** by right-clicking it. The assistant keeps running, and the orb is
   back at the next login. To open it sooner, it's in the Applications folder in
   your home folder, under your assistant's name.
@@ -274,7 +284,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which |
+| Change one thing from setup: its name, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
@@ -322,6 +332,7 @@ if you left them out on purpose.
 |---|---|
 | The install stopped, or seems stuck | The card beside the orb says why; press Go on. With no orb, `./start.sh status` says where, and `./start.sh` goes on from there |
 | You closed the install's card | Right-click the orb; it's in the menu |
+| Setup's window doesn't open, or says it stopped | Press Try again, or type `./setup.sh`: it's the same questions |
 | Nothing happens when you hold the talk key | Input Monitoring, as above, then start it again. The typing page works meanwhile |
 | It hears the key but not you | System Settings, Privacy & Security, Microphone |
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |

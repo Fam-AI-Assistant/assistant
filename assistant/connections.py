@@ -127,7 +127,7 @@ def questions(say, opened: list[str]):
                 say("  " + line)
             return True
         said = yield setup_engine.Question(
-            "connections.now", "What now?", setup_engine.ONE_OF, about=tuple(found),
+            "connections.now", "What now?", setup_engine.ONE_OF, about=tuple(setup_engine.Now(x) for x in found),
             picks=(setup_engine.Pick("again", says="Check again."),
                    setup_engine.Pick("later", says="Leave this step for later."),
                    setup_engine.Pick("done", says="Keep it as it is.")))

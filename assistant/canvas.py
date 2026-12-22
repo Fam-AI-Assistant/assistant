@@ -11,8 +11,8 @@ assistant can say how current each part is.
 
 What a record holds:
   id, version, saved, created   the document and when; a version counts up
-  kind                          a document, the morning briefing, or one of
-                                the Mac's own windows (KINDS)
+  kind                          a document, the morning briefing, or a panel
+                                in a window of the Mac's own (KINDS)
   by                            who made it: the desk, a background job, or
                                 the program itself
   outside                       why some of its words may be someone else's
@@ -38,7 +38,9 @@ Beside the records, per line:
 
 The Mac's own windows that aren't documents keep their saved record
 elsewhere: the alert panel and a reminder on the Mac are the Mac line's
-Messages (messages.py), read with its Messages tools.
+Messages (messages.py), read with its Messages tools, and what setup's window
+is asking is a note its own program leaves (signals.set_setup), read with
+read_screen.
 """
 from __future__ import annotations
 
@@ -54,7 +56,7 @@ from pathlib import Path
 
 from assistant import cards, household, json_state, private_logs, secret_shapes
 
-KINDS = ("document", "briefing", "setup_step", "panel")
+KINDS = ("document", "briefing", "panel")
 BY = ("desk", "job", "program")
 KEEP = 30                                     # documents kept per person on a line
 ASK_KEEP_S = 14 * 86400                       # one still waiting on an answer is kept this long

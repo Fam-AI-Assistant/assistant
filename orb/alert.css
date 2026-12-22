@@ -89,14 +89,5 @@ progress { display: block; width: 100%; height: 6px; margin: 0 0 8px; appearance
 progress::-webkit-progress-bar { border-radius: 3px; background: rgb(140 200 255 / 22%); }
 progress::-webkit-progress-value { border-radius: 3px; background: rgb(110 200 255); }
 
-code {
-  display: block;
-  margin: 0 0 8px;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 45%);
-  font: 12px/17px ui-monospace, monospace;
-}
-
 p.ask, p.trouble { padding-left: 8px; border-left: 2px solid rgb(255 190 90); }
 button:disabled { opacity: 0.45; }

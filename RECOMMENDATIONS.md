@@ -8,7 +8,8 @@ and what it then does, is yours.
 
 ## The ones with a switch
 
-These you change at the Mac's keyboard, in a Terminal window, typed by you.
+These you change at the Mac: in setup's window (right-click the orb, "Change how
+it's set up...") or typed by you in a Terminal window.
 Nothing said at the Mac and no background job can change them. (These checks
 read a command's text, so they stop the plain ways in, not someone set on
 hiding what they're doing; at the Mac nothing has a shell that could try.)
@@ -69,6 +70,18 @@ including everything on the menu above.
 touch its hooks and permissions, and a background job doesn't touch its
 instructions file or this program either. Without it, something it read could
 talk it into changing its own rules.
+
+**It doesn't click or type in other programs' windows** (`hooks.py`). Setup
+is answered in a window, and macOS asks for your yes in others, so no command
+that moves the pointer or presses keys for you runs from a conversation or a
+job. Without it, something it read could answer for you. The check reads a
+command's text, and macOS has to have allowed that kind of control too.
+
+**Setup's window opens only for the orb you clicked** (`setup_window.py`). It
+goes on only for the orb as it was signed on this Mac, started by macOS, with a
+key that works once. Without it, any program could ask setup's questions and
+answer them. A program you've let control your Mac could still click it, which
+is why opening something further sends you a security alert.
 
 **Web pages are checked before they open** (`safe_web.py`). Only ordinary
 https addresses, never this Mac or your home network, never a site on your

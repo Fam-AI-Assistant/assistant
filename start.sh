@@ -6,7 +6,7 @@
 # run it as well as you can: it looks the Mac over, brings Python, then leaves
 # the long part going in the background and comes back in a minute or two.
 # Nothing here signs in to anything, turns anything on or changes a setting:
-# that's ./setup.sh, which is the owner's own to type.
+# that's setup, which is the owner's own to answer.
 #   ./start.sh          begin, or go on from wherever it stopped
 #   ./start.sh status   how far it is: ends with 0 for all here, 3 for still going, 1 for stopped
 set -euo pipefail
@@ -52,8 +52,8 @@ status() {
     echo "It's all here, and it's been set up."
     return
   fi
-  echo "It's all here. Next, the owner sets it up: in a Terminal window, in this folder, they type ./setup.sh"
-  echo "themselves. (It won't run from Claude Code: the answers are theirs to give.)"
+  echo "It's all here. Next, the owner sets it up: they press Set it up on the card beside the orb, or type"
+  echo "./setup.sh in a Terminal window in this folder. (Not from Claude Code: the answers are theirs to give.)"
 }
 
 case "${1:-}" in

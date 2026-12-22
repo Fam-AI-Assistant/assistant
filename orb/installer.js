@@ -39,7 +39,6 @@ function show(now) {
     all.push(bar);
   }
   if (now.words) all.push(part("p", now.words));
-  if (now.type) all.push(part("code", now.type));
   if (now.ask) all.push(part("p", now.ask, "ask"));
   if (now.trouble) all.push(part("p", now.trouble, "trouble"));
   what.replaceChildren(...all);

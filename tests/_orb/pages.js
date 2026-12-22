@@ -78,17 +78,20 @@ const menus = [];
 const page = hears();                         // the page's end of what main.js sends
 const world = {};                             // what the page was given
 const app = { ...hears(), setPath() {}, setName() {}, enableSandbox() {}, requestSingleInstanceLock: () => true,
-  whenReady: () => ({ then: (fn) => fn() }), quit: () => app.say("before-quit") };
+  whenReady: () => ({ then: (fn) => fn() }), quit: () => app.say("before-quit"), focus() {} };
 const powerMonitor = { ...hears(), now: "active", getSystemIdleState: () => powerMonitor.now };
 const ipcMain = hears();
 let theWindow = null;                         // the orb's
 const theCards = [];                          // each window made for the alerts
 const theInstalls = [];                       // and for the install
+const theSetups = [];                         // and for setup
+const appMenus = [];                          // each menu put on the menu bar, null for none
 const spawned = [];                           // every program it started: what, its words, how
 class BrowserWindow {
   constructor(how) {
     theWindow ||= this;
     this.shown = false;
+    this.focused = false;
     Object.assign(this, hears(), { how, bounds: { x: how.x, y: how.y, width: how.width, height: how.height } });
     this.webContents = { ...hears(), forcefullyCrashRenderer: () => this.webContents.say("render-process-gone", {}, { reason: "killed" }),
       send: (what, now) => {
@@ -101,11 +104,15 @@ class BrowserWindow {
   loadURL(url) {
     if (url.endsWith("/alert.html")) { theCards.push(this); openCards(this, url); }
     if (url.endsWith("/installer.html")) { theInstalls.push(this); openInstall(this, url); }
+    if (url.endsWith("/setup.html")) { if (!theSetups.includes(this)) theSetups.push(this); openSetupPage(this, url); this.say("ready-to-show"); }
     this.webContents.say("did-finish-load");
     return { catch() {} };
   }
   isVisible() { return this.shown; }
-  destroy() { this.gone = true; this.say("closed"); }
+  destroy() { if (!this.gone) { this.gone = true; this.say("closed"); } }
+  close() { this.destroy(); }
+  show() { this.shown = this.focused = true; }
+  isFocused() { return this.focused; }
   setAlwaysOnTop() {}
   setVisibleOnAllWorkspaces() {}
   setContentProtection() {}
@@ -115,7 +122,8 @@ const FRAME = "orb://app/orb.html";
 const say = (what, ...rest) => ipcMain.say(what, { sender: theWindow.webContents, senderFrame: { url: FRAME } }, ...rest);
 const electron = {
   app, BrowserWindow, powerMonitor, ipcMain,
-  Menu: { setApplicationMenu() {}, buildFromTemplate: (items) => ({ popup: () => menus.push(items) }) },
+  Menu: { setApplicationMenu: (menu) => { appMenus.push(menu && menu.items); },
+    buildFromTemplate: (items) => ({ items, popup: () => menus.push(items) }) },
   protocol: { registerSchemesAsPrivileged() {} },
   screen: { ...hears(), getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }),
     getCursorScreenPoint: () => ({ ...pointer }) },
@@ -138,6 +146,10 @@ function element(kind = "") {
   e.addEventListener = e.on;
   e.setAttribute = (k, v) => { e.attributes[k] = v; };
   e.replaceChildren = (...them) => { e.children = them; };
+  e.querySelector = () => e.all().find((c) => c.checked) || null;           // the one that's picked, all that's asked for
+  e.focus = () => { element.focused = e; };
+  e.select = () => {};
+  Object.defineProperty(e, "tagName", { get: () => kind.toUpperCase() });
   e.setPointerCapture = (id) => { e.captured = id; };
   e.classList = { add: (c) => e.classes.add(c), remove: (c) => e.classes.delete(c),
     toggle: (c, on) => (on ? e.classes.add(c) : e.classes.delete(c)) };
@@ -206,6 +218,35 @@ function clickInstall(text, more = {}) {
   c.inside.say("click", { isTrusted: true, target, ...more });
 }
 
+// Setup's page, the same way. What the program behind it says goes in by asks().
+function openSetupPage(which, url) {
+  const inside = hears();
+  const bits = { title: element("h1"), at: element("p"), main: element("main"), buttons: element("footer") };
+  const its = {};
+  const its_window = element();
+  const all = () => Object.values(bits).flatMap((b) => [b, ...b.all()]);
+  const its_document = { createElement: element, documentElement: element(), querySelector: () => bits.main.querySelector(),
+    getElementById: (id) => bits[id] || all().find((e) => e.id === id) || null };
+  const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
+  Object.assign(which, { page: inside, bits, inside: its_window, root: its_document.documentElement });
+  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
+      ipcRenderer: { on: inside.on, send } }) });
+  run(SOURCES["setup.js"], { document: its_document, assistant: its.assistant });
+}
+const setupNow = () => theSetups.filter((c) => !c.gone).at(-1) || null;
+const behind = () => spawned.filter((s) => s[1][1] === "assistant.setup_window").at(-1).at(-1);      // its program
+function asks(now, forMs = 500) {              // the program shows a screen, and it's been up this long
+  behind().stdout.say("data", `${JSON.stringify({ step: "", of: 12, at: 0, said: [], question: null, ...now })}\n`);
+  pass(forMs);
+}
+function clickSetup(text, more = {}) {
+  const { bits, inside } = setupNow();
+  const target = [...bits.buttons.children, ...bits.main.all()].find((e) => e.kind === "button" && e.textContent === text);
+  inside.say("click", { isTrusted: true, target, ...more });
+}
+const heard = () => behind().said.join("").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
 // A click on the button in the alerts' window with that text.
 function clickCard(text, more = {}) {
   const c = cardsNow();
@@ -237,9 +278,13 @@ const os = { tmpdir: () => "/tmp", homedir: () => "/home", userInfo: () => ({ ho
 let holds = 0;
 function start() {                            // main.js, its window, and the way between it and the page
   files.set("/orb/built.json", JSON.stringify({ name: "Juniper", home: HOME, folder: "/home/assistant-app", second: globalThis.SECOND || false }));
-  const crypto = { randomBytes: () => ({ toString: () => `hold${++holds}` }) };
+  const crypto = { randomBytes: () => ({ toString: () => `hold${++holds}` }),
+    createHash: () => ({ update: (t) => ({ digest: () => `sum of ${t}` }) }) };
   const child_process = { spawn: (...how) => {
-    const child = { ...hears(), unref() {} };
+    const child = { ...hears(), said: [], unref() {},
+      stdin: { ...hears(), write: (t) => { child.said.push(t); }, end: () => { child.hungUp = true; } },
+      stdout: { ...hears(), setEncoding() {}, destroy: () => { child.unheard = true; } } };
+    if (globalThis.noPipes) child.stdin = child.stdout = undefined;
     spawned.push([...how, child]);
     return child;
   } };

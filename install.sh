@@ -148,4 +148,4 @@ if [ -n "$orb" ]; then
   exit 4
 fi
 echo "== Installed =="
-echo "Next, set it up: type ./setup.sh yourself, in a Terminal window in this folder."
+echo "Next, set it up: press Set it up on the card beside the orb, or type ./setup.sh in a Terminal window in this folder."

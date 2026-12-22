@@ -68,7 +68,11 @@ def _which(line, given: dict):
 def read_screen(line: str | None, given: dict, took_in=None) -> str:
     if lockdown.refused(line, "mcp__screen__read_screen"):
         return "This line has no screen."
+    if str(given.get("document") or "").strip().lower() == "setup":
+        return screen_text.setup(line) or "Setup's window isn't open here."
     rec, sent = _which(line, given)
+    if rec is None and not given.get("document") and screen_text.setup(line):
+        return screen_text.setup(line)
     if rec is None:
         return ("None of their documents has that id. list_documents names them." if given.get("document") else
                 "Nothing is up on their screen. list_documents names what's saved.")
@@ -217,7 +221,8 @@ def servers(line: str | None, turn, took_in=None, *, job: bool = False) -> dict:
     @tool("read_screen", "The full text of what's up on their screen (or a saved document), with each part's age and "
           "the cards' figures right now. Call it before saying anything about what's on the screen.", {
               "type": "object", "properties": {
-                  "document": {"type": "string", "description": "A saved document's id; leave out for what's up"},
+                  "document": {"type": "string", "description":
+                               "A saved document's id, or setup for what setup's window is asking; leave out for what's up"},
                   "part": {"type": "string", "description": "One part, by its number or title"}}})
     async def read_tool(given):
         return _reply(await asyncio.to_thread(read_screen, line, given or {}, took_in))

@@ -341,12 +341,33 @@ class Setup(Typed):
         for cmd in ("./setup.sh", "cd ~/assistant && ./setup.sh again", ".venv/bin/python -m assistant.setup",
                     "python3 assistant/setup.py", "python -c 'import assistant.setup'", "./setup.sh open keys",
                     "python -c 'from assistant import setup_steps'", "python -m assistant.setup_engine",
-                    "python3 -c 'from assistant.setup_steps import STEPS'", "python assistant/setup_steps.py"):
+                    "python3 -c 'from assistant.setup_steps import STEPS'", "python assistant/setup_steps.py",
+                    "python -m assistant.setup_window", "python -c 'import assistant.setup_window'",
+                    "python3 assistant/setup_window.py"):
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.SETUP, cmd)
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, job=True), hooks.SETUP, cmd)
             self.assertNotEqual(hooks.check("Bash", {"command": cmd}, notes, typed=True), hooks.SETUP, cmd)
         for fine in ("cat assistant/setup.py", "grep -n def assistant/setup_steps.py", "python -m assistant.setup_record"):
             self.assertNotEqual(hooks.check("Bash", {"command": fine}, notes), hooks.SETUP, fine)
+
+    def test_nobody_clicks_or_types_for_the_owner(self):
+        """Setup's window is answered by clicking, so no command drives another program's windows."""
+        notes = str(self.notes)
+        for cmd in ("osascript -e 'tell application \"System Events\" to click button 1 of window 1 of process \"Assistant\"'",
+                    "osascript -e 'tell app \"system  events\" to keystroke \"yes\"'", "osascript x.scpt; cliclick c:200,300",
+                    "osascript -l JavaScript -e 'Application(\"System Events\").keyCode(36)'", "python -c 'import pyautogui'",
+                    "swift -e 'CGEventPost(.cghidEventTap, e)'", "python -c 'AXUIElementPerformAction(b, \"AXPress\")'",
+                    "osascript -e 'tell application id \"com.apple.systemevents\" to click button 1 of window 1'",
+                    "osascript -e 'tell process \"Assistant\" to click button \"Yes\" of window 1'",
+                    "osascript -e 'tell app \"X\"\nclick at {200, 300}\nend tell'",
+                    "osascript -e 'perform action \"AXPress\" of button 1'",
+                    "osascript -l JavaScript -e 'w.buttons[0].click()'"):
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.DRIVES, cmd)
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, job=True), hooks.DRIVES, cmd)
+            self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, typed=True), "", cmd)
+        for fine in ("grep -rn keystroke notes", "osascript -e 'set volume 3'", "python -c 'print(\"key\")'",
+                     "osascript -e 'display notification \"Click to read\"'", "echo click the button"):
+            self.assertNotEqual(hooks.check("Bash", {"command": fine}, notes), hooks.DRIVES, fine)
 
     def test_the_progress_file_is_private_and_damage_starts_over(self):
         self.run_it(self.HOUSEHOLD[:3])
@@ -578,6 +599,13 @@ class OneByItself(Typed):
         self.restarted.reset_mock()
         self.assertIn("takes hold the next time you start it", self.open("talk key", ["f13"])[1])
         self.restarted.assert_not_called()
+
+    def test_coming_back_takes_an_old_card_down(self):
+        self.set_up()
+        for what, stays in (("setup", False), ("install", True)):
+            install_steps.Shown(what, "Setup stopped", ()).stopped("It couldn't be saved.")
+            self.open("talk key", ["f13"])
+            self.assertEqual(bool(install_steps.record()), stays)
 
     def test_one_key(self):
         self.set_up()

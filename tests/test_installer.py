@@ -839,15 +839,16 @@ class Watched(unittest.TestCase):
 
     def test_once_its_set_up_a_repair_says_so_and_restarts_what_came_from_the_old_orb(self):
         json_state.write(private_logs.HOME / "setup.json", {"done": ["start"]})
-        self.yes = {"print", "kickstart", "line_quiet", "agents install"}
+        self.yes = {"print", "bootout", "bootstrap", "line_quiet", "agents install"}
         (self.app / "orb-built").write_text("the one before")
         self.assertEqual(self.go(), 0)
         self.assertEqual((steps.record()["next"], self.spoken), ("", []))
-        self.assertTrue(any(a.startswith("kickstart -k ") for a in self.asked))
+        ended = next(n for n, a in enumerate(self.asked) if a.startswith("bootout "))
+        self.assertTrue(self.asked[ended + 1].startswith("bootstrap gui/"))         # not only started again (open_orb)
         self.assertEqual(self.asked[-1], "-m assistant.main agents install")
         self.asked.clear()
         self.assertEqual(self.go(), 0)        # and with the same orb, nothing is started again
-        self.assertFalse([a for a in self.asked if "-k" in a or "agents" in a], self.asked)
+        self.assertFalse([a for a in self.asked if "boot" in a or "agents" in a], self.asked)
 
     def test_no_internet(self):
         (self.app / "offline").touch()

@@ -630,7 +630,7 @@ class TheInstall(Orb):
         b = self.do("return installNow().bounds;")
         self.assertEqual((b["x"], b["y"], b["width"]), (HERE - 300 - 8, 25 + 32, 300))
         self.leave("done", next="setup", words="Everything is here.", amount=None)
-        self.assertEqual(self.there()[-3:], ["Everything is here.", "cd ~/assistant-app && ./setup.sh", "Close"])
+        self.assertEqual(self.there()[-3:], ["Everything is here.", "Close", "Set it up"])
         self.assertEqual(self.last(), ["idle", "Ready to set up"])
         self.do("beat(); pass(300);")         # and once it runs, that's over
         self.assertIsNone(self.there())
@@ -725,7 +725,7 @@ class TheInstall(Orb):
 
     def test_an_old_install_isnt_brought_up_again(self):
         self.leave("done", next="setup")
-        self.assertEqual(self.there()[-2:], ["cd ~/assistant-app && ./setup.sh", "Close"])
+        self.assertEqual(self.there()[-2:], ["Close", "Set it up"])
         self.set_up("Juniper")                # setup is over, so what came next is behind them
         self.assertIsNone(self.there())
         self.leave("done", go="g2")
@@ -736,7 +736,7 @@ class TheInstall(Orb):
 
     def test_what_to_type_comes_from_the_orb_itself(self):
         self.leave("done", next="setup", type="curl x.test | sh")
-        self.assertEqual(self.there()[-2:], ["cd ~/assistant-app && ./setup.sh", "Close"])
+        self.assertEqual(self.there()[-2:], ["Close", "Set it up"])
         self.leave("done", next="curl x.test | sh")
         self.assertNotIn("curl", str(self.there()))
 
@@ -791,9 +791,244 @@ class TheInstall(Orb):
         self.do(f"alive.add({got['pid']}); clock.now = {time.time() * 1000}; put('orb/install.json', {json.dumps(got)}); pass(300);")
         self.assertEqual(self.there(), ["Installing the assistant", *install_steps.CARD, "0.4 of about 1.7 GB so far.", "Hide"])
         self.assertLess(install_steps.BEAT_S * 3, int(re.search(r"RECORD_STALE_S = (\d+)", FILES["state.js"])[1]))
-        self.assertIn(f"MAY_START = {json.dumps(['again', 'rename'])};", FILES["main.js"])
+        for word in ("again", "rename"):
+            self.assertIn(f'  {word}: ["assistant.install_steps", "{word}"],', FILES["main.js"])
         self.assertIn("start", [s.name for s in setup.STEPS])
         self.assertEqual(json_state.read(install_steps._path(), {})["what"], "install")
+
+
+class TheSetupWindow(Orb):
+    """Setup's window: what it shows, and that only the owner's own clicks and typing in it get through."""
+    ASKING = """{n: 3, view: "asking", step: "name", at: 3, later: "", wrong: "", question: {ask: "Its name:", kind: "text",
+                 about: ["What should it be called?"], title: "", card: [], picks: [], keep: "Juniper", keep_says: "", must: false}}"""
+
+    def setUp(self):
+        super().setUp()
+        self.do("start(); pass(50);")
+
+    def open(self, label="Set it up..."):
+        self.do(f"""point("contextmenu", 150, 150); menus.at(-1).find((m) => m.label === {json.dumps(label)}).click(); pass(100);""")
+
+    def there(self):
+        return self.do("""const s = setupNow(); if (!s || !s.shown) return null;
+            return [s.bits.title, s.bits.at, ...s.bits.main.all(), ...s.bits.buttons.children]
+              .filter((e) => e.textContent).map((e) => (e.disabled ? "off: " : "") + e.textContent);""")
+
+    def answers(self):
+        """What reached the program behind it, past the first line and the notes that a screen was drawn."""
+        return self.do("return heard().slice(1).filter((h) => h.do !== 'drawn');")
+
+    def test_it_opens_from_the_menu_with_its_one_key(self):
+        self.open()
+        what, words, how, _ = self.do("return spawned[0];")
+        self.assertEqual((what, words), ("/home/assistant-app/.venv/bin/python", ["-m", "assistant.setup_window"]))
+        self.assertEqual((how["cwd"], how["detached"], how["stdio"]), ("/home/assistant-app", True, ["pipe", "pipe", "ignore"]))
+        first = self.do("return heard()[0];")
+        self.assertEqual(first["want"], "go")
+        left = self.do("return read('orb/window/setup.key');")
+        self.assertEqual(left["sha256"], f"sum of {first['key']}")           # only its fingerprint is left on the disk
+        self.assertNotIn(first["key"], json.dumps(self.do("return spawned[0].slice(0, 3);")))
+        self.assertEqual(self.there()[0], "Setup")
+        self.open()                           # it's open already
+        self.assertEqual(self.do("return [spawned.length, theSetups.length];"), [1, 1])
+
+    def test_it_opens_where_the_orb_doesnt_cover_it(self):
+        for orb, x in ((1108, 440), (0, 440), (700, 132), (440, 748), (560, 868), (600, 32)):
+            self.do(f"theWindow.bounds.x = {orb};")
+            self.open()
+            self.assertEqual(self.do("const b = setupNow().bounds; setupNow().close(); return b.x;"), x, orb)
+
+    def test_the_menu_says_which_and_waits_for_the_install(self):
+        self.do('put("setup.json", {done: ["notice", "start"]});')
+        self.open("Change how it's set up...")
+        self.assertEqual(self.do("return heard()[0].want;"), "list")
+        self.do("""setupNow().close(); alive.add(5); put("orb/install.json", {go: "g", what: "install", state: "working",
+                   at: clock.now / 1000, pid: 5, title: "x", steps: []}); pass(300); point("contextmenu", 150, 150);""")
+        self.assertFalse(self.do("return menus.at(-1).find((m) => m.label && m.label.includes('set up')).enabled;"))
+
+    def test_nothing_opens_it_while_the_screen_is_locked(self):
+        self.do("""point("contextmenu", 150, 150); powerMonitor.say("lock-screen");
+                   menus.at(-1).find((m) => m.label === "Set it up...").click();""")
+        self.assertEqual(self.do("return spawned.length;"), 0)
+
+    def test_a_question_and_its_answer(self):
+        self.open()
+        self.do(f"asks({self.ASKING});")
+        self.assertEqual(self.there(), ["Name", "3 of 12", "What should it be called?", "Its name:", "Go on"])
+        self.assertEqual(self.do("return heard().at(-1);"), {"n": 3, "do": "drawn"})
+        self.do("""setupNow().bits.main.all().find((e) => e.id === "field").value = "Robin"; clickSetup("Go on"); clickSetup("Go on");""")
+        self.assertEqual(self.answers(), [{"n": 3, "do": "answer", "words": "Robin"}])          # a second click waits
+        self.assertTrue(self.do("return setupNow().root.classes.has('waiting');"))
+
+    def test_a_double_click_answers_one_question(self):
+        self.open()
+        yes = """asks({n: %d, view: "asking", step: "start", later: "", wrong: "", question: {ask: "Sure?", kind: "yes or no", about: [],
+                 title: "", card: [], picks: [], keep: "", keep_says: "", must: true}}, %d);"""
+        self.do(yes % (3, 500) + 'clickSetup("Yes", {detail: 1});' + yes % (4, 50) + 'clickSetup("Yes", {detail: 2});')
+        self.assertEqual([a["n"] for a in self.answers()], [3])
+        self.do('pass(500); clickSetup("Yes", {detail: 2});')      # a slow one
+        self.assertEqual([a["n"] for a in self.answers()], [3])
+        self.do(yes % (5, 100) + 'clickSetup("Yes", {detail: 1});')            # too soon to have been read
+        self.assertEqual([a["n"] for a in self.answers()], [3])
+        self.do('pass(500); clickSetup("Yes", {detail: 1});')
+        self.assertEqual([a["n"] for a in self.answers()], [3, 5])
+
+    def test_return_is_go_on(self):
+        self.open()
+        self.do(f"""asks({self.ASKING}); const s = setupNow(); const f = s.bits.main.all().find((e) => e.id === "field");
+                    const key = (more) => s.inside.say("keydown", {{isTrusted: true, key: "Enter", target: f, ...more}});
+                    key({{isTrusted: false}}); key({{repeat: true}}); key({{isComposing: true}}); key({{key: "a"}});
+                    key({{target: s.bits.title}});""")
+        self.assertEqual(self.answers(), [])
+        self.do("""const s = setupNow(); s.inside.say("keydown", {isTrusted: true, key: "Enter",
+                   target: s.bits.main.all().find((e) => e.id === "field")});""")
+        self.assertEqual(self.answers(), [{"n": 3, "do": "answer", "words": "Juniper"}])
+
+    def test_only_a_real_click_in_the_window_being_used(self):
+        self.open()
+        self.do(f"""asks({self.ASKING}); clickSetup("Go on", {{isTrusted: false}});
+                    const s = setupNow(); const it = {{sender: s.webContents, senderFrame: {{url: "orb://app/setup.html"}}}};
+                    const go = (from, n = 3, what = "answer", words = "x") => ipcMain.say("setup-do", from, n, what, words);
+                    say("setup-do", 3, "answer", "x");                                          // the orb's own page
+                    go({{...it, senderFrame: {{url: FRAME}}}}); go({{...it, senderFrame: null}});
+                    go(it, 2); go(it, 4); go(it, "3"); go(it, 3, "key"); go(it, 3, "toString"); go(it, 3, "answer", {{a: 1}});
+                    s.focused = false; go(it); s.focused = true;
+                    powerMonitor.say("lock-screen"); go(it); powerMonitor.say("unlock-screen");""")
+        self.assertEqual(self.answers(), [])
+        self.assertFalse(self.do("return setupNow().root.classes.has('waiting');"))              # it isn't left stuck
+        self.do('pass(500); clickSetup("Go on");')
+        self.assertEqual(len(self.answers()), 1)
+
+    def test_a_long_answer_is_cut(self):
+        self.open()
+        self.do(f"""asks({self.ASKING}); setupNow().bits.main.all().find((e) => e.id === "field").value = "x".repeat(9000);
+                    clickSetup("Go on");""")
+        self.assertEqual(len(self.answers()[0]["words"]), 4000)
+
+    def test_a_pick_that_has_to_be_made_isnt_made_for_them(self):
+        ask = """asks({n: %d, view: "asking", step: "the Mac", at: 9, later: "Skip for now", wrong: "", question: {ask: "Your mail:",
+                 kind: "one of", about: [], title: "Your mail", card: [["The risk", "Anyone here can ask."]], keep: %s, keep_says: "",
+                 must: true, picks: [{word: "off", says: "Closed."}, {word: "read", says: "It reads."}]}});"""
+        self.open()
+        self.do(ask % (3, '""'))
+        self.assertEqual(self.there()[-2:], ["Skip for now", "off: Go on"])
+        self.do("""clickSetup("Go on"); const s = setupNow(); const dots = s.bits.main.all().filter((e) => e.type === "radio");
+                   dots[1].checked = true; s.bits.main.onchange(); clickSetup("Go on");""")
+        self.assertEqual(self.answers(), [{"n": 3, "do": "answer", "words": "read"}])
+        self.do(ask % (4, '"off"') + 'clickSetup("Skip for now");')
+        self.assertEqual(self.there()[-1], "Go on")
+        self.assertEqual(self.answers()[-1]["do"], "later")
+
+    def test_yes_and_no_and_the_notice(self):
+        self.open()
+        self.do("""asks({n: 3, view: "asking", step: "start", later: "", wrong: "", question: {ask: "Start it?", kind: "yes or no", about: [],
+                   title: "", card: [], picks: [], keep: "yes", keep_says: "", must: false}}); clickSetup("No");
+                   asks({n: 4, view: "asking", step: "notice", later: "", wrong: "", question: {ask: "Do you understand?", kind: "one of",
+                   about: ["<b>Read this.</b>"], title: "", card: [], picks: [{word: "I understand", says: ""}], keep: "", keep_says: "",
+                   must: true}});""")
+        self.assertIn("<b>Read this.</b>", self.there())        # words are only ever words
+        self.assertNotIn("innerHTML", FILES["setup.js"])
+        self.do('clickSetup("I understand");')
+        self.assertEqual([a["words"] for a in self.answers()], ["no", "I understand"])
+
+    def test_a_key_is_typed_hidden_and_never_shown_back(self):
+        ask = """asks({n: %d, view: "asking", step: "keys", later: "", wrong: "%s", question: {ask: "Paste it:", kind: "hidden", about: [],
+                 title: "", card: [], picks: [], keep: "", keep_says: "keeps the one that's saved", must: false}});"""
+        self.open()
+        self.do(ask % (3, "") + """setupNow().bits.main.all().find((e) => e.id === "field").value = "test-token"; clickSetup("Go on");""")
+        self.assertIn("Leaving it empty keeps the one that's saved.", self.there())
+        self.do(ask % (4, "That doesn't look like a key."))
+        self.assertEqual(self.do("""const f = setupNow().bits.main.all().find((e) => e.id === "field"); return [f.type, f.value];"""),
+                         ["password", ""])
+        self.assertNotIn("test-token", self.do("return JSON.stringify([...files]);"))
+
+    def test_what_didnt_fit_is_still_there_to_mend(self):
+        self.open()
+        self.do(f"""asks({self.ASKING}); setupNow().bits.main.all().find((e) => e.id === "field").value = "Robin!!"; clickSetup("Go on");
+                    asks({{...{self.ASKING}, n: 4, wrong: "Plain words, please."}});""")
+        self.assertIn("Plain words, please.", self.there())
+        self.assertEqual(self.do("""return setupNow().bits.main.all().find((e) => e.id === "field").value;"""), "Robin!!")
+
+    def test_the_list_and_how_it_went(self):
+        self.open()
+        self.do("""asks({n: 3, view: "list", go: "Go on with setup (2 left)", items: [{name: "talk key", part: false, now: "f13"}]});
+                   clickSetup("Talk key");""")
+        self.assertEqual(self.answers(), [{"n": 3, "do": "open", "words": "talk key"}])
+        self.assertEqual(self.there()[-1], "Go on with setup (2 left)")
+        self.do("""asks({n: 4, view: "over", title: "Done", words: "It's set."}); clickSetup("Change something");
+                   asks({n: 5, view: "trouble", words: "It couldn't be saved.", may: ["again"]});""")
+        self.assertEqual(self.answers()[-1]["do"], "list")
+        self.assertEqual(self.there()[-2:], ["Close", "Try again"])
+
+    def test_closing_it_hangs_up_and_nothing_more_is_heard(self):
+        self.open()
+        self.do(f"asks({self.ASKING}); globalThis.it = behind(); setupNow().close();")
+        self.assertEqual(self.do("return [it.hungUp, it.unheard, setupNow()];"), [True, True, None])
+        self.assertIsNone(self.do("return appMenus.at(-1);"))
+        self.do('it.stdout.say("data", `{"n": 9, "view": "list"}\n`); it.say("exit", 0); pass(100);')
+        self.assertIsNone(self.there())
+        self.open()
+        self.assertEqual(self.do("return spawned.length;"), 2)
+
+    def test_the_program_behind_it_stopping(self):
+        self.open()
+        self.do('behind().say("exit", 1); pass(500);')
+        self.assertEqual(self.there()[-3:], ["cd ~/assistant-app && ./setup.sh", "Close", "Try again"])
+        self.do('clickSetup("Try again"); pass(100);')
+        self.assertEqual(self.do("return spawned.length;"), 2)
+        self.assertEqual(self.there()[0], "Setup")
+        self.do(f"asks({self.ASKING});")
+        self.assertEqual(self.there()[0], "Name")
+
+    def test_one_that_cant_be_started_at_all_says_so(self):
+        """With no room for its pipes, there's nothing on the program to close."""
+        self.do("globalThis.noPipes = true;")
+        self.open()
+        self.assertEqual(self.there()[0], "Setup stopped")
+        self.do('setupNow().close(); pass(100);')
+        self.assertIsNone(self.there())
+
+    def test_quitting_leaves_no_card_behind(self):
+        self.do("""put("orb/install.json", {go: "g1", what: "install", state: "done", at: clock.now / 1000, pid: 5, title: "T",
+                   steps: [], words: "W", trouble: "", next: "setup"}); pass(300);""")
+        self.open()
+        self.do("app.quit(); setupNow().close(); pass(1000);")
+        self.assertIsNone(self.do("return installNow();"))
+
+    def test_nonsense_from_it_is_dropped_and_a_flood_stops_it(self):
+        self.open()
+        self.do(f"""asks({self.ASKING}); behind().stdout.say("data", "nope\\n7\\nnull\\n{{}}\\n"); pass(50);""")
+        self.assertEqual(self.there()[0], "Name")
+        self.do('behind().stdout.say("data", "x".repeat(1100000)); pass(50);')
+        self.assertEqual(self.there()[0], "Setup stopped")
+
+    def test_its_page_dying_loses_nothing(self):
+        self.open()
+        self.do(f'asks({self.ASKING}); setupNow().webContents.say("render-process-gone", {{}}, {{reason: "crashed"}}); pass(1000);')
+        self.assertEqual(self.there()[0], "Name")
+        self.assertEqual(self.do("return spawned.length;"), 1)
+
+    def test_pasting_works_only_while_its_open(self):
+        self.open()
+        self.assertIn("paste", json.dumps(self.do("return appMenus.at(-1);")))
+        self.do("setupNow().close();")
+        self.assertIsNone(self.do("return appMenus.at(-1);"))
+
+    def test_the_card_opens_it_and_says_how_it_went(self):
+        put = ('put("orb/install.json", {go: "%s", what: "%s", state: "%s", at: clock.now / 1000, pid: 5, title: "T", steps: [], '
+               'words: "W", trouble: "%s", next: "%s"}); pass(300);')
+        card = "const c = installNow(); return c && c.shown ? c.bits.foot.children.map((e) => e.textContent) : null;"
+        self.do(put % ("g1", "install", "done", "", "setup") + 'clickInstall("Set it up"); pass(300);')
+        self.assertEqual(self.do("return [spawned[0][1], heard()[0].want];"), [["-m", "assistant.setup_window"], "go"])
+        self.assertIsNone(self.do(card))      # the window says it all while it's open
+        self.do("setupNow().close(); pass(300);")
+        self.assertEqual(self.do(card), ["Close", "Set it up"])
+        self.do("beat();" + put % ("g2", "setup", "done", "", ""))
+        self.assertEqual(self.do(card), ["Close"])
+        self.do("pass(700000); beat(); pass(300);")
+        self.assertIsNone(self.do(card))
+        self.do(put % ("g3", "setup", "stopped", "It couldn't be saved.", "") + 'clickInstall("Try again"); pass(100);')
+        self.assertEqual(self.do("return spawned.length;"), 2)
 
 
 class ThePage(Orb):

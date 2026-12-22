@@ -27,10 +27,15 @@
 //     the assistant uses macOS's own notifications instead.
 //   - While the assistant is being installed, or the orb is getting its new
 //     name, a card says how far it is, in a third window of the same kind.
-//   - It can start one program, and only when somebody clicks the button for
-//     it on that card: the assistant's own install_steps.py, with one of two
-//     words. Where that is was written into the sealed archive when it was
-//     built, and nothing a page says goes into it.
+//   - Setup has a window of its own, an ordinary one that's typed in. It opens
+//     only when somebody clicks the button for it on that card, or its line in
+//     the orb's menu. The program behind it (setup_window.py) asks the
+//     questions and checks the answers; the orb only shows the one and passes
+//     on the other, and keeps neither.
+//   - Those two are the only programs it starts, install_steps.py with one of
+//     two words and setup_window.py, and only for a click. Where they are was
+//     written into the sealed archive when it was built, and nothing a page
+//     says goes into which one it is.
 //   - It beats every ten seconds (beat.json), so the assistant knows whether
 //     it's up and could be seen, and the watch for dead lines whether it hangs.
 "use strict";
@@ -41,7 +46,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { app, BrowserWindow, Menu, ipcMain, powerMonitor, protocol, screen, session } = require("electron");
-const { look, card, json, NOTHING } = require("./state.js");
+const { look, card, json, setUp, setupLine, NOTHING } = require("./state.js");
 
 const WIDTH = 300;                            // the orb and its rings are this wide and this high
 const HEIGHT = 384;                           // with room for the words and three jobs under it (orb.css)
@@ -54,6 +59,8 @@ const CARDS_GAP = 8;
 const CARDS_PAGE = "orb://app/alert.html";
 const INSTALL_HEIGHT = 520;
 const INSTALL_PAGE = "orb://app/installer.html";
+const SETUP_SIZE = { width: 560, height: 640 };
+const SETUP_PAGE = "orb://app/setup.html";
 const PAGES = {                               // everything a page may load, and what each one is
   "orb.html": "text/html; charset=utf-8",
   "orb.css": "text/css; charset=utf-8",
@@ -65,6 +72,9 @@ const PAGES = {                               // everything a page may load, and
   "alert.js": "text/javascript; charset=utf-8",
   "installer.html": "text/html; charset=utf-8",
   "installer.js": "text/javascript; charset=utf-8",
+  "setup.html": "text/html; charset=utf-8",
+  "setup.css": "text/css; charset=utf-8",
+  "setup.js": "text/javascript; charset=utf-8",
 };
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
   + "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -75,7 +85,14 @@ const LOOK_FAST_MS = 66;                      // and while there's a voice to mo
 const ALERTS_MS = 500;                        // how often it looks for alerts; the assistant waits 4 seconds
 const CARDS_AGAIN_MS = 10000;                 // if their window breaks
 const MOST_ALERTS = 20;
-const MAY_START = ["again", "rename"];        // install_steps.py's words
+const MAY_START = {                           // the only programs, and the words each is given
+  again: ["assistant.install_steps", "again"],
+  rename: ["assistant.install_steps", "rename"],
+  setup: ["assistant.setup_window"],
+};
+const SETUP_SAYS = ["answer", "later", "open", "go", "list", "again"];      // what may be clicked there
+const MOST_TYPED = 4000;                      // letters in one answer (setup_window.py, MOST)
+const MOST_SAID = 1024 * 1024;                // from setup's program at once; one screen of it is a few thousand
 const STARTING_MS = 15000;                    // how long its button rests; by then the card says how it went
 const WOKE_MS = 15000;                        // after a sleep, everything the assistant left is old
 const BEAT_MS = 10000;                        // orb_controls.py takes one 30 seconds old for a stopped orb
@@ -108,6 +125,8 @@ let installHeight = 40;
 let installCard = null;                       // what's on it, or would be if it hadn't been closed
 let installClosed = [];                       // the keys of the last few that were
 let started = null;                           // {at, key, failed}: the button on it was just clicked
+let setup = null;                             // setup's window and the program behind it, while it's open
+let quitting = false;
 let wokeAt = -WOKE_MS;
 const resting = new Set();                    // why nobody can see it: "locked", "asleep", "away"
 
@@ -376,10 +395,12 @@ const CLOSED = path.join(FOLDER, "installer.json");
 const justWoke = () => Date.now() - wokeAt < WOKE_MS;
 
 function lookAtTheInstall() {
+  if (!win || quitting) return;               // a card opened now would be left by itself
   const now = Date.now();
   installCard = card(BUILT, now / 1000, justWoke(), installClosed);
   if (started && (!installCard || installCard.key !== started.key || now - started.at > STARTING_MS) && !started.failed) started = null;
-  if (!installCard || installClosed.includes(installCard.key)) {
+  // While setup is open, only an install that's at work has anything to add.
+  if (!installCard || installClosed.includes(installCard.key) || (setup && installCard.state !== "working")) {
     if (install) install.destroy();
     return;
   }
@@ -387,9 +408,9 @@ function lookAtTheInstall() {
     if (now >= installNotBefore) openInstall();
     return;
   }
-  const { title, steps, words, ask: password, type, trouble, amount, close, button } = installCard;
+  const { title, steps, words, ask: password, trouble, amount, close, button } = installCard;
   const failed = started && started.failed && started.key === installCard.key;
-  const show = { title, steps, words, ask: password, type, amount, close, button, busy: Boolean(started) && !failed,
+  const show = { title, steps, words, ask: password, amount, close, button, busy: Boolean(started) && !failed,
     trouble: failed ? "It couldn't be started. In Terminal, ./start.sh in the assistant's folder does the same." : trouble };
   const text = JSON.stringify(show);
   if (installReady && text !== installShown) {
@@ -413,26 +434,35 @@ function openInstall() {
   });
 }
 
-// The one thing the orb ever starts. Only what the card offers just now, once
-// until it says how that went, and in a group of its own: it outlives the orb,
-// which it may be about to replace.
+// The one place the orb starts anything. In a group of its own: it outlives
+// the orb, which it may be about to replace.
+function run(what, stdio) {
+  const me = os.userInfo();
+  const env = { HOME: me.homedir, USER: me.username, LOGNAME: me.username, TMPDIR: os.tmpdir(), LANG: "en_US.UTF-8",
+    PATH: `${me.homedir}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    ...(BUILT.second ? { ASSISTANT_HOME: BUILT.home } : {}) };
+  const child = spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", ...MAY_START[what]],
+    { cwd: BUILT.folder, env, detached: true, stdio });
+  child.unref();
+  return child;
+}
+
+// The card's button. Only what it offers just now, and once until it says how
+// that went.
 function start(what) {
-  if (!MAY_START.includes(what) || !installCard || !installCard.button || installCard.button.do !== what) return;
+  if (!Object.hasOwn(MAY_START, what) || !installCard || !installCard.button || installCard.button.do !== what) return;
+  if (what === "setup") {
+    openSetup("go");
+    return;
+  }
   if (started && !started.failed) return;
   const mine = started = { at: Date.now(), key: installCard.key, failed: false };
   const failed = (why) => {
     note(`the install couldn't be started (${why})`);
     mine.failed = true;
   };
-  const me = os.userInfo();
-  const env = { HOME: me.homedir, USER: me.username, LOGNAME: me.username, TMPDIR: os.tmpdir(), LANG: "en_US.UTF-8",
-    PATH: `${me.homedir}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
-    ...(BUILT.second ? { ASSISTANT_HOME: BUILT.home } : {}) };
   try {
-    const child = spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", "assistant.install_steps", what],
-      { cwd: BUILT.folder, env, detached: true, stdio: "ignore" });
-    child.on("error", (e) => failed(e.code || e.name));
-    child.unref();
+    run(what, "ignore").on("error", (e) => failed(e.code || e.name));
   } catch (e) { failed(e.code || e.name); }
 }
 
@@ -442,6 +472,131 @@ function setClosed(key) {
     leaveFile(FOLDER, "installer.json", JSON.stringify({ closed: installClosed }));
   } catch (e) { note(`which card was closed couldn't be saved (${e.code || e.name})`); }
   lookAtTheInstall();
+}
+
+// ---- setup's window ------------------------------------------------------------------------
+
+// In the middle, or as far to one side as it takes: the orb floats over
+// everything, so it would cover what there is to read.
+function besideTheOrb(b, a, width) {
+  const middle = a.x + (a.width - width) / 2;
+  if (middle + width + CARDS_GAP <= b.x || middle >= b.x + b.width + CARDS_GAP) return Math.round(middle);
+  const onTheLeft = b.x - a.x >= a.x + a.width - (b.x + b.width);
+  return Math.round(onTheLeft ? Math.max(a.x, b.x - CARDS_GAP - width)
+    : Math.min(a.x + a.width - width, b.x + b.width + CARDS_GAP));
+}
+
+// `want`: "go" for setup itself, "list" for what can be changed. Only ever
+// from a click: on the card, on the menu, or on this window's own Try again.
+function openSetup(want) {
+  if (resting.size || !win) return;
+  if (setup) {
+    setup.win.show();
+    app.focus({ steal: true });
+    return;
+  }
+  const b = win.getBounds();
+  const a = screen.getDisplayNearestPoint({ x: b.x + WIDTH / 2, y: b.y + HEIGHT / 2 }).workArea;
+  const height = Math.min(SETUP_SIZE.height, a.height);
+  const mine = setup = { win: null, child: null, want, now: null, stopped: false, goneAt: [] };
+  mine.win = makeWindow({ x: besideTheOrb(b, a, SETUP_SIZE.width), y: Math.round(a.y + (a.height - height) / 2),
+    width: SETUP_SIZE.width, height }, true);
+  const again = (why) => {                    // the program goes on; only the drawing of it is gone
+    if (setup !== mine) return;
+    const now = Date.now();
+    mine.goneAt = mine.goneAt.filter((t) => now - t < RELOADS_IN_MS).concat(now);
+    note(`setup's page is gone (${why})`);
+    if (mine.goneAt.length > RELOADS) mine.win.destroy();
+    else setTimeout(() => { if (setup === mine) loadIt(); }, 500);
+  };
+  const loadIt = () => mine.win.loadURL(SETUP_PAGE).catch((e) => again(e.code || e.name));
+  mine.win.webContents.on("render-process-gone", (_e, d) => again(d.reason));
+  mine.win.webContents.on("did-finish-load", () => { if (setup === mine) showSetup(); });
+  mine.win.on("closed", () => {
+    hangUp(mine);
+    if (setup === mine) setup = null;
+    Menu.setApplicationMenu(null);
+    lookAtTheInstall();
+  });
+  mine.win.once("ready-to-show", () => { mine.win.show(); app.focus({ steal: true }); });
+  // Pasting takes a menu that has it, even where no menu shows.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: BUILT.name, submenu: [{ label: "Close setup", accelerator: "Command+W", click: () => mine.win.close() }] },
+    { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" },
+      { role: "paste" }, { role: "selectAll" }] },
+  ]));
+  loadIt();
+  askSetup(mine);
+  lookAtTheInstall();
+}
+
+// Starts the program that asks. It goes on only for the key left here, which
+// works once and for half a minute, so nothing else can start it as the orb.
+function askSetup(mine) {
+  hangUp(mine);
+  mine.stopped = false;
+  mine.now = null;
+  let child;
+  const over = (why) => {
+    if (setup !== mine || mine.child !== child || mine.stopped) return;
+    note(`setup's program stopped (${why})`);
+    mine.stopped = true;
+    hangUp(mine);
+    showSetup();
+  };
+  try {
+    const key = crypto.randomBytes(32).toString("hex");
+    leaveFile(FOLDER, "setup.key", JSON.stringify({
+      sha256: crypto.createHash("sha256").update(key).digest("hex"), at: Date.now() / 1000 }));
+    child = mine.child = run("setup", ["pipe", "pipe", "ignore"]);
+    child.on("error", (e) => over(e.code || e.name));
+    child.on("exit", (code) => over(`it ended with ${code}`));
+    child.stdin.on("error", () => { /* it ended, and "exit" says so */ });
+    child.stdout.on("error", () => { /* the same */ });
+    child.stdout.setEncoding("utf8");
+    let said = "";
+    child.stdout.on("data", (text) => {
+      if (setup !== mine || mine.child !== child) return;
+      said += text;
+      const lines = said.split("\n");
+      said = lines.pop();
+      if (said.length > MOST_SAID) return over("it said too much at once");
+      for (const line of lines) {
+        try {
+          const now = JSON.parse(line);
+          if (now && Number.isInteger(now.n)) mine.now = now;
+        } catch { /* not something to show */ }
+      }
+      if (lines.length) showSetup();
+    });
+    child.stdin.write(`${JSON.stringify({ key, want: mine.want })}\n`);
+  } catch (e) {
+    if (!child) child = mine.child = null;
+    over(e.code || e.name);
+  }
+}
+
+// Closing the window ends what's asked, not what's being done: the program
+// finishes the step it's in.
+function hangUp(mine) {
+  const { child } = mine;
+  mine.child = null;
+  if (!child) return;
+  child.stdin?.end();                         // one that couldn't be started has neither
+  child.stdout?.destroy();
+}
+
+function showSetup() {
+  const { win: its, now, stopped } = setup;
+  if (stopped) {
+    its.webContents.send("setup", { n: -1, view: "stopped", said: [], typed: setupLine(BUILT.folder) });
+  } else {
+    its.webContents.send("setup", now || { n: 0, view: "working", said: [] });
+  }
+}
+
+function tellSetup(what) {
+  if (setup.child && !setup.stopped) setup.child.stdin.write(`${JSON.stringify(what)}\n`);
 }
 
 // ---- the window --------------------------------------------------------------------
@@ -475,19 +630,25 @@ function pageGone(why) {
   setTimeout(() => { if (win) load(); }, wait);
 }
 
-function makeWindow(where) {
+const SEE_THROUGH = {
+  type: "panel",                              // a click on it doesn't take you out of what you're typing in
+  transparent: true,
+  frame: false,
+  hasShadow: false,
+  resizable: false,
+  acceptFirstMouse: true,
+};
+const PLAIN = { backgroundColor: "#081020", minWidth: 420, minHeight: 360 };
+
+// `plain`: an ordinary window, to type in, that stays where it's put.
+function makeWindow(where, plain = false) {
   const made = new BrowserWindow({
     ...where,
+    ...(plain ? PLAIN : SEE_THROUGH),
     title: BUILT.name,
-    type: "panel",                            // a click on it doesn't take you out of what you're typing in
-    transparent: true,
-    frame: false,
-    hasShadow: false,
-    resizable: false,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
-    acceptFirstMouse: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -501,8 +662,10 @@ function makeWindow(where) {
   // Asks macOS to leave it out of screen shares and recordings. Newer ones
   // may not listen, so this is never promised as privacy.
   made.setContentProtection(true);
-  made.setAlwaysOnTop(true, "floating");
-  made.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  if (!plain) {
+    made.setAlwaysOnTop(true, "floating");
+    made.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  }
   made.on("unresponsive", () => made.webContents.forcefullyCrashRenderer());   // then it's gone, and opened again
   made.on("page-title-updated", (e) => e.preventDefault());
   return made;
@@ -511,7 +674,7 @@ function makeWindow(where) {
 function open() {
   win = makeWindow({ ...onScreen(savedPlace()), width: WIDTH, height: HEIGHT });
   win.webContents.on("render-process-gone", (_e, d) => pageGone(d.reason));
-  win.on("closed", () => { letGo(); win = null; for (const w of [cards, install]) if (w) w.destroy(); });
+  win.on("closed", () => { letGo(); win = null; for (const w of [cards, install, setup && setup.win]) if (w) w.destroy(); });
   win.webContents.on("did-finish-load", () => { shown = ""; tell(); });      // a new page knows nothing yet
   win.once("ready-to-show", () => win.showInactive());
   load();
@@ -630,6 +793,28 @@ ipcMain.on("installer-do", (e, what) => {
   lookAtTheInstall();
 });
 
+// Setup's page: what was clicked or typed on the screen numbered `n`. It has
+// to be the window that's being used, not one left open behind another.
+ipcMain.on("setup-do", (e, n, what, words) => {
+  if (!setup || !from(e, setup.win, SETUP_PAGE)) return;
+  const { now, stopped } = setup;
+  const used = setup.win.isFocused() && !resting.size;
+  if (used && what === "close") {
+    setup.win.close();
+  } else if (used && !stopped && now && n === now.n && SETUP_SAYS.includes(what) && typeof words === "string") {
+    tellSetup({ n, do: what, words: words.slice(0, MOST_TYPED) });
+  } else {
+    if (used && stopped && n === -1 && what === "again") askSetup(setup);
+    showSetup();                              // or the page would wait for a screen that isn't coming
+  }
+});
+
+ipcMain.on("setup-drawn", (e, n) => {
+  if (setup && from(e, setup.win, SETUP_PAGE) && setup.now && n === setup.now.n && setup.win.isVisible()) {
+    tellSetup({ n, do: "drawn" });
+  }
+});
+
 ipcMain.on("orb-menu", (e) => {
   if (!fromTheOrb(e)) return;
   letGo();
@@ -642,6 +827,9 @@ ipcMain.on("orb-menu", (e) => {
     can.muted ? { label: "Unmute", enabled: can.mute, click: () => ask("unmute") }
       : { label: "Mute", enabled: can.mute, click: () => ask("mute") },
     { type: "separator" },
+    { label: setUp(BUILT.home) ? "Change how it's set up..." : "Set it up...",
+      enabled: !(installCard && installCard.what === "install" && installCard.state === "working"),
+      click: () => openSetup(setUp(BUILT.home) ? "list" : "go") },
     ...(hidden ? [{ label: `${hidden.title}...`, click: () => setClosed("") }] : []),
     { label: "Put the orb back in the corner", click: () => { put(corner()); savePlace(corner()); } },
     { label: "Quit the orb (the assistant keeps running)", click: () => app.quit() },
@@ -651,7 +839,7 @@ ipcMain.on("orb-menu", (e) => {
 // ---- starting ------------------------------------------------------------------------------------
 
 app.on("window-all-closed", () => app.quit());
-app.on("before-quit", letGo);
+app.on("before-quit", () => { quitting = true; letGo(); });
 app.on("second-instance", () => { if (win) { put(win.getBounds()); win.showInactive(); } });
 
 app.whenReady().then(() => {

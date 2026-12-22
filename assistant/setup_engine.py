@@ -4,8 +4,8 @@
 
 A step is a small generator (setup_steps.py): it gives a Question, waits for
 the answer, and goes on from there. A Question is plain data, so whatever is
-asking draws it its own way: a Terminal window today (setup.py), the orb's own
-windows later. The answer is checked here, the same for both.
+asking draws it its own way: a Terminal window (setup.py), or the orb's setup
+window (setup_window.py). The answer is checked here, the same for both.
 
   Question   what's asked, what may be answered, and what no answer means
   Step       one part of setup, and the items in it that can be opened alone
@@ -23,7 +23,7 @@ for the commands that ask one step by themselves too (mac_use.py, choices.py).
 Closing everything at the Mac never waits for it.
 
 Nothing here decides who may answer. Whatever starts a session checks that it's
-the owner, at the Mac (setup.py).
+the owner, at the Mac (setup.py, setup_window.py).
 """
 from __future__ import annotations
 
@@ -51,6 +51,12 @@ class DoesntFit(Exception):
 
 
 # ---- a question ---------------------------------------------------------------------------
+
+class Now(str):
+    """Something to read that says how things are now, or who's in the
+    household. It's for whoever is answering, so the assistant, which anyone in
+    the room can ask, is never told it (setup_window.py)."""
+
 
 @dataclass(frozen=True)
 class Pick:
@@ -171,6 +177,7 @@ class Step:
     owner_only: bool = True
     alone: bool = True                        # whether it can be opened by itself
     stands: Callable[[dict], bool] | None = None  # whether what was answered before still counts, from setup's answers
+    waits: bool = True                        # whether it can be left for later (Session.later)
 
 
 # ---- the record ------------------------------------------------------------------------------
@@ -232,7 +239,9 @@ class Session:
         self._done_before = tuple(self.done)
         self.finished: list[str] = []         # this time
         self.left: list[str] = []             # asked this time, and left for later
-        self.kept = False                     # whether anything has been saved yet
+        self.partly: list[str] = []           # left after something in it was saved already
+        self.kept = 0                         # how many times something has been saved
+        self._kept_then = 0                   # and by the time this step began
         self.step: Step | None = None
         self.question: Question | None = None
         self._asking: Asking | None = None
@@ -263,6 +272,29 @@ class Session:
         if not self._go(value):
             self._next()
 
+    def later(self) -> None:
+        """Leaves the step it's on for later, as it is; on to the next one. What
+        it has saved already stays (`partly`), and one that was finished before
+        still is."""
+        name = self.step.name
+        if not self.step.waits:
+            raise ValueError(f"{name} can't be left for later")
+        self._stop_asking()
+        if name not in self.done:
+            self.left.append(name)
+        self._next()
+
+    def leave(self) -> None:
+        """Stops here, for something opened alone that's to stay as it is."""
+        self._stop_asking()
+        self.step = None
+
+    def _stop_asking(self) -> None:
+        self._asking.close()
+        self.question = None
+        if self.kept > self._kept_then:
+            self.partly.append(self.step.name)
+
     def _wanted(self, name: str) -> bool:
         if self.only:                         # that one, then any finished one it undid
             return name == self.only and name not in self.finished or name in self._done_before and name not in self.done
@@ -272,7 +304,7 @@ class Session:
         for n in range(self._at, len(self.steps)):
             step = self.steps[n]
             if self._wanted(step.name):
-                self._at, self.step = n + 1, step
+                self._at, self.step, self._kept_then = n + 1, step, self.kept
                 self._began(step.name)
                 part = self._part if step.name == self.only else ""
                 self._some = bool(part)
@@ -317,4 +349,4 @@ class Session:
         json_state.write(path(), {"version": VERSION, "done": self.done,
                                   "when": {s: t for s, t in self.when.items() if s in self.done},
                                   "answers": self.answers, "saved": time.strftime("%Y-%m-%d %H:%M")})
-        self.kept = True
+        self.kept += 1

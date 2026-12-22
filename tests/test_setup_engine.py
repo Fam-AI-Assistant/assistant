@@ -126,6 +126,39 @@ class GoingThroughIt(unittest.TestCase):
         self.assertEqual(self.go("b").finished, ["two"])
         self.assertEqual(self.done(), ["one", "two", "three"])
 
+    def test_left_for_later_by_the_window(self):
+        """What its Skip for now and Back do."""
+        def click(what, *answers, **how):
+            with Session(self.steps, lambda _: None, **how) as s:
+                s.start()
+                for a in answers:
+                    s.answer(a)
+                getattr(s, what)()
+                self.waiting = s.question and s.question.key
+            return s
+        s = click("later", "a")
+        self.assertEqual((s.left, self.done(), self.waiting), (["two"], ["one"], "three"))
+        self.assertEqual(self.closed, ["one", "two", "three"])
+        self.go("b", "c")
+        self.assertEqual(click("later", "a", again=True).left, ["two"])    # every step again, and that one's not done now
+        self.go("b", "c")
+        s = click("leave", only="two")
+        self.assertEqual((s.left, s.finished, s.kept, self.waiting, len(self.done())), ([], [], 0, None, 3))
+        self.assertEqual(s.partly, [])
+
+        def saves(s, part):                   # as each key is, once it's given
+            yield yes_no("two", "Two?")
+            s.kept += 1
+            yield yes_no("two.more", "And?")
+        self.steps = (self.steps[0], Step("two", saves), self.steps[2])
+        self.assertEqual(click("leave", "yes", only="two").partly, ["two"])
+        self.assertEqual(click("leave", only="two").partly, [])
+        self.assertEqual(click("later", "a", "yes", again=True).partly, ["two"])
+        self.assertEqual(click("later", "a", again=True).partly, [])       # the step before saved, not this one
+        self.steps = (Step("one", self.step("one"), waits=False),)
+        with self.assertRaises(ValueError):
+            click("later", again=True)
+
     def test_again_asks_every_step(self):
         self.go("a", "b", "c")
         self.asked.clear()

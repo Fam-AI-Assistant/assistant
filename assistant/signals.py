@@ -44,6 +44,9 @@ two the talk button has (click_talk.py) and what the orb's buttons ask for
   controls.json   {voice, muted, stop, replay, asking}: whether there's a voice,
                   whether it's muted, whether Stop and Replay would do
                   anything, and whether it's waiting for a yes or a no
+  setup.json      what setup's window is asking, while it's open. Left by the
+                  window's own program (setup_window.py), for the assistant to
+                  read, so it can say what a question means
 
 Nothing here ever raises: the screen must never be able to stop the voice.
 """
@@ -196,8 +199,35 @@ def said_since(after: float) -> dict:
     return {"now": time.time(), "state": state, "entries": entries}
 
 
+def set_setup(now: dict | None) -> None:
+    """What setup's window is asking, or None once it's closed. Closing only
+    takes down its own: another may have been opened since."""
+    if now is not None:
+        _put_json("setup.json", {**now, "pid": os.getpid(), "at": time.time()})
+        return
+    try:
+        if (setup_now() or {}).get("pid") in (None, os.getpid()):
+            (folder() / "setup.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def setup_now() -> dict | None:
+    """What set_setup left, as long as the program that left it is still there."""
+    got = json_state.read(folder() / "setup.json", None)
+    pid = got.get("pid") if isinstance(got, dict) else None
+    if not isinstance(pid, int) or pid <= 1 or not isinstance(got.get("at"), (int, float)):
+        return None
+    try:
+        os.kill(pid, 0)                       # 0 asks whether it's there; it sends nothing
+    except OSError:
+        return None
+    return got
+
+
 def clear():
-    """At the start: nothing from last time is still true."""
+    """At the start: nothing from last time is still true. Setup's window may
+    be open right through it, so what that says stays."""
     for name in ("waveform.json", "thinking_pid", "direction.json", "reply_done.json", "plan_use.json", "jobs.json",
                  "said.json", "talk.json", "talk_ready", "ask.json", "controls.json"):
         try:

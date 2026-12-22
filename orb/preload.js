@@ -15,7 +15,12 @@
 // The install's page (installer.html): it says how high the card is, and which
 // of its buttons was clicked.
 //
-// main.js looks at where the pointer really is, so nothing here can say.
+// Setup's page (setup.html): it says which button was clicked and what was
+// typed or picked, on which screen, and that the screen is drawn.
+//
+// main.js looks at where the pointer really is, so nothing here can say. In
+// setup's window, which a keyboard works too, it looks at whether that's the
+// window being used.
 "use strict";
 
 const { contextBridge, ipcRenderer } = require("electron");
@@ -25,6 +30,7 @@ const HOLD_MS = 200;                          // held still this long, it's to t
 const RENEW_MS = 400;                         // while it's held; click_talk.py gives up after 1.5 seconds without
 const IN_SIGHT_PX = 380;                      // a card further down than this has to be scrolled to (main.js, CARDS_HEIGHT)
 const NEAR_MS = 4000;                         // how long the buttons stay after the pointer was last seen moving
+const FRESH_MS = 400;                         // a click this soon after a new question was meant for the last one
 
 let over = false;
 let near = 0;                                 // the timer that hides the buttons again
@@ -163,6 +169,47 @@ function theInstall() {
   });
 }
 
+// ---- setup's page ---------------------------------------------------------------------------
+
+function theSetup() {
+  let n = null;                               // the screen that's up
+  let waiting = false;                        // for the next one: one click is one answer
+  let fresh = 0;                              // the timer until the one that's up has been there long enough to read
+  const wait = (now) => {
+    waiting = now;
+    document.documentElement.classList.toggle("waiting", now);
+  };
+  const send = (b) => {
+    if (n === null || waiting || fresh || b.disabled) return;
+    const field = document.getElementById("field");
+    const picked = document.querySelector("input[name=pick]:checked");
+    wait(true);
+    ipcRenderer.send("setup-do", n, b.dataset.do, b.dataset.words || (field || picked || { value: "" }).value);
+  };
+  hear(window, "click", (e) => {
+    const b = button(e, "do");
+    if (b && !(e.detail > 1)) send(b);        // the second half of a double click was meant for the screen before
+  });
+  hear(window, "keydown", (e) => {            // Return in the field or on a pick is Go on
+    const go = document.getElementById("go");
+    if (e.key === "Enter" && !e.repeat && !e.isComposing && go && e.target && e.target.tagName === "INPUT") send(go);
+  });
+  const seen = (which) => { if (n === which) ipcRenderer.send("setup-drawn", which); };
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show) => {
+      ipcRenderer.on("setup", (_e, now) => {
+        show(now);
+        n = now.n;
+        wait(false);
+        clearTimeout(fresh);
+        fresh = setTimeout(() => { fresh = 0; }, FRESH_MS);
+        requestAnimationFrame(() => requestAnimationFrame(() => seen(now.n)));
+      });
+    },
+  });
+}
+
 if (location.pathname === "/alert.html") theAlerts();
+else if (location.pathname === "/setup.html") theSetup();
 else if (location.pathname === "/installer.html") theInstall();
 else theOrb();

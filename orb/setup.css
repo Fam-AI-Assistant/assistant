@@ -1,0 +1,106 @@
+/* Copyright (C) 2026 Project Maintainers
+   SPDX-License-Identifier: AGPL-3.0-or-later
+
+   Setup's window: an ordinary one, in the colors of the cards beside the orb.
+   What's asked scrolls, and the buttons stay in sight under it. */
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; height: 100%; }
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: rgb(8 16 32);
+  color: rgb(235 245 255);
+  font: 14px/21px system-ui, sans-serif;
+  cursor: default;
+  color-scheme: dark;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  padding: 20px 28px 12px;
+}
+
+h1 { margin: 0; font: 600 20px/26px system-ui, sans-serif; }
+#at { flex: none; margin: 0; font-size: 12px; opacity: 0.75; }
+
+main { flex: 1; overflow: hidden auto; padding: 4px 28px 20px; overflow-wrap: anywhere; user-select: text; }
+main p { margin: 0 0 12px; white-space: pre-line; }
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { border-radius: 4px; background: rgb(140 200 255 / 45%); }
+
+footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 28px 18px;
+  border-top: 1px solid rgb(140 200 255 / 20%);
+}
+footer .first { margin-right: auto; }
+
+.said { padding: 8px 12px; border-radius: 8px; background: rgb(140 200 255 / 8%); }
+.ask { font-weight: 600; }
+.wrong { padding-left: 10px; border-left: 2px solid rgb(255 190 90); }
+.small { font-size: 12px; line-height: 18px; opacity: 0.85; }
+
+dl { margin: 0 0 14px; padding: 12px 14px; border: 1px solid rgb(120 200 255 / 40%); border-radius: 12px; }
+dt { font-size: 12px; opacity: 0.8; }
+dd { margin: 0 0 8px; }
+dd:last-child { margin: 0; }
+
+label.pick { display: flex; gap: 10px; margin: 0 0 8px; padding: 9px 12px; border: 1px solid rgb(140 200 255 / 28%); border-radius: 10px; }
+label.pick:hover, label.pick:has(:checked) { border-color: rgb(110 200 255); background: rgb(20 34 60); }
+label.pick input { margin: 4px 0 0; accent-color: rgb(110 200 255); }
+label.pick b { display: block; font-weight: 600; }
+
+#field {
+  width: 100%;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid rgb(140 200 255 / 50%);
+  border-radius: 8px;
+  background: rgb(0 0 0 / 40%);
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  min-height: 32px;
+  padding: 4px 18px;
+  border: 1px solid rgb(140 200 255 / 50%);
+  border-radius: 16px;
+  background: rgb(20 34 60);
+  color: inherit;
+  font: inherit;
+}
+button:hover { background: rgb(40 80 140); }
+button.main { border-color: rgb(110 200 255); background: rgb(28 84 150); }
+button.main:hover { background: rgb(38 104 180); }
+button:disabled { opacity: 0.45; }
+:focus-visible { outline: 2px solid rgb(150 215 255); outline-offset: 2px; }
+h1:focus-visible { outline: none; }           /* it's only where the reading starts */
+
+ul { margin: 0; padding: 0; list-style: none; }
+li.part { padding-left: 20px; }
+li button {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  margin: 0 0 4px;
+  border-color: transparent;
+  border-radius: 8px;
+  text-align: left;
+}
+li button span { opacity: 0.75; text-align: right; }
+
+code { display: block; margin: 0 0 12px; padding: 8px 10px; border-radius: 6px; background: rgb(0 0 0 / 45%); font: 13px/19px ui-monospace, monospace; }
+
+/* Something was clicked, and what comes next isn't here yet (preload.js). */
+.waiting main, .waiting footer { opacity: 0.6; }
