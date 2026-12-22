@@ -582,9 +582,11 @@ class JobsAndTheDeskInTheConversation(Conversation):
             self.assertFalse(await self.permitted(b, "Write", file_path=str(self.notes / name)), name)
         self.assertTrue(await self.permitted(b, "Write", file_path=str(self.notes / "trips" / "list.csv")))
         # and through the checks every call meets first
-        self.assertEqual(await self.call(b, "Write", file_path=inside, content="x"), "")
-        self.assertEqual(await self.call(b, "Edit", file_path=str(self.notes / "CLAUDE.md")), hooks.JOB_RULES)
-        self.assertEqual(await self.call(b, "Bash", command="cat $ASSISTANT_HOME/secrets/x"), hooks.SECRETS)
+        self.assertIn("doesn't have that", await self.call(b, "Write", file_path=inside, content="x"))   # a phone's job has no files
+        with mock.patch.object(lockdown, "refused", return_value=""):
+            self.assertEqual(await self.call(b, "Write", file_path=inside, content="x"), "")
+            self.assertEqual(await self.call(b, "Edit", file_path=str(self.notes / "CLAUDE.md")), hooks.JOB_RULES)
+            self.assertEqual(await self.call(b, "Bash", command="cat $ASSISTANT_HOME/secrets/x"), hooks.SECRETS)
         live = await self.brain()                                # a live line still asks for each of these
         self.assertFalse(await self.permitted(live, "Write", file_path=inside))
 
@@ -801,7 +803,7 @@ class Lists(Case):
             self.assertTrue(lockdown.refused(line, "mcp__desk__dispatch"), line)
             self.assertIn("mcp__desk", lockdown.denied(line))
         self.assertNotIn("Bash", lockdown.builtins(OWNER, desk=True))
-        self.assertIn("Bash", lockdown.builtins(OWNER))
+        self.assertNotIn("Bash", lockdown.builtins(OWNER, job=True))
         # Searching the web needs no yes anywhere (brain._permit lets it through first), so it isn't the job list's.
         self.assertEqual(hooks.job_allows("WebSearch", {}), False)
 

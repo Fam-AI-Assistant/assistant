@@ -9,6 +9,7 @@ license-files = ["LICENSE", "AUTHORS"]
 # from this, has every package at the version that was tested.
 dependencies = [
     "claude-agent-sdk>=0.2.192",
+    "cryptography>=51.0.1",
     "en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl",
     "httpx>=0.28",
     "kokoro==0.9.4",

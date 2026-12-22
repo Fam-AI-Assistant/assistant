@@ -15,6 +15,10 @@ when the program doesn't. Each pass:
     off (line_quiet.py). Until then it waits, and if it's still waiting
     after half an hour the owner hears why.
 
+  * The phone's door, while it's switched on and says it's open: it's asked
+    whether it's there (phone_door.py's /alive). No answer on two passes in a
+    row counts the same as a loop that has stopped.
+
 A program that was only just started isn't judged: it gets two minutes to
 come up. After a restart it gets a minute and a half before it's judged
 again, and it's restarted three times an hour at most. Each restart is one
@@ -48,7 +52,7 @@ import sys
 import time
 
 from assistant import (
-    alerts, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
+    alerts, config, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
 from assistant.config import ORB_APP, label
 from assistant.vlog import log
 
@@ -70,6 +74,10 @@ def _state_path():
 
 def _orb_path():
     return private_logs.HOME / "upkeep" / "watchdog-orb.json"
+
+
+def _door_path():
+    return private_logs.HOME / "upkeep" / "watchdog-door.json"
 
 
 def load_state(path=None) -> dict:
@@ -164,6 +172,18 @@ def check(now: float | None = None) -> str:
     return f"{did}; {orb}" if orb else did
 
 
+def _door_silent() -> bool:
+    """The phone's door says it's open and hasn't answered for two passes."""
+    from assistant import phone_door
+    phone, was = config.load()["phone"], load_state(_door_path()).get("missed")
+    was = was if isinstance(was, int) else 0
+    silent = bool(phone["on"] and phone_door.state().get("open") and not phone_door.alive(phone["port"]))
+    missed = was + 1 if silent else 0
+    if missed != was:
+        json_state.write(_door_path(), {"missed": missed})
+    return missed > 1
+
+
 def _check_program(now: float, slept: bool) -> str:
     st = load_state()
     name = label("main")
@@ -182,6 +202,10 @@ def _check_program(now: float, slept: bool) -> str:
     restarts = st["restarts"] = _this_hour(st, now)
     if heartbeat.program_running(now):
         stopped = heartbeat.stopped_inside(now)
+        try:
+            stopped = stopped or ([heartbeat.PHONE] if _door_silent() else [])
+        except Exception as e:                # what else has stopped is still judged
+            log(f"[watchdog] the phone's door couldn't be asked ({type(e).__name__})")
         if not stopped:
             return _healthy(st, now)
         st.setdefault("down_since", now)

@@ -144,6 +144,11 @@ DEFAULTS = {
     "show_usage": False,
     # A page in this Mac's own browser to type into the same conversation.
     "text_chat": {"enabled": True, "port": 8795},
+    # The owner's iPhone (phone_door.py). Setup's phone step switches it on. The
+    # port is only inside this Mac; address_port is the one Tailscale carries to
+    # it, chosen when the door first opens and kept, because the phone knows it.
+    # address_to is the port here it was last pointed at. The door sets both.
+    "phone": {"on": False, "port": 8797, "address_port": 0, "address_to": 0},
     # Background work waits when the plan runs low (usage_gate.py): past
     # hold_at percent of the five-hour window it waits for the window to start
     # again; past stop_at of either the window or the week, nothing in the
@@ -197,7 +202,8 @@ CHOICES = {
     "effort": ("", "low", "medium", "high", "max"),
     "weather.units": ("f", "c"),
 }
-LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "free_searches": (0, 1_000_000),
+LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "phone.port": (1024, 65535),
+          "phone.address_port": (0, 65535), "phone.address_to": (0, 65535), "free_searches": (0, 1_000_000),
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
           "transcript_days": (1, 3650), "alert_email.port": (1, 65535), "weather.lat": (-90, 90),
           "weather.lon": (-180, 180)}

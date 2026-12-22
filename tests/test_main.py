@@ -869,9 +869,10 @@ class TheProgram(Case, unittest.IsolatedAsyncioTestCase):
         running = asyncio.ensure_future(main.run(voice=False, stop=stop, signals_too=False))
         for _ in range(100):
             await asyncio.sleep(0.05)
-            if all(heartbeat.state(n) == heartbeat.OK for n in heartbeat.RUNNERS if n != heartbeat.WATCHDOG):
+            if all(heartbeat.state(n) == heartbeat.OK for n in heartbeat.expected() if n != heartbeat.WATCHDOG):
                 break
-        for name in heartbeat.RUNNERS:
+        self.assertNotIn(heartbeat.PHONE, heartbeat.expected())           # it's switched off, so it isn't missed
+        for name in heartbeat.expected():
             if name != heartbeat.WATCHDOG:
                 self.assertEqual(heartbeat.state(name), heartbeat.OK, name)
         self.assertEqual(heartbeat.stopped_inside(), [])

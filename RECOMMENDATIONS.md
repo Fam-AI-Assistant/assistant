@@ -147,6 +147,37 @@ you open there is a grant on that line, never "your" line, so the household's
 walls keep working for everyone else at the Mac. Your Claude account's other
 connectors stay closed there.
 
+**Your iPhone has a menu of its own** (`household.py`, `lockdown.py`). The
+app isn't here yet, and the part of setup that asks about it isn't either;
+this is what it starts with. On: your mail, calendar, notes, background jobs,
+documents, briefing, searching the web, the browser and your plan's usage.
+Off: spending, and other services connected to your Claude account. That last
+one can be a bank, or anything else you ever connected, and whoever holds your
+unlocked phone could ask about it. The shell, the Mac's files and the settings
+are never on a phone. A connector for Home Assistant is refused everywhere
+until the smart home has rules of its own.
+
+**The phone gets in over your own Tailscale network, never the open internet**
+(`phone_door.py`, `tailnet.py`). The door listens inside this Mac only, and
+Tailscale carries your phone to it, signed in as you. If Tailscale's public
+kind, Funnel, is ever on for that address, the door shuts and you're told. It's
+off until setup's phone step switches it on. Without it, anyone who found the
+address could try the door. Your Tailscale account is part of the lock, so
+turn on two-step sign-in for whatever you sign in to it with. If this Mac has
+other accounts, somebody on one could take the door's place while the
+assistant is stopped, and see what the phone sends then.
+
+**Each phone has its own key, and you say yes at the Mac**
+(`devices.py`, `phone_pair.py`). The key is made in the phone and never leaves
+it, every request is signed with it, and any phone can be taken off by itself.
+Adding one takes a code from the Mac's screen, the same four digits on both
+screens, and your yes; you get a security alert each time. It can't be done
+from a conversation, a job or your own Claude Code, and not until an alert
+could reach you away from the Mac. Without it, one stolen password would be
+every phone. For a lost phone, take it off here and then remove it on
+Tailscale's admin page too. Backups leave the phones out, so after getting a
+Mac back from one you add them again.
+
 **The weather gets a town, never an address** (`place_lookup.py`,
 `weather_here.py`). Setup turns a street address down, and what's kept and sent
 is rounded to about half a mile. Without it, outside services learn where you

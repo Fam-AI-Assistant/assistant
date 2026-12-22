@@ -15,7 +15,8 @@ hasn't started it yet, which isn't trouble.
 A loop whose rounds can take a while (fetching, building the briefing, a
 background job) beats on its own while it runs (keep_beating), so a slow
 round isn't taken for a stopped one. main starts every loop named in RUNNERS;
-one that isn't started counts as stopped once the program is running.
+one that isn't started counts as stopped once the program is running. The
+phone's door is judged only while it's switched on (expected).
 
 Never raises: a beat that can't be written is logged once and the loop goes
 on.
@@ -29,10 +30,10 @@ import os
 import re
 import time
 
-from assistant import json_state, private_logs
+from assistant import config, json_state, private_logs
 from assistant.vlog import log
 
-PROGRAM, WATCHDOG = "program", "watchdog"
+PROGRAM, WATCHDOG, PHONE = "program", "watchdog", "phone"
 # name: (what to call it, how often it beats, in seconds)
 RUNNERS = {
     PROGRAM: ("the assistant itself", 30),
@@ -42,6 +43,7 @@ RUNNERS = {
     "recap": ("the morning recap", 60),
     "backups": ("the backup runner", 60),
     "upkeep": ("the upkeep check", 60),
+    PHONE: ("the phone's door", 30),
     WATCHDOG: ("the watch for dead lines", 60),
 }
 SLACK_S = 60
@@ -105,13 +107,19 @@ def program_running(now: float | None = None) -> bool:
     return state(PROGRAM, now) == OK
 
 
+def expected() -> list[str]:
+    """The runners that should be going round on this Mac: all of them, less
+    the phone's door while it's switched off."""
+    return [n for n in RUNNERS if n != PHONE or config.load()["phone"]["on"]]
+
+
 def stopped_inside(now: float | None = None) -> list[str]:
     """The loops inside a running program that have stopped (or never
     started), by name. Empty while the program itself isn't running: then
     it's the program that's down, not them."""
     if not program_running(now):
         return []
-    return [n for n in RUNNERS if n not in (PROGRAM, WATCHDOG) and state(n, now) != OK]
+    return [n for n in expected() if n not in (PROGRAM, WATCHDOG) and state(n, now) != OK]
 
 
 def _ago(seconds: float) -> str:
@@ -130,7 +138,8 @@ def report(now: float | None = None) -> list[str]:
     now = time.time() if now is None else now
     prog = state(PROGRAM, now)
     out = []
-    for name, (called, _every) in RUNNERS.items():
+    for name in expected():
+        called = RUNNERS[name][0]
         st, at = state(name, now), last(name)
         if prog == NOT_STARTED and name != WATCHDOG:
             out.append(f"{called[0].upper()}{called[1:]}: hasn't been started on this Mac yet.")

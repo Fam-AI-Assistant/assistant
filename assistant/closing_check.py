@@ -74,7 +74,7 @@ def missing(since: float = 0.0, now: float | None = None) -> list[str]:
         return heartbeat.state(name, now) == heartbeat.OK and (heartbeat.last(name) or 0) >= since
     if "main" not in kinds or not _by_macos() or not up(heartbeat.PROGRAM):
         return [heartbeat.RUNNERS[heartbeat.PROGRAM][0]]
-    names = [n for n in heartbeat.RUNNERS if n != heartbeat.WATCHDOG or "watchdog" in kinds]
+    names = [n for n in heartbeat.expected() if n != heartbeat.WATCHDOG or "watchdog" in kinds]
     gone = [heartbeat.RUNNERS[n][0] for n in names if not up(n)]
     return gone + (["the orb"] if "orb" in kinds and not orb_controls.up(now) else [])
 

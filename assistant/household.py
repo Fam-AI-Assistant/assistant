@@ -20,6 +20,10 @@ says which tiers may ever have a thing; "on" in the file says whether it's
 switched on there. So no edit to the file can give a child's line the owner's
 mail.
 
+"on" for a person's phone is their menu (PHONE_ITEMS): each item on or off.
+The shell, the Mac's files and the settings are never a phone's, whatever the
+file says.
+
 "mac_use" is the owner's own answer to how the Mac is used and what of
 theirs it may open there, item by item (mac_use.py asks it at the Mac's
 keyboard). It sits apart from the Mac's line on purpose: that line always
@@ -79,11 +83,20 @@ CEILING = {
     "documents": ONLY_OWNER,
     "briefing": ONLY_OWNER,
     "usage": ONLY_OWNER,
+    "other_services": ONLY_OWNER,             # connectors they added to their own Claude account, besides mail and calendar
     "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
     "settings": ONLY_OWNER,
     "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
 }
 ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
+# What the owner's phone can have besides those, and whether we recommend it.
+PHONE_ITEMS = {
+    "mail": True, "calendar": True, "notes": True, "jobs": True, "documents": True, "briefing": True,
+    "web_search": True,                       # pictures too
+    "browser": True, "usage": True,
+    "other_services": False, "paid": False,
+}
+NEVER_BY_PHONE = frozenset({"files", "settings"})   # no person's line can have these, whatever its file says
 OFF, READ, CHANGE, ON = "off", "read", "change", "on"
 # Everything of the owner's their answer about the Mac can ever open there,
 # and how far each goes. Settings never: they're changed at the keyboard only.
@@ -292,7 +305,7 @@ def may(line_id: str | None, what: str) -> bool:
         return False
     if line_id == MAC and what in AT_THE_MAC:
         return _mac_level(house, what) != OFF
-    if here.tier not in CEILING.get(what, ()):
+    if here.tier not in CEILING.get(what, ()) or here.person and what in NEVER_BY_PHONE:
         return False
     return what in ALWAYS_ON or what in here.on
 
@@ -398,6 +411,25 @@ def kept_bindings(line_id: str | None) -> list[str]:
 
 def owner() -> Person | None:
     return next((p for p in load().people.values() if p.tier == OWNER), None)
+
+
+def phone_line(person: str) -> str:
+    """The line this person's phones use, made with what we recommend the
+    first time one is paired. All their phones share it. Only pairing calls
+    this (phone_pair.py), after the owner's yes at the Mac."""
+    lid = f"{person[:34].rstrip('-')}-phone"
+
+    def with_it(data: dict) -> dict:
+        lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
+        had = lines.get(lid)
+        if had is not None:
+            _need(isinstance(had, dict) and had.get("person") == person, "that phone's line belongs to somebody else")
+            return data
+        # "their phone" on purpose: the assistant is told this, and never what the phone is called.
+        new = {"person": person, "device": "their phone", "on": [w for w, ours in PHONE_ITEMS.items() if ours]}
+        return {**data, "lines": {**lines, lid: new}}
+    change(with_it)
+    return lid
 
 
 def assistant_name() -> str:

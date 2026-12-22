@@ -55,7 +55,11 @@ class Case(unittest.TestCase):
 
 class Lines(Case):
     def test_only_the_owner_has_the_mac_and_private_things(self):
-        for tool in (*lockdown.FILES, *lockdown.WEB, MAIL_READ, MAIL_SEND, EVENT, "mcp__browser__browser",
+        for tool in lockdown.FILES:               # nobody's phone: only a job at the Mac, once the owner opens that
+            for line in [OWNER, *OTHERS]:
+                for job in (False, True):
+                    self.assertTrue(lockdown.refused(line, tool, job=job), (line, tool))
+        for tool in (*lockdown.WEB, MAIL_READ, MAIL_SEND, EVENT, "mcp__browser__browser",
                      "mcp__spend__ask_to_spend", "mcp__somebodys_notes__search"):
             self.assertEqual(lockdown.refused(OWNER, tool), "", tool)
             for line in OTHERS:
@@ -74,13 +78,21 @@ class Lines(Case):
                 self.assertTrue(lockdown.refused(line, tool), (line, tool))
 
     def test_switched_off_stops_at_once(self):
-        self.assertEqual(lockdown.refused(OWNER, "Bash"), "")
+        self.assertEqual(lockdown.refused(OWNER, "WebSearch"), "")
         self.switch(OWNER, ["mail"])
-        for tool in ("Bash", "WebSearch", EVENT, "mcp__browser__browser"):
+        for tool in ("mcp__somebodys_bank__get_balance", "WebSearch", EVENT, "mcp__browser__browser"):
             self.assertTrue(lockdown.refused(OWNER, tool), tool)
         self.assertEqual(lockdown.refused(OWNER, MAIL_READ), "")
         self.assertIn("Bash", lockdown.denied(OWNER))
         self.assertIn("mcp__claude_ai_Google_Calendar", lockdown.denied(OWNER))
+
+    def test_the_smart_home_waits_for_its_own_rules(self):
+        for tool in ("mcp__claude_ai_Home_Assistant__ha_call_service", "mcp__homeassistant__turn_on", "mcp__ha__get_state",
+                     "mcp__my_house__ha_get_state", "mcp__hass-mcp__x", "mcp__my_house__HassTurnOn", "mcp__x__HassLightSet"):
+            for line in [OWNER, *OTHERS]:
+                self.assertEqual(lockdown.refused(line, tool), lockdown.SMART_HOME, (line, tool))
+        for tool in ("mcp__shared_lists__get", "mcp__chart__what_have_i"):
+            self.assertEqual(lockdown.refused(OWNER, tool), "", tool)
 
     def test_a_damaged_household_leaves_nobody_anything(self):
         private_logs.write(hh.path(), "{oops")
@@ -138,6 +150,30 @@ class Hooks(Case):
                        "grep -r made /", "rg made /", "find / -type f", "tar cf x.tar /", "cd / && grep -r made .",
                        "python3 -c \"import os; os.walk('/')\"",
                        f"cat {link}/brave-search", f"cat<{home}/secrets/x", typed=typed)
+
+    def test_the_phones_are_closed_the_same_way(self):
+        home = private_logs.HOME
+        private_logs.write(home / "phone" / "devices.json", "{}")
+        for typed in (False, True):
+            for tool in ("Read", "Edit", "Write"):
+                self.refuses(hooks.PHONES, tool, {"file_path": str(home / "phone" / "devices.json")}, typed=typed)
+            for tool, given in (("Grep", {"path": f"{home}/phone", "pattern": "x"}), ("Glob", {"pattern": f"{home}/phone/*"}),
+                                ("Glob", {"path": f"{home}/phone", "pattern": "*"})):
+                self.refuses(hooks.PHONES, tool, given, typed=typed)
+            self.shell(hooks.PHONES, f"cat {home}/phone/devices.json", f"cat {home}/ph*/*", f"rm {home}/phone/used.log",
+                       f"cd {home} && cat phone/pairing.json", f"cd {home}; ls phone", "ls $ASSISTANT_HOME/phone",
+                       f"python3 -c \"open('{home}/phone/devices.json').read()\"", typed=typed)
+            self.shell(hooks.PHONES, "python -m assistant.phone_pair", ".venv/bin/python -m assistant.phone_pair off 1",
+                       ".venv/bin/python assistant/phone_pair.py", "python3 -c 'from assistant import phone_door; phone_door.switch(True)'",
+                       "python3 -c 'from assistant import config, devices; devices.start_over()'",
+                       "python3 -c 'import assistant.tailnet as t; t.take_down(443, 1)'", "tailscale serve --bg 3000",
+                       "tailscale funnel 443 on", "tailscale down", "tailscale --socket=x up", "/usr/local/bin/tailscale logout",
+                       "TAILSCALE_BE_CLI=1 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve reset",
+                       "echo hi; tailscale set --ssh", "tailscale --socket /x/y serve --bg 3000",
+                       "tailscale \\\n  serve --bg 3000", typed=typed)
+        self.shell("", f"tail -n 50 {home}/logs/assistant.log | grep phone", "cat assistant/phone_pair.py", "tailscale status",
+                   "tailscale serve status --json", "tailscale ping the-mac", ".venv/bin/python -m unittest tests.test_phone_pair",
+                   "grep -rn phone_door ~/Documents", "python3 -c 'import sounddevice; print(sounddevice.query_devices())'", typed=True)
 
     def test_the_home_folder_written_the_short_way(self):
         with mock.patch.object(private_logs, "HOME", Path.home() / ".assistant"):

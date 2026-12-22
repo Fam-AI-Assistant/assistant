@@ -184,6 +184,7 @@ class ToADrive(World):
 
     def test_whats_gathered(self):
         private_logs.write(private_logs.HOME / "logs" / "assistant.log", "x\n")
+        private_logs.write(private_logs.HOME / "phone" / "devices.json", "{}")          # a phone taken off never comes back with a backup
         os.symlink("CLAUDE.md", self.notes / "link.md")
         to = private_logs.owner_only(self.world / "to")
         got = backups._everything(to)
@@ -191,7 +192,8 @@ class ToADrive(World):
         for name in ("Notes/CLAUDE.md", "Notes/Home/To do.md", "Notes/photo.png", "Settings and records/settings.json",
                      "Settings and records/logs/assistant.log", "Read me first.txt"):
             self.assertIn(name, got.sums)
-        self.assertEqual([n for n in got.sums if "secrets" in n or "backups" in n or n.endswith(".lock")], [])
+        self.assertEqual([n for n in got.sums if "secrets" in n or "backups" in n or "/phone/" in n or n.endswith(".lock")],
+                         [])
         for p in to.rglob("*"):
             if p.is_file():
                 self.assertNotIn(KEY.encode(), p.read_bytes(), p)
@@ -812,6 +814,8 @@ class TheRestart(World):
         heartbeat.forget("backups")
         self.assertEqual(REAL_MISSING(0, NOW), ["the backup runner"])
         beat()
+        heartbeat.forget(heartbeat.PHONE)                                    # its door is switched off
+        self.assertEqual(REAL_MISSING(0, NOW), [])
         self.agents.append("orb")
         with mock.patch.object(orb_controls, "up", return_value=False):
             self.assertEqual(REAL_MISSING(0, NOW), ["the orb"])

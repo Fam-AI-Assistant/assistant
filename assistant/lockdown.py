@@ -8,11 +8,16 @@ to ask for; then each call is checked again as it's made, so something switched
 off stops at once, even in the middle of a conversation.
 
 The one thing not on a list: a connector the owner added to their own Claude
-account. It works on the owner's own line and nowhere else, and what it hands
-back is treated as written by a stranger (web_guard.py). The one exception is
-the owner's own answer about the Mac (household.mac_level): their mail and
-calendar connectors there, reading only or reading and changing, as they
-chose. Every other connector stays refused at the Mac either way.
+account. A bank or anything else can be one, so it works on the owner's own
+line only while they've switched on "other_services" there, and nowhere else.
+What it hands back is treated as written by a stranger (web_guard.py). One for
+Home Assistant is refused everywhere: the smart home has rules of its own, and
+they aren't built. The owner's mail and calendar connectors are listed below,
+and at the Mac they follow the owner's own answer (household.mac_level):
+reading only or reading and changing, as they chose.
+
+Claude Code's own file and shell tools are never a phone's, its background
+jobs' included.
 
 What each item the owner opens at the Mac gives that line (the line itself
 stays nobody's):
@@ -44,7 +49,7 @@ NOTHING = re.compile(r"(?!)")
 
 @dataclass(frozen=True)
 class Server:
-    feature: str | None                       # the row of household.CEILING it needs; None: the owner's own connector
+    feature: str                              # the row of household.CEILING it needs
     outside: bool                             # what it hands back was written outside the house
     acts: str | None = None                   # the kind of action its tools take (web_guard.KINDS), if any
     looks: re.Pattern = NOTHING               # the tools of it that only look, when it also acts
@@ -88,7 +93,9 @@ SERVERS = {
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
-ADDED = Server(None, outside=True, acts="other")
+ADDED = Server("other_services", outside=True, acts="other")
+# A connector that's plainly for the smart home, by its own name or its tools'.
+HOUSE = re.compile(r"(?i:home[\W_]*assistant|(?<![a-z])(?:hass|ha)(?![a-z]))|Hass(?=[A-Z])")
 _LOOKS = frozenset("get list search read find fetch view describe query lookup".split())
 CHANGES = frozenset(
     "accept activate add and append apply approve archive arm assign book buy call cancel change charge checkout clear "
@@ -148,22 +155,22 @@ def at_mac(what: str, job: bool = False, then: str | None = None) -> str:
     return level
 
 
-def has(line: str | None, feature: str | None, job: bool = False, then: str | None = None) -> bool:
+def has(line: str | None, feature: str, job: bool = False, then: str | None = None) -> bool:
     """Whether a conversation on this line has this at all right now."""
     if line == household.MAC and feature in household.AT_THE_MAC:
         return at_mac(feature, job, then) != household.OFF
-    return household.may(line, feature) if feature else _owners_own(line)
+    return household.may(line, feature)
 
 
 def builtins(line: str | None, desk: bool = False, job: bool = False, then: str | None = None) -> list[str]:
     """The built-in tools this line has. The rest don't exist there. The front
     desk (`desk`) never has the shell or files, whoever's line it is: its turns
-    stay short, and the work goes to a background job. At the Mac, a job has
-    them when the owner opened the shell and the Mac's files there."""
+    stay short, and the work goes to a background job. Only a job started at
+    the Mac has them, when the owner opened the shell and the Mac's files
+    there."""
     out = list(ALWAYS)
     if _owners_own(line):
         out += WEB if household.may(line, "web_search") else ()
-        out += FILES if household.may(line, "files") and not desk else ()
     elif line == household.MAC and job and not desk and at_mac("files", job, then) == household.ON:
         out += FILES
     return out
@@ -180,6 +187,9 @@ DESK = ("The front desk doesn't do that itself. If it's for the owner's line, ha
         "dispatch; otherwise say it can't be done here.")
 
 
+SMART_HOME = "The smart home isn't connected to the assistant yet. Say so plainly and don't look for another way to it."
+
+
 def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, then: str | None = None) -> str:
     """Why this line can't use this tool right now, or "". `job` and `then`
     are a background job's, and what was open at the Mac when it was asked
@@ -189,8 +199,8 @@ def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, 
     server = server_for(tool)
     if server is None:
         ok = tool in builtins(line, desk, job, then)
-    elif server.feature is None:
-        ok = _owners_own(line)
+    elif server is ADDED and HOUSE.search(tool):
+        return SMART_HOME
     elif line == household.MAC and server.feature in household.AT_THE_MAC:
         level = at_mac(server.feature, job, then)
         ok = level in (household.CHANGE, household.ON) or level == household.READ and only_looks(tool)

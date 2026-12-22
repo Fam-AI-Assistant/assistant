@@ -25,7 +25,7 @@ from tests.test_walls import HOUSE, OWNER
 
 from assistant import (
     alerts, brain, config, credentials, deferred, desk, flight_recorder, heartbeat, household as hh, install_steps,
-    json_state, line_quiet, line_watchdog, lockdown, main, messages, morning_recap, orb_controls, private_logs, signin_expiry,
+    json_state, line_quiet, line_watchdog, lockdown, main, messages, morning_recap, orb_controls, phone_door, private_logs, signin_expiry,
     system_check, transcript, upkeep, vendor_status)
 
 NOW = datetime(2031, 3, 5, 10, 0).timestamp()          # a Wednesday morning
@@ -104,6 +104,14 @@ class Beats(UpCase):
         self.assertEqual(heartbeat.stopped_inside(NOW), [])
         self.assertEqual(heartbeat.problems(NOW), ["the assistant itself isn't running",
                                                    "the watch for dead lines has stopped"])
+
+    def test_the_phones_door_counts_only_while_its_switched_on(self):
+        all_beating(but=(heartbeat.PHONE,))
+        self.assertEqual((heartbeat.stopped_inside(NOW + 5), heartbeat.problems(NOW + 5)), ([], []))
+        self.assertFalse([r for r in heartbeat.report(NOW + 5) if "door" in r])
+        config.change(phone={"on": True})
+        self.assertEqual(heartbeat.stopped_inside(NOW + 5), [heartbeat.PHONE])
+        self.assertEqual(heartbeat.problems(NOW + 5), ["the phone's door has stopped"])
 
     def test_a_damaged_beat_counts_as_none(self):
         for bad in ("not json", '{"at": "soon"}', '{"at": NaN}', '{"at": Infinity}', "[]"):
@@ -192,6 +200,24 @@ class Watch(UpCase):
         all_beating()
         self.assertEqual(line_watchdog.check(NOW + 5), "all's well")
         self.assertEqual(self.restarts, [])
+
+    def test_a_phones_door_that_says_its_open_and_doesnt_answer(self):
+        all_beating()
+        with mock.patch.object(phone_door, "alive", return_value=False) as alive:
+            json_state.write(phone_door._state_path(), {"open": True})
+            self.assertEqual(line_watchdog.check(NOW + 5), "all's well")    # it's switched off
+            alive.assert_not_called()
+            config.change(phone={"on": True})
+            self.assertEqual(line_watchdog.check(NOW + 6), "all's well")    # once is nothing yet
+            alive.return_value = True
+            self.assertEqual(line_watchdog.check(NOW + 7), "all's well")
+            alive.return_value = False
+            self.assertEqual(line_watchdog.check(NOW + 8), "all's well")
+            self.assertIn("the phone's door stopped; restarted", line_watchdog.check(NOW + 9))
+            self.assertEqual(self.restarts, [line_watchdog.label("main")])
+            json_state.write(phone_door._state_path(), {"open": False, "why": "Funnel is on"})
+            all_beating(NOW + 200)
+            self.assertEqual(line_watchdog.check(NOW + 201), "it's back")   # shut on purpose
 
     def test_a_stuck_program_is_restarted_by_its_name(self):
         stale_since(NOW - 600)

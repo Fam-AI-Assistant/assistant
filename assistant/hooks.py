@@ -4,6 +4,9 @@
 
   the Keychain        closed to the shell (keychain_guard.py)
   saved secrets       nothing reads, searches or changes that folder
+  the phones          the same for the folder that says which phones are paired;
+                      and nothing here pairs one, takes one off, or changes
+                      Tailscale, the owner's typed sessions included
   the private folder  settings, who may do what, money records: only this
                       program changes them, never a conversation
   how the Mac is used the owner's own answers, given at the Mac's keyboard
@@ -19,7 +22,8 @@
 Every conversation carries these inside it (brain.py). The owner's own typed
 Claude Code sessions in the notes folder run this file as a command instead,
 from the settings boot_file.py puts there. Those are the owner at the keyboard,
-so they may change the settings; the secrets stay closed there too.
+so they may change the settings; the secrets and the phones stay closed there
+too.
 
 A shell command is judged by its text. That stops accidents and the plain ways
 in, not somebody set on hiding what they're doing.
@@ -63,6 +67,10 @@ SETUP = ("Setup is the owner's own, answered at the Mac: in its window (Control 
 DRIVES = ("Nothing here clicks or types in another program's window: that's how the owner answers setup and says yes to "
           "macOS. Say what needs clicking, and they do it.")
 
+PHONES = ("The owner's phones are closed to you: which ones are paired, adding one, and taking one off. So is changing "
+          "Tailscale, which carries them. The owner does that at the Mac, typed in a Terminal window of their own "
+          "(python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
+
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
 # Commands that go through everything below where they start.
@@ -80,6 +88,12 @@ _DRIVES = re.compile(r"\bSystem\s+Events\b|\bkeystroke\b|\bkey\s+code\b|\bCGEven
                      r"\b(?:cliclick|pyautogui|pynput)\b|com\.apple\.systemevents|"
                      r"\bosascript\b[\s\S]*(?:\bclick\s+(?:at|button|menu|checkbox|radio|pop|row|text|static|UI|window|the|item|"
                      r"first|last|every|\()|\bperform\s+action\b|\bUI\s+elements?\b|\.(?:click|keyCode|keystroke)\s*\()", re.I)
+_PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices)\b(?!\.py)|"
+                     r"\bimport\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet)\b(?!\.py)|"
+                     r"\bassistant\b[^\n;&|]*\bimport\b[^\n;&|]*\bdevices\b|"
+                     r"\bpython[\d.]*\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet|assistant/devices)\.py|"
+                     r"\btailscale[\"']?(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:(?:serve|funnel)\b(?!\s+status\b)|"
+                     r"(?:up|down|set|login|logout|switch|cert|lock|configure|drive|file|ssh|update|web|debug)\b)", re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -165,15 +179,21 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     the keyboard; `job` is a background job."""
     cwd = cwd or config.CFG["agent_dir"]
     home = _real(str(private_logs.HOME), cwd)
-    secrets = home + "/secrets"
+    closed = ((home + "/secrets", SECRETS), (home + "/phone", PHONES))
     why = keychain_guard.check(given)
     if why:
         return why
     if tool == "Bash":
         command = str(given.get("command") or "")
-        named, over = _touches(command, cwd, secrets)
-        if named or over or re.search(re.escape(Path(home).name) + r"\b.*\bsecrets\b", command, re.I | re.S):
+        for folder, no in closed:
+            if any(_touches(command, cwd, folder)):
+                return no
+        ours = re.escape(Path(home).name) + r"\b"
+        if re.search(ours + r".*\bsecrets\b", command, re.I | re.S):
             return SECRETS
+        # Not every "phone" after it: looking for the word in a log is fine.
+        if re.search(ours + rf".*\bphone/|\b(?:cd|pushd)\b[^\n;&|]*{ours}.*\bphone\b", command, re.I | re.S):
+            return PHONES
         if _PAID.search(command):
             return PAID
         if not typed and _MAC_USE.search(command):
@@ -186,6 +206,8 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
         if kind:
             return NOTE.format(kind)
         looking = only_looks(command)
+        if not looking and _PHONES.search(command.replace("\\\n", " ")):
+            return PHONES
         if not typed and not looking:
             if _DRIVES.search(command):
                 return DRIVES
@@ -199,14 +221,18 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     if tool in READS + CHANGES + SEARCHES:
         path = str(given.get("file_path") or given.get("notebook_path") or given.get("path") or ".")
         real = _real(path, cwd)
-        if _inside(real, secrets) or tool in SEARCHES and _inside(secrets, real):
-            return SECRETS
+        for folder, no in closed:
+            if _inside(real, folder) or tool in SEARCHES and _inside(folder, real):
+                return no
         if tool in SEARCHES:
             pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
             start = _real(os.path.join(real, re.split(r"[*?\[{]", pattern)[0] or "."), cwd)
-            if (pattern.startswith(("/", "~")) or ".." in pattern) and (
-                    _inside(start, secrets) or _inside(secrets, os.path.dirname(start)) or _inside(secrets, start)):
-                return SECRETS
+            if pattern.startswith(("/", "~")) or ".." in pattern:
+                for folder, no in closed:
+                    if _inside(start, folder):
+                        return no
+                if any(_inside(folder, os.path.dirname(start)) or _inside(folder, start) for folder, _ in closed):
+                    return SECRETS
     if tool in CHANGES:
         if not typed:
             if _inside(real, home):

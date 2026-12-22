@@ -26,7 +26,7 @@ import time
 
 from assistant import (
     alerts, backups, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
-    private_logs, signin_expiry, vendor_status)
+    phone_door, private_logs, signin_expiry, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
          "backups", "privacy")
@@ -46,10 +46,16 @@ def _free_gb() -> float | None:
 
 # ---- each check: (problems, fine) --------------------------------------------------------------
 
+def _door() -> list[str]:
+    """Why the owner's phone can't reach the assistant, while it's switched on."""
+    why = phone_door.state().get("why") if config.load()["phone"]["on"] else ""
+    return [f"the phone can't reach the assistant: {why}"] if why else []
+
+
 def running(now: float | None = None) -> tuple[list[str], list[str]]:
     if heartbeat.state(heartbeat.PROGRAM, now) == heartbeat.NOT_STARTED:
         return [], ["The assistant hasn't been started on this Mac yet, so there's nothing running to check."]
-    probs = heartbeat.problems(now)
+    probs = [*heartbeat.problems(now), *_door()]
     if probs and not heartbeat.program_running(now):
         probs += [s for s in line_watchdog.status_lines(now) if not s.startswith("Nothing wrong")]
     return probs, ([] if probs else ["Everything that should be running is running."])
@@ -214,7 +220,7 @@ def run(item: str = "everything", now: float | None = None) -> str:
 
 def recap_problems(now: float | None = None) -> list[str]:
     """The few things the morning recap should mention, in a few words each."""
-    out = list(heartbeat.problems(now))
+    out = [*heartbeat.problems(now), *_door()]
     why = signin_expiry.problem(now)
     if why:
         out.append(why)

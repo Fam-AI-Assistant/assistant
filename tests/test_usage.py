@@ -413,8 +413,9 @@ class Wired(Conversation):
 
     async def test_a_helper_in_a_job_only_looks(self):
         job = await self.brain(job=True)
-        out = await job._before({"tool_name": "Edit", "tool_input": {"file_path": "a.md"}, "agent_id": "h1",
-                                 "cwd": str(self.notes)}, "id", None)
+        with mock.patch.object(brain.lockdown, "refused", return_value=""):       # as for a job at the Mac with files opened
+            out = await job._before({"tool_name": "Edit", "tool_input": {"file_path": "a.md"}, "agent_id": "h1",
+                                     "cwd": str(self.notes)}, "id", None)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecisionReason"], fanout_guard.LOOK_ONLY)
 
     async def test_every_turn_is_counted(self):
@@ -449,12 +450,12 @@ class Wired(Conversation):
         self.assertEqual(seen, [])
         self.assertEqual(usage_log.rows([OWNER])[-1]["kind"], "warm")
         b._hidden = True
-        self.assertEqual(await self.call(b, "Read", file_path="x"), brain.HIDDEN)
+        self.assertEqual(await self.call(b, "TodoWrite"), brain.HIDDEN)
         b._hidden = False
         Claude.script = [["hang"]]
         self.assertEqual(await b.quiet_turn("keep warm", timeout=0.1), "timeout")
         self.assertFalse(b._hidden)
-        self.assertEqual(await self.call(b, "Read", file_path="x"), "")
+        self.assertEqual(await self.call(b, "TodoWrite"), "")
 
     async def test_nothing_hidden_on_top_of_a_turn(self):
         b = await self.brain()

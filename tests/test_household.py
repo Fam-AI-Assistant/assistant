@@ -89,7 +89,24 @@ class AGoodFile(Case):
         everyones = {"reminders", "weather", "shared_lists", "web_search", "screen"}
         for lid in LINES:
             self.assertEqual({f for f in hh.CEILING if hh.may(lid, f)},
-                             set(hh.CEILING) if lid == "sam-phone" else everyones, lid)
+                             set(hh.CEILING) - {"files", "settings"} if lid == "sam-phone" else everyones, lid)
+
+    def test_the_phones_menu(self):
+        d = copy.deepcopy(GOOD)
+        del d["lines"]["sam-phone"]
+        hh.save(d)
+        self.assertEqual(hh.phone_line("sam"), "sam-phone")
+        may = {f for f in hh.CEILING if hh.may("sam-phone", f)}
+        self.assertEqual(may - hh.ALWAYS_ON, {f for f, ours in hh.PHONE_ITEMS.items() if ours})
+        self.assertEqual({f for f, ours in hh.PHONE_ITEMS.items() if not ours}, {"other_services", "paid"})
+        self.assertEqual(set(hh.PHONE_ITEMS) & hh.NEVER_BY_PHONE, set())
+        self.assertEqual(hh.line("sam-phone").device, "their phone")
+        hh.save(change(["lines", "sam-phone", "on"], ["mail"]))
+        self.assertEqual(hh.phone_line("sam"), "sam-phone")             # one that's there stays as they set it
+        self.assertFalse(hh.may("sam-phone", "calendar"))
+        hh.save(change(["lines", "sam-phone", "person"], "robin"))
+        with self.assertRaises(hh.Problem):
+            hh.phone_line("sam")
 
     def test_an_unknown_line_has_nothing(self):
         for lid in ("", None, "sam", "Mac", "sam-phone "):

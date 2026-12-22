@@ -166,20 +166,25 @@ class WhatItMayDo(Conversation):
         mac, mine, job = [await self.brain(x, job=j) for x, j in (("mac", False), (OWNER, False), (OWNER, True))]
         self.assertTrue(await self.call(mac, "Bash", command="ls"))
         self.assertTrue(await self.call(mac, MAIL_READ))
-        self.assertEqual(await self.call(mine, "Bash", command="ls"), "")
-        self.assertEqual(await self.call(mine, "Bash", command="cat $ASSISTANT_HOME/secrets/x"), hooks.SECRETS)
-        self.assertEqual(await self.call(job, "Edit", file_path="CLAUDE.md"), hooks.JOB_RULES)
-        self.assertEqual(await self.call(mine, "Edit", file_path="CLAUDE.md"), "")
+        for b in (mine, job):                     # the shell and files are never a phone's
+            for tool, given in (("Bash", {"command": "ls"}), ("Read", {"file_path": "x"}), ("Edit", {"file_path": "x"})):
+                self.assertIn("doesn't have that", await self.call(b, tool, **given), tool)
+        with mock.patch.object(lockdown, "refused", return_value=""):      # and the checks behind that one
+            self.assertEqual(await self.call(mine, "Bash", command="ls"), "")
+            self.assertEqual(await self.call(mine, "Bash", command="cat $ASSISTANT_HOME/secrets/x"), hooks.SECRETS)
+            self.assertEqual(await self.call(mine, "Read", file_path=str(brain.private_logs.HOME / "phone" / "x")), hooks.PHONES)
+            self.assertEqual(await self.call(job, "Edit", file_path="CLAUDE.md"), hooks.JOB_RULES)
+            self.assertEqual(await self.call(mine, "Edit", file_path="CLAUDE.md"), "")
         self.assertEqual(await self.call(mine, MAIL_READ), "")
         self.assertIn("needs the person's own words", await self.call(mine, MAIL_SEND))
 
     async def test_a_check_that_breaks_or_hangs_is_a_no(self):
         b = await self.brain()
         with mock.patch.object(hooks, "check", side_effect=RuntimeError):
-            self.assertIn("couldn't be checked", await self.call(b, "Read", file_path="x"))
+            self.assertIn("couldn't be checked", await self.call(b, MAIL_READ))
         with mock.patch.object(brain, "CHECK_S", 0.05), \
                 mock.patch.object(hooks, "check", side_effect=lambda *a, **k: __import__("time").sleep(0.3)):
-            self.assertIn("couldn't be checked", await self.call(b, "Read", file_path="x"))
+            self.assertIn("couldn't be checked", await self.call(b, MAIL_READ))
         out = await b._before({}, "id", None)
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
