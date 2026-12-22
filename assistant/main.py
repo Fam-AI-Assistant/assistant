@@ -32,7 +32,8 @@
 # orb to draw. The Mac's line can show pictures there, a few more phrases change
 # how the orb looks, and how many messages nobody has read is left for it. What a
 # turn is moved to talk_line.py, and the owner's phone has a line of its own
-# (phone_turns.py).
+# (phone_turns.py), with a screen of its own (phone_screens.py) and the browser
+# inside its app (phone_browser.py).
 """The assistant itself: the voice at the Mac, the typing page, and every loop behind them.
 
 One program, started by macOS when the owner logs in (or by run.sh in a
@@ -50,7 +51,7 @@ Terminal window). It runs:
                     done here too (orb_controls.py).
   a phone's line    the owner's, from their paired phone (phone_turns.py),
                     through the phone's door; the Mac's line and voice go on
-                    beside it
+                    beside it. What its app draws is phone_screens.py's
   keeping it ready  the conversation is opened a little after the start,
                     summed up when it grows long and the line is quiet
                     (compaction.py), and kept warm only if the owner turned
@@ -94,9 +95,9 @@ from pathlib import Path
 
 from assistant import (
     backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
-    line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_door, phone_feed, phone_turns,
+    line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
-    upkeep, usage_gate, usage_meters, web_search)
+    ui_control, upkeep, usage_gate, usage_meters, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -116,14 +117,19 @@ AGENTS = Path.home() / "Library" / "LaunchAgents"
 
 # ---- each conversation's own tools ------------------------------------------------------------
 
-def conversation_tools(line: str, ask=None) -> dict:
+def conversation_tools(line: str, ask=None, phone=None) -> dict:
     """A conversation's own tools beyond the desk's, by their name in
     lockdown.SERVERS. The conversation keeps only what its line may have. On a
-    phone, `ask` puts the question about spending money to the person holding it.
-    Pictures show beside the Mac's orb, so only the Mac's line has them until
-    the phone app can draw them; the browser waits for that too."""
-    shown = {"pictures": pictures.server(line, orb_controls.show_pictures, orb_controls.why_no_pictures)} \
-        if line == household.MAC else {}
+    phone, `ask` puts the question about spending money to the person holding
+    it, and `phone` is its screen (ui_control.OnPhone): pictures show there
+    instead of beside the orb, and only a phone has the app's own screens and
+    its browser."""
+    shown = {}
+    if line == household.MAC:
+        shown = {"pictures": pictures.server(line, orb_controls.show_pictures, orb_controls.why_no_pictures)}
+    elif phone:
+        shown = {"pictures": pictures.server(line, **phone_screens.pictures_on(phone)), "phone": ui_control.server(phone),
+                 "browser": phone_browser.server(phone_browser.Browser(phone))}
     return {**shown, "search": web_search.server(line), "usage": usage_gate.server(line),
             "spend": spend_gate.server(line, ask)}
 
@@ -678,10 +684,12 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     flight_recorder.record(None, "assistant started", "with the voice" if voice else "without the voice")
     signals.clear()                           # nothing from before this start (what was said included) is shown again
     jobs = deferred.Runner(servers=job_tools)
-    phones = phone_turns.Phones(conversation_tools, jobs.wake)
+    screens = phone_screens.Screens()
+    phones = phone_turns.Phones(conversation_tools, jobs.wake, screens)
+    door = phone_door.ROUTES + phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes()
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
              "backups": backups.Runner(), "upkeep": upkeep.Runner(),
-             heartbeat.PHONE: phone_door.Keeper(routes=phone_door.ROUTES + phones.routes() + phone_feed.routes())}
+             heartbeat.PHONE: phone_door.Keeper(routes=door)}
     tasks = {"its beat": asyncio.ensure_future(heartbeat.keep_beating(heartbeat.PROGRAM)),
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),
              "tidying": asyncio.ensure_future(keep_tidy(stop)),

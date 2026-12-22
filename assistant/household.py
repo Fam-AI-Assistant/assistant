@@ -93,7 +93,8 @@ ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
 PHONE_ITEMS = {
     "mail": True, "calendar": True, "notes": True, "jobs": True, "documents": True, "briefing": True,
     "web_search": True,                       # pictures too
-    "browser": True, "usage": True,
+    "browser": True,                          # the one inside the phone's app (browse_gate.py)
+    "usage": True,
     "other_services": False, "paid": False,
 }
 NEVER_BY_PHONE = frozenset({"files", "settings"})   # no person's line can have these, whatever its file says

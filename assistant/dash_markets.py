@@ -234,31 +234,34 @@ def symbol_for(key: str, view: dict) -> str | None:
     return up if up in (view.get("tickers") or []) else None
 
 
-def line_for(sym: str, view: dict, now: float) -> tuple[str, float | None]:
-    """(one row in words, when its number is from), or ("", None)."""
+def row(sym: str, view: dict, now: float) -> dict | None:
+    """One row: {"name", "text", "pct" (its move, for up or down), "at" (when its
+    number is from)}, or None with no number for it."""
     names = dict(INDEXES + FUTURES + COMMODITIES)
     q, crypto, curve = view.get("quotes") or {}, view.get("crypto") or {}, view.get("curve") or {}
     if sym in dict(CRYPTO):
         c = crypto.get(sym)
-        if not c:
-            return "", None
-        return f"{dict(CRYPTO)[sym]} {c['last']:,.2f}, {_move(c['pct'])} in a day", c["at"]
+        return c and {"name": dict(CRYPTO)[sym], "text": f"{c['last']:,.2f}, {_move(c['pct'])} in a day", "pct": c["pct"],
+                      "at": c["at"]}
     if sym in dict(YIELDS):
         y = (curve.get("yields") or {}).get(sym)
-        if not y:
-            return "", None
-        return (f"{dict(YIELDS)[sym]} {y['last']:.2f}%, {_signed(y['change'])} points, "
-                f"{when_text(curve['at'], False, now)}"), curve["at"]
+        return y and {"name": dict(YIELDS)[sym], "text": f"{y['last']:.2f}%, {_signed(y['change'])} points, "
+                      f"{when_text(curve['at'], False, now)}", "pct": y["change"], "at": curve["at"]}
     if sym in PRE_OPEN and before_open(now) and PRE_OPEN[sym] in q:
         f, idx = q[PRE_OPEN[sym]], q.get(sym)
-        said = f"{names[PRE_OPEN[sym]]} {f['last']:,.2f}, {_move(f['pct'])} ({when_text(f['at'], f['clock'], now)})"
+        said = f"{f['last']:,.2f}, {_move(f['pct'])} ({when_text(f['at'], f['clock'], now)})"
         if idx:
             said += f"; the {names[sym]} at {when_text(idx['at'], False, now)} {idx['last']:,.2f}"
-        return said, f["at"]
+        return {"name": names[PRE_OPEN[sym]], "text": said, "pct": f["pct"], "at": f["at"]}
     x = q.get(sym)
-    if not x:
-        return "", None
-    return f"{names.get(sym, sym)} {x['last']:,.2f}, {_move(x['pct'])} ({when_text(x['at'], x['clock'], now)})", x["at"]
+    return x and {"name": names.get(sym, sym), "text": f"{x['last']:,.2f}, {_move(x['pct'])} "
+                  f"({when_text(x['at'], x['clock'], now)})", "pct": x["pct"], "at": x["at"]}
+
+
+def line_for(sym: str, view: dict, now: float) -> tuple[str, float | None]:
+    """(one row in words, when its number is from), or ("", None)."""
+    got = row(sym, view, now)
+    return (f"{got['name']} {got['text']}", got["at"]) if got else ("", None)
 
 
 def briefing_lines(view: dict, now: float, skip=()) -> list[str]:

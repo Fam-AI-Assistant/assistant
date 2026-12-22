@@ -307,11 +307,12 @@ def _add(ask=input, sleep=time.sleep) -> int:
 
 
 def _list() -> list[str]:
+    from assistant import app_versions        # here: it needs the lines, and they need this
     out = []
     for n, p in enumerate(devices.every(), 1):
         ok = devices.standing(p.id)[1]
         out.append(f"{n}. {p.name}, added {time.strftime('%B %-d, %Y', time.localtime(p.paired))}, last here "
-                   f"{time.strftime('%B %-d', time.localtime(p.seen))}"
+                   f"{time.strftime('%B %-d', time.localtime(p.seen))}" + (f", {got}" if (got := app_versions.words(p.id)) else "")
                    + ("" if ok else " (refused: its line has changed since, so it needs adding again)"))
     return out or ["No phone has been added."]
 

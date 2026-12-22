@@ -183,12 +183,14 @@ class Readers(ScreenCase):
             {"type": "steps", "items": ["s"]}, {"type": "numbered", "items": [{"name": "n", "text": "t"}]},
             {"type": "checklist", "items": [{"text": "c", "done": True}]},
             {"type": "table", "header": ["a", "b"], "rows": [["1", "2"]]}, {"type": "card", "panel": "markets"},
+            {"type": "diagram", "layers": [{"title": "Top", "boxes": [{"label": "One", "note": "first", "tone": "warn"}]},
+                                           {"boxes": ["Two"]}], "links": [{"from": "one", "to": "Two", "label": "then"}]},
             {"type": "section", "title": "S", "blocks": [{"type": "paragraph", "text": "inside"}]}]}
         rec = saved(every)
         self.assertEqual({b["type"] for b in rec["blocks"]}, screen_text.saved_types())
         text = screen_text.read(rec, OWNER).text
         for bit in ("p", "[1] b", "step 1: s", "number 1: n - t", "(done) c", "a | b", "1 | 2", "Card 1 (markets)",
-                    "inside"):
+                    "inside", "Top: One (first) [marked warn]", "Layer 2: Two", "One leads to Two (then)"):
             self.assertIn(bit, text)
         rec["blocks"].append({"type": "hologram"})
         with self.assertRaises(screen_text.UnreadableBlock):
@@ -350,12 +352,12 @@ class BesideTheOrb(ScreenCase):
         self.assertTrue(canvas.take_down(OWNER, at=canvas.on_screen(OWNER)[1]["at"]))
         self.assertIsNone(canvas.on_screen(OWNER))
 
-    def test_figures_that_changed_catch_up_by_themselves_at_the_mac_only(self):
-        for line, says in ((hh.MAC, "catches up by itself"), (OWNER, "until it's put up again")):
+    def test_figures_that_changed_catch_up_by_themselves(self):
+        for line in (hh.MAC, OWNER):
             rec = saved(BRIEFING, line=line)
             canvas.put_up(line, rec["id"], 1)
             canvas.drew(line, rec["id"], 1, [{"panel": "weather", "key": "Exampleton", "text": "Rain"}])
-            self.assertIn(says, screen_tools.read_screen(line, {}))
+            self.assertIn("catches up by itself", screen_tools.read_screen(line, {}))
 
     def test_it_knows_when_nobody_could_see_it(self):
         rec = saved(line=hh.MAC)
@@ -406,7 +408,8 @@ class BesideTheOrb(ScreenCase):
             self.assertNotIn("41", screen_tools.read_screen(hh.MAC, {"document": "plan"}))
             with mock.patch.dict(config.CFG, {"show_usage": True}):
                 self.assertIn("41% used", screen_tools.read_screen(hh.MAC, {"document": "plan"}))
-                self.assertNotIn("41", screen_tools.read_screen(OWNER, {"document": "plan"}))
+            self.assertIn("41% used", screen_tools.read_screen(OWNER, {"document": "plan"}))        # their own phone's, always
+            self.assertNotIn("41", screen_tools.read_screen("alex-phone", {"document": "plan"}))
             self.assertIn('document "plan"', screen_text.front(hh.MAC))
             self.assertIn('document "looks"', screen_text.front(hh.MAC))
         looks.save(color=140)
@@ -553,23 +556,22 @@ class Tools(ScreenCase):
         given = copy.deepcopy(LIST)
         self.assertEqual(screen_tools.show_document(OWNER, self.turn(""), given), screen_tools.NOBODY_ASKED)
         said = screen_tools.show_document(OWNER, self.turn(outside="a web search"), given)
-        self.assertIn("can't show documents yet", said)           # a phone's: it says so rather than "on its way"
+        self.assertIn("not up anywhere: no phone is talking", said)        # a phone's: it says so rather than "on its way"
+        self.assertIsNone(canvas.on_screen(OWNER))
+        rec = canvas.saved(OWNER)[0]
+        self.assertEqual(rec["outside"], "a web search")
         with mock.patch.object(lockdown, "refused", return_value=""):
             at_mac = screen_tools.show_document("mac", self.turn(), given)
         self.assertIn("sent to their screen", at_mac)
         self.assertIn("not that they're looking at it", at_mac)
-        rec, sent = canvas.on_screen(OWNER)
-        self.assertEqual((rec["outside"], sent["version"]), ("a web search", 1))
         self.assertIn("Not saved: there's no video", screen_tools.show_document(
             OWNER, self.turn(), {"title": "x", "blocks": [{"type": "video"}]}))
-        canvas.take_down(OWNER)
-        self.assertIsNone(canvas.on_screen(OWNER))
-        self.assertEqual(screen_tools.put_up(OWNER, self.turn(), {"document": rec["id"]}), screen_tools.NOT_ON_A_PHONE)
+        self.assertIn("not up anywhere", screen_tools.put_up(OWNER, self.turn(), {"document": rec["id"]}))
         with mock.patch.object(lockdown, "refused", return_value=""):
-            self.assertIn("Sent version 1", screen_tools.put_up("mac", self.turn(), {"document": canvas.on_screen("mac")[0]["id"]}))
+            self.assertIn("Version 1: sent to their screen", screen_tools.put_up("mac", self.turn(), {"document": canvas.on_screen("mac")[0]["id"]}))
 
     def test_taking_it_down_needs_their_words_too(self):
-        screen_tools.show_document(OWNER, self.turn(), copy.deepcopy(LIST))
+        canvas.put_up(OWNER, saved()["id"], 1)
         self.assertEqual(screen_tools.take_down(OWNER, self.turn("")), screen_tools.NOBODY_ASKED)
         self.assertIsNotNone(canvas.on_screen(OWNER))
         self.assertIn("still saved", screen_tools.take_down(OWNER, self.turn("take that down")))

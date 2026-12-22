@@ -207,13 +207,7 @@ def routes() -> tuple[phone_door.Route, ...]:
     waiting = Waiting()
 
     def route(method, path, name, do, **more):
-        def safely(asked):
-            try:
-                return do(asked)
-            except (OSError, devices.Damaged) as e:      # the door would take the first for the phone going away
-                log(f"[phone] {name}: a file couldn't be used ({type(e).__name__})")
-                return phone_turns.NOT_NOW
-        return phone_door.Route(method, path, name, safely, **more)
+        return phone_door.Route(method, path, name, phone_turns.safely(name, do), **more)
     return (
         route("GET", "/feed", "what's new", lambda asked: _feed(asked, waiting), often=True),
         route("POST", "/holding", "the reminders it holds", _holding, often=True),

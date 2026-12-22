@@ -80,7 +80,7 @@ _SWEEPS = re.compile(r"\b(?:rg|ag|ack|fd|find|mdfind|tree|tar|zip|7z|ditto|rsync
 _MAC_USE = re.compile(r"mac[\W_]*use", re.I)
 _CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;&|]*\bchoices\b|"
                       r"\b(?:clear_for_owner|seen_by_owner|_clear|_clear_copies)\b|"          # the owner's alerts too
-                      r"\b(?:phone_feed|alert_outbox)\b(?!\.py)|"
+                      r"\b(?:phone_feed|alert_outbox|browse_gate|phone_browser|phone_screens|screen_queue|ui_control|app_versions)\b(?!\.py)|"
                       r"\bconfig\s*\.\s*(?:change|apply)\s*\(", re.I)                          # and the settings
 _SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_window)?\b(?!\.py)|\bsetup\.sh\b|"
                     r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_window)?\b(?!\.py)|"

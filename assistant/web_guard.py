@@ -58,6 +58,8 @@ KINDS = {
     "screen": ("putting something on their screen or changing what's on it", r"show|display|see|look at|view|"
                r"put (?:\w+ )?(?:up|on)|pull (?:\w+ )?up|bring (?:\w+ )?up|(?:on|to) (?:the |my |our |your )?screen|"
                r"mark|handled|dealt with|took care|done|settle|answer|update|change|edit|add|fix|redo|pictures?|photos?"),
+    "app": ("opening one of their app's screens", r"show|display|see|look at|view|open|go (?:back )?to|take me (?:back )?to|"
+            r"switch to|bring (?:\w+ )?up|pull (?:\w+ )?up|put (?:\w+ )?(?:up|on)|(?:on|to) (?:the |my )?(?:screen|phone)"),
     "press": ("pressing something on a web page that counts", r"buy|purchase|order|check ?out|pay|book|reserve|register|"
               r"sign (?:me |us )?up|subscribe|unsubscribe|submit|send|post|confirm|delete|remove|cancel|donate|press|tap|"
               r"click"),

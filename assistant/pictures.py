@@ -14,6 +14,9 @@
 
 They're kept a while in the line's own folder, and no other line can ask for
 them. The picture itself never goes to the assistant, only its title.
+
+At the Mac they show beside the orb (orb_controls.py). For a phone, which ones
+are up is kept here beside them, and the app fetches those (phone_screens.py).
 """
 from __future__ import annotations
 
@@ -41,6 +44,7 @@ LONG_SIDE, SMALL_SIDE, TINY = 2048, 640, 64
 TRIED = 12
 SHOWN = 4
 KEPT_S = 14 * 86400
+UP_S = 86400                                  # on a phone, a set nobody put away comes down after this
 AT_ONCE = 700_000                             # bytes of pictures in one question to Google
 NO_CHECK = "the picture check isn't set up (it needs the owner's Google Vision key, or the owner can turn it off)"
 
@@ -128,8 +132,8 @@ def passing(pictures: list[bytes], kids: bool) -> list[bool]:
 
 # ---- keeping them --------------------------------------------------------------------------------
 
-def folder(line: str | None) -> Path:
-    return household.folder(line) / "pictures"
+def folder(line: str | None, bound: str | None = None) -> Path:
+    return household.folder(line, bound) / "pictures"
 
 
 def _keep(line: str, made: bytes, width: int, height: int, title: str, site: str) -> dict:
@@ -143,15 +147,45 @@ def _keep(line: str, made: bytes, width: int, height: int, title: str, site: str
     return record
 
 
-def load(line: str, picture: str, small: bool = False) -> bytes | None:
+def load(line: str, picture: str, small: bool = False, bound: str | None = None) -> bytes | None:
     """One of this line's own pictures."""
     if not _ID.fullmatch(str(picture or "")):
         return None
     for name in ([f"{picture}.small.jpg"] if small else []) + [f"{picture}.jpg"]:
-        f = folder(line) / name
+        f = folder(line, bound) / name
         if private_logs.is_private(f):
             return f.read_bytes()
     return None
+
+
+def put_up(line: str, them: list[dict], words: str, bound: str | None = None, now: float | None = None) -> str:
+    """These are what this person's phone shows from now on. The set's own key."""
+    key = secrets.token_hex(6)
+    json_state.write(folder(line, bound) / "up.json", {
+        "key": key, "at": round(time.time() if now is None else now, 3), "words": str(words)[:web_search.LONGEST],
+        "shown": [dict(p) for p in them[:SHOWN]]})
+    return key
+
+
+def up(line: str, bound: str | None = None, now: float | None = None) -> dict | None:
+    """The set that's up on this person's phone: {"key", "at", "words", "shown"}, or None."""
+    got = json_state.read(folder(line, bound) / "up.json", {})
+    try:
+        ok = isinstance(got["key"], str) and isinstance(got["words"], str) and got["shown"] and all(
+            _ID.fullmatch(p["id"]) and isinstance(p["title"], str) and isinstance(p["site"], str) for p in got["shown"])
+        now = time.time() if now is None else now
+        return got if ok and 0 <= now - float(got["at"]) < UP_S else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def take_down(line: str, key: str = "", bound: str | None = None) -> bool:
+    """Nothing is up any more. With `key`, only if it's still that set. Whether it did."""
+    got = up(line, bound)
+    if got is None or key and got["key"] != key:
+        return False
+    (folder(line, bound) / "up.json").unlink(missing_ok=True)
+    return True
 
 
 def tidy_up(line: str) -> None:

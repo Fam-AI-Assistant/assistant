@@ -606,7 +606,7 @@ class Spending(PhoneCase):
     async def test_the_line_hands_its_own_question_over(self):
         given = {}
 
-        def tools(line, ask=None):
+        def tools(line, ask=None, phone=None):
             given[line] = ask
             return {}
         line = phone_turns.PhoneLine(OWNER, tools)

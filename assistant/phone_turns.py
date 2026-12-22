@@ -223,9 +223,11 @@ class PhoneLine(talk_line.TalkLine):
     program's own loop touches it."""
     opens_early = False                       # the first message opens it, and it's let go when idle
 
-    def __init__(self, line: str, tools, wake=None, now=time.time):
+    def __init__(self, line: str, tools, wake=None, now=time.time, screens=None):
         super().__init__(talk_line.Silent(), line=line, now=now)
-        self.desk = desk_mod.Desk(line, servers=tools(line, self.ask_person), ask=self.ask_person, wake=wake)
+        glass = screens.of(self) if screens else None       # the screen of the phone in their hand (ui_control.OnPhone)
+        self.desk = desk_mod.Desk(line, servers=tools(line, self.ask_person, glass), ask=self.ask_person, wake=wake,
+                                  phone=glass)
         self.phone: devices.Phone | None = None      # who the turn under way is with, or the last one was
         self.message = ""                     # and its id
         self.used = now()
@@ -475,12 +477,25 @@ def _asked(query: str) -> dict:
     return dict(pairs)
 
 
+def safely(name: str, do):
+    """`do` as the door should have it: a file that can't be used is "not right
+    now". The door would take the error for the phone going away."""
+    def done(asked):
+        try:
+            return do(asked)
+        except (OSError, devices.Damaged) as e:
+            log(f"[phone] {name}: a file couldn't be used ({type(e).__name__})")
+            return NOT_NOW
+    return done
+
+
 class Phones:
     """Every phone's line, for as long as the program runs. The door's threads
-    come in through `routes`; everything else happens on the program's loop."""
+    come in through `routes`; everything else happens on the program's loop.
+    `screens` is what the phones draw (phone_screens.Screens)."""
 
-    def __init__(self, tools, wake=None):
-        self.tools, self.wake = tools, wake
+    def __init__(self, tools, wake=None, screens=None):
+        self.tools, self.wake, self.screens = tools, wake, screens
         self.replies = phone_replies.Replies()
         self.lines: dict[str, PhoneLine] = {}
         self.loop: asyncio.AbstractEventLoop | None = None      # while it can take anything
@@ -491,13 +506,7 @@ class Phones:
 
     def routes(self) -> tuple[phone_door.Route, ...]:
         def route(method, path, name, do, **more):
-            def safely(asked):
-                try:
-                    return do(asked)
-                except OSError as e:          # the door would take it for the phone going away
-                    log(f"[phone] {name}: a file couldn't be used ({type(e).__name__})")
-                    return NOT_NOW
-            return phone_door.Route(method, path, name, safely, **more)
+            return phone_door.Route(method, path, name, safely(name, do), **more)
         return (
             route("POST", "/say", "say", self._say),
             route("POST", "/talk", "talk", self._talk, most=CLIP_MOST),
@@ -661,7 +670,7 @@ class Phones:
     def line(self, phone: devices.Phone) -> PhoneLine:
         got = self.lines.get(phone.line)
         if got is None:
-            got = self.lines[phone.line] = PhoneLine(phone.line, self.tools, self.wake)
+            got = self.lines[phone.line] = PhoneLine(phone.line, self.tools, self.wake, screens=self.screens)
             got.leaving = self._stop.is_set()
             self._ready[phone.line] = asyncio.ensure_future(got.keep_ready_loop(self._stop))
         return got
@@ -708,6 +717,8 @@ class Phones:
                     if time.monotonic() - tidied >= TIDY_S:
                         tidied = time.monotonic()
                         await asyncio.to_thread(self.replies.tidy)
+                        if self.screens:
+                            await asyncio.to_thread(self.screens.tidy)
                 except Exception as e:
                     log(f"[phone] looking after the phones' lines went wrong this time ({type(e).__name__})")
                 with contextlib.suppress(asyncio.TimeoutError):

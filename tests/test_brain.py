@@ -199,9 +199,14 @@ class WhatItMayDo(Conversation):
             asked.append(question)
             return answers.pop(0)
         b = await self.brain(ask=ask)
-        for tool in (MAIL_READ, "WebSearch", "mcp__search__search_web", "mcp__spend__ask_to_spend", "ToolSearch"):
+        for tool in (MAIL_READ, "WebSearch", "mcp__search__search_web", "mcp__spend__ask_to_spend", "ToolSearch",
+                     *lockdown.SHOWS):            # showing what they asked to see isn't asked about first
             self.assertTrue((await self.permitted(b, tool))[0], tool)
+        self.assertTrue((await self.permitted(b, "mcp__browser__browser", action="press"))[0])     # it asks for itself
         self.assertEqual(asked, [])
+        answers[:] = ["no"]                       # writing over one that's saved is
+        self.assertFalse((await self.permitted(b, "mcp__documents__show_document", update="abc", title="The list"))[0])
+        self.assertIn("document", asked.pop())
         answers[:] = ["yes please", "yes but not now", "", "what for?"]
         self.assertTrue((await self.permitted(b, "Bash", command="rm -rf old; ls", description="List things"))[0])
         self.assertIn("rm, ls", asked[0])         # what it runs, whatever it calls it

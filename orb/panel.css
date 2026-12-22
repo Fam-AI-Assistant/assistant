@@ -73,6 +73,21 @@ article > :last-child { margin-bottom: 0; }
 article.none { opacity: 0.65; }
 article .old, .asks { padding-left: 0.6rem; border-left: 2px solid rgb(255 190 90); }
 
+.diagram { margin: 0 0 0.8rem; }
+.diagram ul { margin-top: 0.5rem; }
+svg { display: block; width: 100%; fill: rgb(235 245 255); font: 14px system-ui, sans-serif; text-anchor: middle; }
+svg rect { fill: rgb(20 34 60); stroke: rgb(120 200 255 / 45%); }
+svg .key rect { fill: rgb(28 84 150); stroke: rgb(140 200 255); }
+svg .good rect { stroke: rgb(110 220 150); }
+svg .warn rect { stroke: rgb(255 190 90); }
+svg .alert rect { stroke: rgb(255 110 110); stroke-width: 2; }
+svg polyline { fill: none; stroke: rgb(140 200 255 / 80%); stroke-width: 1.5; }
+svg .head { fill: rgb(140 200 255); }
+svg .note, svg .link, svg .band { font-size: 12px; }
+svg .note { fill-opacity: 0.8; }
+svg .band { font-weight: 600; text-anchor: start; }
+svg .link, svg .band { stroke: rgb(8 16 32); stroke-width: 4px; paint-order: stroke; }
+
 /* The conversation. */
 h2.day { margin: 0.6rem 0; font-size: 0.85rem; text-align: center; opacity: 0.75; }
 .its, .yours {

@@ -543,6 +543,9 @@ class Panels(Beside):
             {"type": "numbered", "items": [{"name": "Name", "text": "three"}, {"name": "", "text": "four"}]},
             {"type": "checklist", "items": [{"text": "five", "done": True}, {"text": "six", "done": False}]},
             {"type": "table", "header": ["Day", "Who"], "rows": [["Mon", "Sam"]]},
+            canvas._laid(canvas.check({"title": "x", "blocks": [{"type": "diagram", "layers": [
+                {"title": "First", "boxes": [{"label": "Talk", "note": "or type"}]}, {"boxes": ["Answer"]}, {"boxes": ["End"]}],
+                "links": [{"from": "Talk", "to": "Answer", "label": "words"}, {"from": "Talk", "to": "End"}]}]})["blocks"][0], None, 0, []),
             {"type": "section", "title": "Part", "blocks": [
                 {"type": "card", "panel": "news", "key": "", "label": "Headlines", "text": "a; b", "when": "From 9:00 AM",
                  "old": "it couldn't be refreshed", "none": False},
@@ -551,11 +554,12 @@ class Panels(Beside):
                 {"type": "card", "panel": "scores", "key": "x", "label": "Owls", "text": "No games; none soon", "when": "",
                  "old": "", "none": True}]}])
         self.assertEqual(self.words(), [
-            "Head", "one", "two", "Name", " three", "four", "five", "six", "Day", "Who", "Mon", "Sam", "Part",
+            "Head", "one", "two", "Name", " three", "four", "five", "six", "Day", "Who", "Mon", "Sam",
+            "words", "First", "Talk", "or type", "Answer", "End", "Talk leads to End", "Part",
             "Headlines", "a", "b", "Out of date: it couldn't be refreshed", "From 9:00 AM", "Ahead", "Wed 60", "Thu 61", "Owls",
             "No games; none soon", "Waiting for your answer", "Which day?", "From a job. Updated 9:00 AM"])
         self.assertEqual(self.do("""return panel("document").bits.what.all().map((e) => e.attributes["aria-label"]).filter(Boolean);"""),
-                         ["Done: five", "Not done: six"])
+                         ["Done: five", "Not done: six", "Talk leads to Answer (words). Talk leads to End"])
 
     def test_closed_by_hand_it_stays_closed_until_its_shown_again(self):
         self.paper()

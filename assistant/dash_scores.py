@@ -262,13 +262,13 @@ def team_card(spec: str, got: dict, now: float) -> dict | None:
             "last": last}
 
 
-def card_text(c: dict, now: float) -> str:
-    """"Owls (NFL, 9-4): beat Lakeside 24-17 yesterday. Next: Sun 1:00 PM at
-    Harbor City, on FOX." Code's own words around the feed's fixed fields."""
+def row(c: dict, now: float) -> tuple[str, str]:
+    """("Owls (NFL, 9-4)", "beat Lakeside 24-17 yesterday. Next: Sun 1:00 PM at
+    Harbor City, on FOX."). Code's own words around the feed's fixed fields."""
     head = f"{c['name']} ({LEAGUES[c['league']][1]}" + (f", {c['record']}" if c.get("record") else "") + ")"
     g, tid = c.get("game"), c["tid"]
     if g is None:
-        return f"{head}: no games on the schedule right now."
+        return head, "no games on the schedule right now."
     if g["state"] == "in":
         us, them = _us_them(g, tid)
         if us and them and us["score"] is not None and them["score"] is not None:
@@ -281,13 +281,17 @@ def card_text(c: dict, now: float) -> str:
         said = f"{result(g, tid) or 'final ' + versus(g, tid)} {day(g['start'], now)}"
     else:
         said = f"{when(g, now)} {versus(g, tid)}" + (f", on {g['tv']}" if g["tv"] else "")
-    out = f"{head}: {said}."
+    out = f"{said}."
     n = c.get("next")
     if n and g["state"] != "pre":
         out += f" Next: {when(n, now)} {versus(n, tid)}" + (f", on {n['tv']}" if n["tv"] else "") + "."
     elif g["state"] == "pre" and c.get("last") and now - c["last"]["start"] < 45 * 86400 and result(c["last"], tid):
         out += f" Last game: {result(c['last'], tid)}."
-    return out
+    return head, out
+
+
+def card_text(c: dict, now: float) -> str:
+    return ": ".join(row(c, now))
 
 
 def build(got: dict, teams: list[str], now: float) -> dict:

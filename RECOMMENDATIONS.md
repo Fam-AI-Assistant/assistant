@@ -191,6 +191,23 @@ its signal gets the rest and nothing is done twice. It's in a folder no
 conversation can open and backups leave out. Without it, a dropped call could
 mean the same email sent again.
 
+**In your phone's browser it can look, but what counts is yours to press**
+(`browse_gate.py`, `phone_browser.py`). It opens only a site you just named, a
+search in your own words, or a link on the page, and each one goes through the
+same safety check as everything else. It presses a button only after pointing at
+it and hearing your yes, one press to a yes, and never one that looks like it
+buys, orders, sends or signs up, and nothing on a page that asks for a password,
+a card or a code. It types only your words, only in a search box. While a page
+it has read is open, it can't send, change or control anything else. Without
+it, a page could talk it into doing something in your name. It goes by what a
+page calls its buttons, and a dishonest page can lie, so look before you say yes.
+
+**What's on your phone's screen is yours alone** (`phone_screens.py`). A
+document, a picture or a panel goes only to a phone paired to you, and a phone
+taken off, or moved to somebody else, gets none of it. It says something is up
+only when the phone says so. Without it, one person's papers could open on
+another's screen, or you'd be told you're looking at something that never came.
+
 **The weather gets a town, never an address** (`place_lookup.py`,
 `weather_here.py`). Setup turns a street address down, and what's kept and sent
 is rounded to about half a mile. Without it, outside services learn where you

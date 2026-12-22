@@ -398,9 +398,13 @@ class Brain:
 
     async def _permit(self, tool: str, given: dict, _context):
         """Only reached by a call that passed _before. Reading the web, mail or
-        a calendar isn't acting, and asking to spend is itself a question."""
+        a calendar isn't acting, asking to spend is itself a question, and so
+        is seeing what they just asked to see. The browser asks for itself:
+        a press there needs a yes of its own (phone_browser.py)."""
         server = lockdown.split(tool)[0]
-        if server == "spend" or tool in lockdown.ALWAYS + lockdown.WEB or server and not web_guard.action(tool, given):
+        shows = tool in lockdown.SHOWS and not given.get("update")          # writing over a saved document is more than showing it
+        if (server in ("spend", "browser") or shows or tool in lockdown.ALWAYS + lockdown.WEB
+                or server and not web_guard.action(tool, given)):
             return PermissionResultAllow()
         if self.job and hooks.job_allows(tool, given, CFG["agent_dir"]):
             return PermissionResultAllow()    # the short list a job may do by itself (deferred.py)

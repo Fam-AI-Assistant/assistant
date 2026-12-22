@@ -13,6 +13,8 @@ the rest for all of them:
   view(panel)      what's kept, laid out, with how old it is
   the fillers      what a card shows (cards.py), read from what's kept, never
                    fetched, so a card can't make the program go anywhere
+  page(panel)      the whole panel in rows of plain words, for a phone's screen,
+                   from what's kept; words(page) is the same for the assistant
 
 What's followed is the household's, set by the owner (settings "follow": the
 teams, the news topics, the watchlist), since only the owner makes the
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import fcntl
 import os
 import sys
@@ -310,6 +313,91 @@ def fill_weather(card: dict, line, now: float) -> dict:
 
 
 cards.built_in("weather", fill_weather)
+
+
+# ---- a whole panel, for a phone's screen ----------------------------------------------------------
+
+TITLES = {"weather": "The weather at home", "scores": "Scores", "news": "News", "markets": "Markets"}
+
+
+def _scores_page(v: dict, now: float) -> list[dict]:
+    rows = [dash_scores.row(c, now) for c in v.get("teams") or []]
+    return [{"title": "", "rows": [{"name": head, "text": said} for head, said in rows]}]
+
+
+def _news_page(v: dict, now: float) -> list[dict]:
+    return [{"title": s["title"], "rows": [{"name": it["source"], "text": it["title"], "when": dash_news.when_text(it["at"], now)}
+                                           for it in s["items"]]} for s in v.get("sections") or []]
+
+
+def _markets_page(v: dict, now: float) -> list[dict]:
+    m = dash_markets
+    groups = (("Indexes", [k for k, _n in m.INDEXES]), ("Your list", v.get("tickers") or []), ("Rates", [k for k, _n in m.YIELDS]),
+              ("Prices", [k for k, _n in m.COMMODITIES + m.CRYPTO]))
+    out = []
+    for title, syms in groups:
+        rows = [r for r in (m.row(s, v, now) for s in syms) if r]
+        out.append({"title": title, "rows": [{"name": r["name"], "text": r["text"],
+                                              "move": "flat" if abs(r["pct"]) < 0.005 else "up" if r["pct"] > 0 else "down"}
+                                             for r in rows]})
+    return out
+
+
+def _weather_page(now: float) -> dict:
+    if not weather_here.home():
+        return {"none": "Home isn't set for the weather yet. That's done in setup, at the Mac."}
+    got = weather_here.saved(now)
+    if not got:
+        return {"none": "No forecast has come in yet."}
+    fc, c = got["data"], weather_here.celsius()
+    today = weather_here.now_words(fc, c)
+    first = [("Now", today)] if today else []
+    return {"at": got["at"], "old": "It couldn't be refreshed, so it may be out of date." if got["stale"] else "", "sections": [
+        {"title": "", "rows": [{"name": n, "text": t} for n, t in first + weather_here.next_rows(fc, c)]},
+        {"title": "The days ahead", "rows": [{"name": n, "text": t} for n, t in weather_here.week_rows(
+            fc, c, datetime.date.fromtimestamp(now))]}],
+        "note": f"Degrees are {'Celsius' if c else 'Fahrenheit'}."}
+
+
+def _public_page(panel: str, now: float) -> dict:
+    if panel != "markets" and not follows(panel):
+        return {"none": "No team is followed yet." if panel == "scores" else "No news topic is followed yet."}
+    v = view(panel, now)
+    made = {"scores": _scores_page, "news": _news_page, "markets": _markets_page}[panel](v, now)
+    return {"at": v["as_of"], "old": "Some of its feeds aren't answering, so it may be out of date." if v["failing"] else "",
+            "sections": made, "note": "Market data only, not advice." if panel == "markets" else ""}
+
+
+def page(panel: str, now: float | None = None) -> dict:
+    """The whole panel from what's kept, never fetched: {"panel", "title",
+    "when", "old", "none", "note", "sections": [{"title", "rows": [{"name",
+    "text", "when" or "move" if it has one}]}]}. `none` says why there's
+    nothing in it. ValueError for a panel there isn't."""
+    if panel not in TITLES:
+        raise ValueError(f"there's no {panel} panel")
+    now = time.time() if now is None else now
+    wanted(panel, now)
+    got = _weather_page(now) if panel == "weather" else _public_page(panel, now)
+    sections = [s for s in got.get("sections") or [] if s["rows"]]
+    at = got.get("at")
+    return {"panel": panel, "title": TITLES[panel], "when": f"From {_when(at, now)}" if at else "", "old": got.get("old") or "",
+            "none": got.get("none") or ("" if sections else "Nothing has come in yet."), "note": got.get("note") or "",
+            "sections": sections}
+
+
+def _when(at: float, now: float) -> str:
+    said, today = time.strftime("%-I:%M %p", time.localtime(at)), time.localtime(now)[:3]
+    return said if time.localtime(at)[:3] == today else time.strftime("%a ", time.localtime(at)) + said
+
+
+def words(got: dict) -> str:
+    """A page as the assistant reads it: the same rows the phone shows."""
+    out = [f"{got['title']}" + (f" ({got['when'][:1].lower() + got['when'][1:]})" if got["when"] else "") + "."]
+    out += [got[k] for k in ("none", "old", "note") if got[k]]
+    for s in got["sections"]:
+        out += [f"{s['title']}:"] if s["title"] else []
+        out += [f"  {r['name']}: {r['text']}" + (f" ({r['when']})" if r.get("when") else "") for r in s["rows"]]
+    return "\n".join(out)
 
 
 # ---- at the command line ------------------------------------------------------------------------

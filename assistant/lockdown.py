@@ -25,7 +25,7 @@ stays nobody's):
   mail, calendar  their connectors, reading only or reading and changing
   notes           the notes-only tool (notes_tool.py), reading or writing
   jobs            handing work to a background job, listing and stopping one
-  documents       putting documents on the Mac's screen (a job: saving one)
+  documents       putting documents on that screen (a job: saving one)
   briefing        building the morning briefing for the Mac's screen
   upkeep          the look-only self-check
   paid            asking to spend; the yes is said at the Mac (spend_gate.py)
@@ -81,6 +81,9 @@ SERVERS = {
     # doesn't; putting something on the screen or changing a document is its own kind of action.
     "screen": Server("screen", outside=False),
     "documents": Server("documents", outside=False, acts="screen", looks=re.compile(r"take_down")),   # it changes nothing saved
+    # ui_control.py, on a phone's line: which of the app's own screens is open. Taking one away and saying what's on
+    # it change nothing.
+    "phone": Server("screen", outside=False, acts="app", looks=re.compile(r"phone_screen|close_on_phone")),
     "drafts": Server("documents", outside=False),     # a background job's: saves a document, never puts it up
     # panel_tools.py. The forecast is numbers and the weather service's own short words, cleaned; building the
     # briefing saves a document of the program's own, whose outside parts are marked when it's read.
@@ -94,6 +97,9 @@ SERVERS = {
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
+# What only puts something in front of the person who asked for it. "Can I show you that?" isn't asked first (brain.py).
+SHOWS = frozenset({"mcp__documents__show_document", "mcp__documents__put_up", "mcp__briefing__make_briefing",
+                   "mcp__pictures__show_pictures", "mcp__phone__show_on_phone"})
 ADDED = Server("other_services", outside=True, acts="other")
 # A connector that's plainly for the smart home, by its own name or its tools'.
 HOUSE = re.compile(r"(?i:home[\W_]*assistant|(?<![a-z])(?:hass|ha)(?![a-z]))|Hass(?=[A-Z])")

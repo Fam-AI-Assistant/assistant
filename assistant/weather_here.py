@@ -270,13 +270,17 @@ def _deg(t, c: bool) -> int | None:
     return None if t is None else round((t - 32) * 5 / 9) if c else t
 
 
-def sentence(fc: dict, c: bool = False) -> str:
-    """"61 degrees and partly cloudy now. This afternoon: high 66, partly
-    cloudy. Tonight: low 48, chance of rain 40 percent." Pure."""
-    bits = []
+def now_words(fc: dict, c: bool = False) -> str:
+    """"61 degrees and partly cloudy", or "". Pure."""
     n = fc.get("now") or {}
-    if _deg(n.get("temp"), c) is not None:
-        bits.append(f"{_deg(n['temp'], c)} degrees" + (f" and {n['sky'].lower()}" if n.get("sky") else "") + " now.")
+    if _deg(n.get("temp"), c) is None:
+        return ""
+    return f"{_deg(n['temp'], c)} degrees" + (f" and {n['sky'].lower()}" if n.get("sky") else "")
+
+
+def next_rows(fc: dict, c: bool = False) -> list[tuple[str, str]]:
+    """[("This afternoon", "high 66, partly cloudy"), ("Tonight", ...)]. Pure."""
+    rows = []
     for p in (fc.get("periods") or [])[:2]:
         if not isinstance(p, dict) or _deg(p.get("temp"), c) is None:
             continue
@@ -284,15 +288,22 @@ def sentence(fc: dict, c: bool = False) -> str:
             t = f"high {_deg(p['temp'], c)}" + (f", low {_deg(p['low'], c)}" if p.get("low") is not None else "")
         else:
             t = f"{'high' if p.get('day') else 'low'} {_deg(p['temp'], c)}"
-        said = f"{p.get('name') or 'Later'}: {t}" + (f", {p['sky'].lower()}" if p.get("sky") else "")
+        said = t + (f", {p['sky'].lower()}" if p.get("sky") else "")
         if isinstance(p.get("pop"), int) and p["pop"] >= MIN_POP:
             said += f", chance of rain {p['pop']} percent"
-        bits.append(said + ".")
-    return " ".join(bits)
+        rows.append((p.get("name") or "Later", said))
+    return rows
 
 
-def week_sentence(fc: dict, c: bool = False, today: dt.date | None = None) -> str:
-    """The days ahead in one line each: "Tue: 58 to 41, rain likely, 70 percent". Pure."""
+def sentence(fc: dict, c: bool = False) -> str:
+    """"61 degrees and partly cloudy now. This afternoon: high 66, partly
+    cloudy. Tonight: low 48, chance of rain 40 percent." Pure."""
+    now = now_words(fc, c)
+    return " ".join([*([f"{now} now."] if now else []), *(f"{name}: {said}." for name, said in next_rows(fc, c))])
+
+
+def week_rows(fc: dict, c: bool = False, today: dt.date | None = None) -> list[tuple[str, str]]:
+    """The days ahead: [("Tue", "58 to 41, rain likely, 70 percent chance of rain")]. Pure."""
     today = today or dt.date.today()
     out = []
     for d in fc.get("days") or []:
@@ -305,8 +316,12 @@ def week_sentence(fc: dict, c: bool = False, today: dt.date | None = None) -> st
         hi, lo = _deg(d.get("hi"), c), _deg(d.get("lo"), c)
         temps = f"{hi} to {lo}" if hi is not None and lo is not None else f"high {hi}" if hi is not None else f"low {lo}"
         rain = f", {d['pop']} percent chance of rain" if isinstance(d.get("pop"), int) and d["pop"] >= MIN_POP else ""
-        out.append(f"{day.strftime('%a')}: {temps}" + (f", {d['sky'].lower()}" if d.get("sky") else "") + rain)
-    return "; ".join(out[:WEEK - 1])
+        out.append((day.strftime("%a"), temps + (f", {d['sky'].lower()}" if d.get("sky") else "") + rain))
+    return out[:WEEK - 1]
+
+
+def week_sentence(fc: dict, c: bool = False, today: dt.date | None = None) -> str:
+    return "; ".join(f"{day}: {said}" for day, said in week_rows(fc, c, today))
 
 
 def _clock(ts: float) -> str:

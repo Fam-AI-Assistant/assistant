@@ -313,8 +313,8 @@ function openPanelPage(which, url) {
   const its = {};
   const its_window = element();
   const root = element();
-  const its_document = { createElement: element, documentElement: root, getElementById: (id) => bits[id],
-    querySelectorAll: () => bits.what.all().filter((c) => c.kind === "img") };        // the pictures, all that's asked for
+  const its_document = { createElement: element, createElementNS: (_where, kind) => element(kind), documentElement: root,
+    getElementById: (id) => bits[id], querySelectorAll: () => bits.what.all().filter((c) => c.kind === "img") };        // the pictures, all that's asked for
   const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
   Object.assign(which, { page: inside, bits, inside: its_window, root, picked: "" });
   run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },

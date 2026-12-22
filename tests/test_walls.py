@@ -72,6 +72,21 @@ class Lines(Case):
         for line in OTHERS[4:]:
             self.assertTrue(lockdown.refused(line, "mcp__search__search_web"))
 
+    def test_the_apps_screens_are_always_on_and_the_browser_isnt(self):
+        for tool in ("mcp__phone__show_on_phone", "mcp__phone__phone_screen", "mcp__phone__close_on_phone"):
+            self.assertEqual(lockdown.refused(OWNER, tool), "", tool)
+            self.assertTrue(lockdown.refused("nobody", tool), tool)
+        self.switch(OWNER, [])
+        self.assertEqual(lockdown.refused(OWNER, "mcp__phone__show_on_phone"), "")
+        self.assertTrue(lockdown.refused(OWNER, "mcp__browser__browser"))
+
+    def test_opening_a_screen_of_the_app_is_asked_for_in_its_own_words(self):
+        for words in ("open my messages", "take me to the weather", "go back to the scores", "show me the news"):
+            self.assertTrue(web_guard.asked_for("app", words, "mcp__phone__show_on_phone"), words)
+        for words in ("what did they say", "read me the page"):
+            self.assertFalse(web_guard.asked_for("app", words, "mcp__phone__show_on_phone"), words)
+        self.assertFalse(web_guard.asked_for("screen", "open my messages", "mcp__documents__settle_questions"))
+
     def test_a_tool_nobody_listed_is_refused_for_everyone(self):
         for line in [OWNER, *OTHERS]:
             for tool in ("RemoteTrigger", "Artifact", "CronCreate", "SomethingNew", ""):

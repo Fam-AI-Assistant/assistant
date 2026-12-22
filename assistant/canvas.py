@@ -36,8 +36,9 @@ Beside the records, per line:
                figures each card showed (the screen tells this, when it has
                a way to: the phone connection and the Mac's own windows do)
 
-At the Mac the orb draws it, from `drawing`: the same record laid out for its
-page, with the cards already filled, so the page fetches and decides nothing.
+The orb at the Mac and the app on a phone draw it from `drawing`: the same
+record laid out for them, with the cards already filled and a diagram's boxes
+already placed (canvas_draw.py), so neither fetches or decides anything.
 
 The Mac's own windows that aren't documents keep their saved record
 elsewhere: the alert panel and a reminder on the Mac are the Mac line's
@@ -57,7 +58,7 @@ import secrets
 import time
 from pathlib import Path
 
-from assistant import cards, household, json_state, private_logs, secret_shapes
+from assistant import canvas_draw, cards, household, json_state, private_logs, secret_shapes
 
 KINDS = ("document", "briefing", "panel")
 BY = ("desk", "job", "program")
@@ -65,12 +66,14 @@ KEEP = 30                                     # documents kept per person on a l
 ASK_KEEP_S = 14 * 86400                       # one still waiting on an answer is kept this long
 ASKS_MOST, ASK_MAX, HOW_MAX = 6, 140, 80
 CAPS = {"title": 120, "source": 160, "heading": 120, "paragraph": 1200, "item": 300, "name": 80,
-        "section": 80, "label": 40, "header": 40, "cell": 80}
+        "section": 80, "label": 40, "header": 40, "cell": 80, "layer": 40, "note": 80, "link": 24}
 LIST_TYPES = ("bullets", "numbered", "steps", "checklist")
-BLOCK_TYPES = ("heading", "paragraph", *LIST_TYPES, "table", "card")
+BLOCK_TYPES = ("heading", "paragraph", *LIST_TYPES, "table", "card", "diagram")
 SECTION = "section"
 ITEMS_MOST, BLOCKS_MOST, SECTIONS_MOST, CARDS_MOST = 40, 60, 12, 7
 TABLE_COLS, TABLE_ROWS = (2, 5), 12
+LAYERS_MOST, BOXES_MOST, LAYER_BOXES, LINKS_MOST = 6, 24, 6, 20
+TONES = ("plain", "key", "good", "warn", "alert")
 CHARS_MOST = 24000
 ID = re.compile(r"[0-9a-f]{32}")
 _REF = re.compile(r"[0-9a-f]{6,32}")
@@ -177,6 +180,8 @@ def _block(b, state: dict) -> dict:
         return _table(b)
     if kind == "card":
         return _card(b, state)
+    if kind == "diagram":
+        return _diagram(b)
     if kind == SECTION:
         raise Refused("a section can't go inside another section")
     raise Refused(f"there's no {kind or 'unnamed'} block; the kinds are " + ", ".join((*BLOCK_TYPES, SECTION)))
@@ -202,6 +207,49 @@ def _table(b: dict) -> dict:
     if not out:
         raise Refused("a table has no words in it")
     return {"type": "table", "header": header, "rows": out}
+
+
+def _diagram(b: dict) -> dict:
+    """What's in a diagram and what leads to what. Where it all goes is worked
+    out here (canvas_draw.py), so any places or colors it was given are dropped."""
+    layers, names = [], {}
+    for la in b.get("layers") if isinstance(b.get("layers"), list) else []:
+        la, boxes = la if isinstance(la, dict) else {}, []
+        for x in la.get("boxes") if isinstance(la.get("boxes"), list) else []:
+            x = x if isinstance(x, dict) else {"label": x}
+            label = clean(x.get("label"), CAPS["label"])
+            if not label:
+                raise Refused("a box in a diagram needs a label")
+            if label.casefold() in names:
+                raise Refused(f"two boxes in a diagram are both called {label}; each needs its own name")
+            names[label.casefold()] = label
+            box, note = {"label": label}, clean(x.get("note"), CAPS["note"])
+            tone = str(x.get("tone") or "plain").strip().lower()
+            if tone not in TONES:
+                raise Refused("a box's tone is one of: " + ", ".join(TONES))
+            if note:
+                box["note"] = note
+            if tone != "plain":
+                box["tone"] = tone
+            boxes.append(box)
+        if not 1 <= len(boxes) <= LAYER_BOXES:
+            raise Refused(f"a diagram's layer needs 1 to {LAYER_BOXES} boxes")
+        layers.append({"title": clean(la.get("title"), CAPS["layer"]), "boxes": boxes})
+    if not 1 <= len(layers) <= LAYERS_MOST or len(names) > BOXES_MOST:
+        raise Refused(f"a diagram needs 1 to {LAYERS_MOST} layers, from the top down, and {BOXES_MOST} boxes at most")
+    links = []
+    for x in b.get("links") if isinstance(b.get("links"), list) else []:
+        x = x if isinstance(x, dict) else {}
+        one, two = (names.get(clean(x.get(end), CAPS["label"]).casefold()) for end in ("from", "to"))
+        if not one or not two or one == two:
+            raise Refused("a link in a diagram goes from one box's label to another's")
+        if any((k["from"], k["to"]) == (one, two) for k in links):
+            continue
+        label = clean(x.get("label"), CAPS["link"])
+        links.append({"from": one, "to": two, **({"label": label} if label else {})})
+    if len(links) > LINKS_MOST:
+        raise Refused(f"a diagram can hold {LINKS_MOST} links at most")
+    return {"type": "diagram", "layers": layers, **({"links": links} if links else {})}
 
 
 def _card(b: dict, state: dict) -> dict:
@@ -392,17 +440,22 @@ def _up(here: Path) -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def put_up(line: str | None, doc_id: str, version: int, bound: str | None = None, now: float | None = None) -> None:
+def put_up(line: str | None, doc_id: str, version: int, bound: str | None = None, now: float | None = None,
+           at: float | None = None) -> bool:
     """This version was sent to the line's screen. Sent isn't drawn: the screen
-    says when it drew something (`drew`)."""
+    says when it drew something (`drew`). With `at`, only if what's up is still
+    what was sent then: it may have been put away since. Whether it did."""
     with _held(line, bound) as here:
         now = time.time() if now is None else now
         got = _up(here)
+        if at is not None and (got.get("up") or {}).get("at") != at:
+            return False
         sent = {k: v for k, v in (got.get("sent") or {}).items() if _path(here, k).exists()} if isinstance(
             got.get("sent"), dict) else {}
         sent.setdefault(doc_id, round(now, 3))
         json_state.write(here / "up.json", {"up": {"id": doc_id, "version": int(version), "at": round(now, 3)},
                                             "sent": sent})
+        return True
 
 
 def take_down(line: str | None, bound: str | None = None, at: float | None = None) -> bool:
@@ -470,6 +523,9 @@ CARD_TITLES = {"weather": "Weather", "scores": "Scores", "news": "Headlines", "m
 def _laid(b: dict, fill, now: float, filled: list[dict]) -> dict:
     if b.get("type") == SECTION:
         return {**b, "blocks": [_laid(x, fill, now, filled) for x in b.get("blocks") or [] if isinstance(x, dict)]}
+    if b.get("type") == "diagram":
+        return {"type": "diagram", "narrow": canvas_draw.layout(b, canvas_draw.NARROW),
+                "wide": canvas_draw.layout(b, canvas_draw.WIDE), "words": canvas_draw.said(b)}
     if b.get("type") != "card":
         return b
     got, panel, key = fill(b), str(b.get("panel") or ""), str(b.get("key") or "")
@@ -485,7 +541,7 @@ def _laid(b: dict, fill, now: float, filled: list[dict]) -> dict:
 
 
 def drawing(rec: dict, line: str | None, now: float | None = None) -> tuple[dict, list[dict]]:
-    """(what the orb's page draws, the cards' figures in it, as `drew` keeps them)."""
+    """(what the orb or a phone draws, the cards' figures in it, as `drew` keeps them)."""
     now = time.time() if now is None else now
     filled: list[dict] = []
     blocks = [_laid(b, lambda c: cards.fill(c, line, now), now, filled) for b in rec["blocks"]]

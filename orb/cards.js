@@ -41,6 +41,42 @@ function table(b) {
     holding("tbody", b.rows.map((r) => row("td", r)))])], "wide");
 }
 
+// A diagram, with everything already in its place (canvas_draw.py).
+const SVG = "http://www.w3.org/2000/svg";
+function shape(kind, how, them = []) {
+  const e = document.createElementNS(SVG, kind);
+  for (const [k, v] of Object.entries(how)) e.setAttribute(k, v);
+  if (typeof them === "string") e.textContent = them; else e.append(...them);
+  return e;
+}
+
+function head([x, y], [fromX, fromY]) {       // an arrow's, pointing the way its last stretch goes
+  const up = Math.sign(y - fromY);
+  return shape("path", { class: "head", d: `M${x} ${y}l-4 ${-7 * up}h8z` });
+}
+
+function boxOf(b) {
+  const middle = b.x + b.w / 2;
+  const top = b.y + (b.h - 18 * b.lines.length - 16 * b.note.length) / 2;
+  return shape("g", { class: b.tone }, [
+    shape("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 8 }),
+    ...b.lines.map((t, i) => shape("text", { x: middle, y: top + 18 * i + 13 }, t)),
+    ...b.note.map((t, i) => shape("text", { class: "note", x: middle, y: top + 18 * b.lines.length + 16 * i + 12 }, t)),
+  ]);
+}
+
+function diagram(b) {
+  const d = b.narrow;                         // a panel beside the orb is about as wide as a phone
+  const picture = shape("svg", { viewBox: `0 0 ${d.width} ${d.height}`, role: "img", "aria-label": b.words.join(". ") || "A diagram" }, [
+    ...d.arrows.map((a) => shape("polyline", { points: a.points.map((p) => p.join()).join(" ") })),
+    ...d.arrows.map((a) => head(a.points.at(-1), a.points.at(-2))),
+    ...d.arrows.filter((a) => a.label).map((a) => shape("text", { class: "link", x: a.x, y: a.y }, a.label)),
+    ...d.bands.map((n) => shape("text", { class: "band", x: n.x, y: n.y + 13 }, n.title)),
+    ...d.boxes.map(boxOf),
+  ]);
+  return holding("figure", [picture, ...(d.also.length ? [listOf("ul", d.also)] : [])], "diagram");
+}
+
 const DRAWN = {
   heading: (b) => part("h2", b.text),
   paragraph: (b) => part("p", b.text),
@@ -59,6 +95,7 @@ const DRAWN = {
   }), "checks"),
   table,
   card,
+  diagram,
   section: (b) => holding("section", [...(b.title ? [part("h2", b.title)] : []), ...b.blocks.map(block)]),
 };
 
