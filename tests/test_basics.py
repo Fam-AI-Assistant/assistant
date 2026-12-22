@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Settings, secrets, what counts as a yes, and the Keychain."""
 import asyncio
+import base64
 import contextlib
+import hashlib
 import io
 import json
+import re
 import subprocess
 import threading
 import time
@@ -14,8 +17,11 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import (config, credentials as cr, keychain_guard as kg, private_logs, secret_shapes as ss,
-                       vlog, yes_words as yw)
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from assistant import (config, credentials as cr, devices, household, keychain_guard as kg, phone_door, phone_pair, private_logs,
+                       secret_shapes as ss, vlog, yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -338,3 +344,42 @@ class TheRepo(unittest.TestCase):
                 continue
             self.assertIn("Copyright (C) 2026 Project Maintainers", top, p)
             self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", top, p)
+        made = ("build", "xcuserdata")        # XcodeGen's and Xcode's own (.gitignore)
+        app = [p for p in sorted((REPO / "ios").rglob("*")) if p.is_file() and p.suffix != ".json" and p.name != ".DS_Store"
+               and not any(x in made or x.endswith(".xcodeproj") for x in p.relative_to(REPO).parts)]
+        self.assertGreater(len(app), 10)
+        for p in app:
+            top = p.read_text()[:600]
+            self.assertIn("Copyright (C) 2026 Project Maintainers", top, p)
+            self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", top, p)
+
+
+class TheApp(unittest.TestCase):
+    """Where the iPhone's app and the Mac have to say the same thing. The app's own tests run in Xcode (ios/)."""
+
+    def swift(self, name):
+        return (REPO / "ios" / name).read_text()
+
+    def number(self, name, file):
+        return int(re.search(rf"{name}: TimeInterval = (\d+)", self.swift(f"AssistantApp/{file}"))[1])
+
+    def test_its_key_its_digits_and_what_it_signs(self):
+        point = ec.derive_private_key(int.from_bytes(bytes([7]) * 32), ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        key = base64.b64encode(point).decode()
+        words = devices.message("POST", "/say?a=b%20c", b'{"text": "hello"}', "1800000000", "A" * 22)
+        there = dict(re.findall(r'static let (\w+) = "(\w+)"', self.swift("AssistantAppTests/SetupScannerTests.swift")))
+        self.assertEqual(there, {"id": devices.id_of(key), "digits": phone_pair.digits("made-up-code", key),
+                                 "signedWords": hashlib.sha256(words).hexdigest()})
+
+    def test_its_menu_is_the_macs(self):
+        menu = re.findall(r'^        \("(\w+)", "[^"]+"\),$', self.swift("AssistantApp/SettingsView.swift"), re.M)
+        self.assertEqual(menu, list(household.PHONE_ITEMS))
+
+    def test_both_halves_are_the_same_version(self):
+        ours = re.search(r'^version = "([^"]+)"', (REPO / "pyproject.toml").read_text(), re.M)[1]
+        self.assertIn(f'MARKETING_VERSION: "{ours}"', self.swift("project.yml"))
+
+    def test_its_times_are_the_doors(self):
+        self.assertLess(self.number("clockMost", "BridgeClient.swift"), phone_door.OLD_S)
+        self.assertEqual(self.number("most", "SetupScanner.swift"), phone_pair.GOOD_S)

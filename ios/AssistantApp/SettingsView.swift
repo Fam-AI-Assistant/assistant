@@ -1,0 +1,146 @@
+// Copyright (C) 2026 Project Maintainers
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import SwiftUI
+
+/// How this phone stands with the Mac, what it may ask for, and taking it off.
+/// Nothing about the assistant is changed from here: its settings, and this
+/// phone's menu, are the owner's at the Mac.
+struct SettingsView: View {
+    @ObservedObject var settings: SettingsStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var scanning = false
+    @State private var askedToLeave = false
+    @State private var leaving = false
+    @State private var cantLeave: DoorError?
+
+    /// The items on the phone's menu, in the Mac's order (household.PHONE_ITEMS).
+    static let menu: [(item: String, name: String)] = [
+        ("mail", "Mail"),
+        ("calendar", "Calendar"),
+        ("notes", "Notes"),
+        ("jobs", "Background jobs"),
+        ("documents", "Documents"),
+        ("briefing", "Morning briefing"),
+        ("web_search", "Web search and pictures"),
+        ("browser", "Browser"),
+        ("usage", "Plan usage"),
+        ("other_services", "Other services"),
+        ("paid", "Spending"),
+    ]
+
+    static func menu(_ on: [String: Bool]) -> [(name: String, on: Bool)] {
+        menu.compactMap { m in on[m.item].map { (m.name, $0) } }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if settings.pairing != nil {
+                    mac
+                    if let me = settings.me { may(me) }
+                    off
+                } else if settings.waiting {
+                    Section { Text(ContentView.locked) }
+                } else {
+                    Section { Button("Add this phone") { scanning = true } }
+                }
+                about
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(isPresented: $scanning) { SetupScanSheet(settings: settings) }
+            .task { await settings.look() }
+        }
+    }
+
+    private var mac: some View {
+        Section {
+            LabeledContent("Assistant", value: settings.assistant)
+            if let me = settings.me {
+                LabeledContent("You", value: me.person)
+                LabeledContent("This phone", value: me.name)
+            }
+            StandingLine(settings: settings)
+            Button("Check again") { Task { await settings.look(byHand: true) } }.disabled(settings.asking)
+            Button("Scan a new code") { scanning = true }
+        } header: {
+            Text("Your Mac")
+        } footer: {
+            Text("Scan a new code if the Mac doesn't know this phone any more. Setup shows one, under Phone.")
+        }
+    }
+
+    private func may(_ me: BridgeClient.Me) -> some View {
+        Section {
+            ForEach(SettingsView.menu(me.menu), id: \.name) { row in
+                LabeledContent(row.name, value: row.on ? "On" : "Off")
+            }
+        } header: {
+            Text("What you can ask for from here")
+        } footer: {
+            Text("Changed at the Mac only: setup, then \u{201C}what the phone may do\u{201D}.")
+        }
+    }
+
+    private var off: some View {
+        Section {
+            Button("Take this phone off", role: .destructive) { askedToLeave = true }
+                .disabled(leaving)
+                .accessibilityIdentifier("takeOff")
+                .confirmationDialog("Take this phone off?", isPresented: $askedToLeave, titleVisibility: .visible) {
+                    Button("Take it off", role: .destructive) { leave() }
+                } message: {
+                    Text("It can't reach \(settings.assistant) again until you add it at the Mac.")
+                }
+                .alert("The Mac hasn't heard", isPresented: Binding(get: { cantLeave != nil }, set: { if !$0 { cantLeave = nil } }),
+                       presenting: cantLeave) { _ in
+                    Button("Forget it here anyway", role: .destructive) { settings.forget() }
+                    Button("Cancel", role: .cancel) {}
+                } message: { why in
+                    Text("\(why.words)\n\nYou can forget it on this phone anyway. Then take it off at the Mac too, in setup.")
+                }
+        } footer: {
+            Text("If the phone is going to somebody else, also remove it on Tailscale's admin page, under Machines.")
+        }
+    }
+
+    private var about: some View {
+        Section {
+            LabeledContent("Version", value: AppVersion.full)
+        } header: {
+            Text("About")
+        } footer: {
+            Text("Free software under the GNU Affero General Public License, version 3 or later. It comes with no warranty. "
+                 + "The source is in the assistant's folder on your Mac.")
+        }
+    }
+
+    private func leave() {
+        leaving = true
+        Task {
+            cantLeave = await settings.leave()
+            leaving = false
+        }
+    }
+}
+
+/// One line on whether the Mac answers.
+struct StandingLine: View {
+    @ObservedObject var settings: SettingsStore
+
+    var body: some View {
+        if let trouble = settings.trouble {
+            line(trouble.words, "exclamationmark.triangle", .orange)
+        } else if settings.me != nil {
+            line("Your Mac is answering", "checkmark.circle", .green)
+        } else {
+            line("Asking your Mac", "ellipsis.circle", .secondary)
+        }
+    }
+
+    /// Only the picture is colored: orange or green words are hard to read on white.
+    private func line(_ words: String, _ picture: String, _ color: Color) -> some View {
+        Label { Text(words) } icon: { Image(systemName: picture).foregroundStyle(color) }
+    }
+}

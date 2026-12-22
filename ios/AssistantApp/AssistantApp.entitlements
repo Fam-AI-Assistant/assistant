@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Copyright (C) 2026 Project Maintainers
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<!-- Nothing: a free Apple account can't sign an app that asks for more, and the
+     phone's own key needs none of these. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict/>
+</plist>

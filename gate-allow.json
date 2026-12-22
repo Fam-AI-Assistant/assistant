@@ -1,3 +1,4 @@
 {
-  "1.79284291400159 - 0.85373472095314": "the noise's own arithmetic (webgl-noise's taylorInvSqrt, orb/noise.js), kept letter for letter; not a place"
+  "1.79284291400159 - 0.85373472095314": "the noise's own arithmetic (webgl-noise's taylorInvSqrt, orb/noise.js), kept letter for letter; not a place",
+  "made-up.ts.net": "a made-up Tailscale network, for the iPhone app's tests: the app takes no other kind of address"
 }

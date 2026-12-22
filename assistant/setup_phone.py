@@ -22,8 +22,8 @@ switched off again. Taking the last phone off switches it off too, and so does
 this program being ended partway: the door's own keeper won't hold it open for
 nobody (phone_door.nobody_left).
 
-Nothing is asked until the app itself is part of this folder (app_here): with
-no app there's nothing to pair. Setup asks this step again once there is.
+Nothing is asked until the app can be made here and put on a phone (app_here):
+with no app there's nothing to pair. Setup asks this step again once there is.
 
 The assistant can read what setup is asking, so the code, the four digits, the
 phone's name and this Mac's name are put where it never sees them
@@ -72,8 +72,8 @@ MENU = {
 
 
 def app_here() -> bool:
-    """Whether the phone's app is part of this folder."""
-    return (config.REPO / "ios" / "project.yml").is_file()
+    """Whether this folder has the phone's app, and what makes it and puts it on a phone."""
+    return all((config.REPO / f).is_file() for f in ("ios/project.yml", "tools/build_app.py"))
 
 
 def stands(answers: dict) -> bool:
@@ -375,7 +375,7 @@ def _take_off(s: Session) -> Asking:
 
 def phone(s: Session, part: str) -> Asking:
     if not app_here():
-        s.say("The iPhone app isn't part of this version yet, so there's nothing to set up. Setup asks about it once it is.")
+        s.say("The iPhone app can't be put on a phone in this version yet, so there's nothing to set up. Setup asks about it once it is.")
         s.answers["phone"] = NO_APP
         return True
     if household.load().problem or household.owner() is None:

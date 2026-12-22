@@ -10,3 +10,7 @@ node_modules/
 *.p8
 *.pem
 uv.lock
+# XcodeGen makes the app's project from ios/project.yml
+ios/*.xcodeproj/
+ios/build/
+xcuserdata/

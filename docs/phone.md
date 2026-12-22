@@ -4,12 +4,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 # Your iPhone
 
-**The app isn't here yet.** Everything on the Mac's side is built: the way in,
-adding a phone, talking and typing, what the screens show, and the part of
-setup below. All of it is switched off, and setup asks nothing about a phone
-until the app is part of this folder. None of it has been tried with a real
-phone yet. This page is what it will be like, so you can decide now whether
-you'll want it.
+**The app isn't ready yet.** Its beginning is in `ios/`: adding the phone, and
+its settings. Everything on the Mac's side is built: the way in, adding a
+phone, talking and typing, what the screens show, and the part of setup below.
+All of it is switched off, and setup asks nothing about a phone until the app
+can be put on one. None of it has been tried with a real phone yet. This page
+is what it will be like, so you can decide now whether you'll want it.
 
 ## What it takes
 
@@ -62,8 +62,9 @@ in Terminal, in the assistant's folder, `./setup.sh open phone`.
    *Enable HTTPS*.
 6. The alert email, if it isn't on yet.
 7. The phone's menu: what you may ask for from it.
-8. The phone. The Mac shows a square code, and the app scans it. Both screens
-   then show the same four digits. Say yes at the Mac only if they match.
+8. The phone. The Mac shows a square code, and the app scans it. The app says
+   which Mac the code is for: go on only if it's yours. Both screens then show
+   the same four digits. Say yes at the Mac only if they match.
 
 The way in is switched on right before the last step. If you stop before a
 phone is added, or setup's window is closed on it, it's switched off again.

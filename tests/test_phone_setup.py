@@ -96,7 +96,7 @@ class TheStep(PhoneCase):
         self.patch(setup_phone, "app_here", lambda: False)
         self.assertTrue(self.go())
         self.assertEqual((self.asked, self.on()), ([], False))
-        self.assertIn("isn't part of this version yet", self.said[0])
+        self.assertIn("can't be put on a phone in this version yet", self.said[0])
         self.assertIn("phone", setup.progress()["done"])
         self.assertNotIn("add a phone", [i.name for i in setup_steps.items()])
         self.patch(setup_phone, "app_here", lambda: True)
@@ -104,12 +104,18 @@ class TheStep(PhoneCase):
         self.assertIn("add a phone", [i.name for i in setup_steps.items()])
 
     def test_the_app_is_looked_for_in_this_folder(self):
-        self.assertEqual(APP_HERE(), (config.REPO / "ios" / "project.yml").is_file())
-        (private_logs.HOME / "ios").mkdir(parents=True)
+        project, maker = (private_logs.HOME / f for f in ("ios/project.yml", "tools/build_app.py"))
         with mock.patch.object(config, "REPO", private_logs.HOME):
             self.assertFalse(APP_HERE())
-            (private_logs.HOME / "ios" / "project.yml").write_text("name: Assistant")
+            for f in (project, maker):
+                f.parent.mkdir(parents=True)
+                f.write_text("made up")
             self.assertTrue(APP_HERE())
+            project.unlink()
+            self.assertFalse(APP_HERE())
+            project.write_text("made up")
+            maker.unlink()                     # an app nobody can put on a phone is no app yet
+            self.assertFalse(APP_HERE())
 
     def test_from_the_first_question_to_a_phone_that_gets_in(self):
         seen = []
