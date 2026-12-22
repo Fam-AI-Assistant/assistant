@@ -285,8 +285,20 @@ class Clicked(InIt):
         self.assertIn("start", setup.progress()["done"])
         program.install_agents.assert_called_once()
         card = install_steps.record()
-        self.assertEqual((card["what"], card["state"], card["title"]), ("setup", "done", "Juniper is set up"))
+        self.assertEqual((card["what"], card["state"], card["title"], card["next"]), ("setup", "done", "Juniper is set up", "check"))
+        self.assertIn("One thing is left", card["words"])
         install_steps.open_orb.assert_called_once_with()
+        self.shown.clear()                    # its button opens setup at what's left, and the card is done with
+        self.run_it(lambda now: {"do": "answer", "words": "restart"} if now["view"] == "asking" else "")
+        self.assertEqual({s["step"] for s in self.shown if s["view"] == "asking"}, {"last check"})
+        self.assertEqual((setup.progress()["done"][-1], install_steps.record()), ("last check", {}))
+
+    def test_the_card_never_says_its_running_when_it_isnt(self):
+        self.run_it(self.answering(self.but(start=["no"], last_check=[]), ["", "", ""]),
+                    gone=lambda now: now["step"] == "last check" and now["view"] == "asking")
+        card = install_steps.record()
+        self.assertEqual(card["next"], "check")
+        self.assertNotRegex(card["words"], "running|restart")
 
     def test_closing_it_partway_keeps_whats_done_and_lets_go(self):
         do = iter([{"do": "answer", "words": w} for w in ("I understand", "f13", "no")] + [""])

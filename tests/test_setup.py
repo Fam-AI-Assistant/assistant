@@ -17,7 +17,7 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    boot_file, choices, config, connections, credentials, hooks, household as hh, install_steps, json_state, mac_use,
+    boot_file, choices, closing_check, config, connections, credentials, hooks, household as hh, install_steps, json_state, mac_use,
     main as program, obsidian, orb_build, permissions, private_logs, setup, setup_engine, setup_record, setup_steps,
     signin_expiry, voice_samples, web_search, what_they_have)
 
@@ -77,6 +77,8 @@ class Typed(unittest.TestCase):
                   mock.patch.object(program, "remove_agents", side_effect=self._remove),
                   mock.patch.object(program, "agents_set", side_effect=lambda: list(self.agents)),
                   mock.patch.object(program, "running_with_the_mac", side_effect=lambda: bool(self.agents)),
+                  mock.patch.object(closing_check, "boot", return_value="this start"),
+                  mock.patch.object(closing_check, "missing", return_value=[]),
                   mock.patch.object(mac_use.alerts, "owner"),
                   mock.patch.object(connections, "check", return_value={"mail": "connected", "calendar": "connected"})):
             p.start()
@@ -117,11 +119,14 @@ class Typed(unittest.TestCase):
         "household": ["household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no"],
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
-        "morning recap": [], "start": ["yes"]}      # it isn't asked while there's no way for one to reach them
+        "morning recap": [],                        # it isn't asked while there's no way for one to reach them
+        "backups": ["", ""], "start": ["yes"], "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())
 
     def but(self, **other):
         """The same answers, with these steps' ("talk_key") answered otherwise."""
+        if other.get("start") == ["no"]:       # then there's no restart to try
+            other.setdefault("last_check", [""])
         return flat(*{**self.ANSWERS, **{k.replace("_", " ").replace("the mac", "the Mac"): v for k, v in other.items()}}.values())
 
     def up_to(self, step):
@@ -202,7 +207,7 @@ class Setup(Typed):
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
         code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
-                                      [""] * len(choices.CHOICES), [""] * 5, ["no"]),
+                                      [""] * len(choices.CHOICES), [""] * 7, ["no", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])

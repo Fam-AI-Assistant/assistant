@@ -25,11 +25,11 @@ import sys
 import time
 
 from assistant import (
-    alerts, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
+    alerts, backups, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
     private_logs, signin_expiry, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
-         "privacy")
+         "backups", "privacy")
 DISK = "/System/Volumes/Data"
 LOW_GB, DANGER_GB = 20.0, 8.0
 KEYS = {"brave-search": "web search", "safe-browsing": "checking what web search finds (without it, nothing is shown)"}
@@ -152,6 +152,12 @@ def reaching(now: float | None = None) -> tuple[list[str], list[str]]:
     return probs, ([] if probs else ["Email alerts: " + (alerts.email_problem() or "on") + "."])
 
 
+def backed_up(now: float | None = None) -> tuple[list[str], list[str]]:
+    if not backups.on():
+        return [], ["Backups are off, so what it knows is on this Mac only (./setup.sh open backups turns them on)."]
+    return backups.problems(now), backups.describe(now)
+
+
 def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
     home = private_logs.HOME
     if not home.exists():
@@ -168,7 +174,8 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
 
 
 CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk,
-          "install": install, "setup": setup, "alerts": reaching, "privacy": privacy}
+          "install": install, "setup": setup, "alerts": reaching, "backups": backed_up,
+          "privacy": privacy}
 
 
 def everything(now: float | None = None) -> tuple[list[str], list[str]]:
@@ -215,7 +222,7 @@ def recap_problems(now: float | None = None) -> list[str]:
     free = _free_gb()
     if free is not None and free < LOW_GB:
         out.append(f"the Mac has only {free:.0f} gigabytes free")
-    return out
+    return out + backups.problems(now)
 
 
 # ---- the tool ---------------------------------------------------------------------------------------
@@ -242,7 +249,7 @@ def servers(line: str | None) -> dict:
     @tool("system_check", "Check whether the assistant itself is working: everything, or one of running (its own "
           "parts), orb (whether it's open, and whether the voice is muted), signin (when the Claude sign-in runs "
           "out), services (outages at Anthropic, Google and the rest), disk, install (whether all of it is here), "
-          "setup, alerts (whether the owner can be reached) or privacy. It only looks.", {
+          "setup, alerts (whether the owner can be reached), backups (how the last ones went) or privacy. It only looks.", {
               "type": "object", "properties": {"item": {"type": "string", "enum": list(ITEMS)}}})
     async def check_tool(given):
         return _reply(await asyncio.to_thread(tool_answer, line, given or {}))

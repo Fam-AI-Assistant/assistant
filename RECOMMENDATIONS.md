@@ -26,6 +26,8 @@ hiding what they're doing; at the Mac nothing has a shell that could try.)
 | Premium voice: what it says out loud goes to ElevenLabs to be spoken | `./setup.sh open premium voice` | Off: the voice made on the Mac |
 | Alert email: how it reaches you away from the Mac | `./setup.sh open alert email` | On, with an app password made just for it |
 | Morning recap | `./setup.sh open morning recap` | Your pick |
+| Backup to a drive of yours, locked with your own password | `./setup.sh open backup drive` | On: it's how you get its memory back if this Mac breaks |
+| Backup to a private GitHub repository of yours | `./setup.sh open github backup` | On, if you're fine with GitHub keeping its notes; if not, the drive is enough |
 
 `./setup.sh open` changes one of them by itself, and `./setup.sh again` goes
 through all of setup. Each one shows what it does, what
@@ -161,6 +163,13 @@ the next day if nobody opened it.
 (`brain.py`). A conversation uses only the notes folder's settings, never the
 permissions you gave your own Claude Code elsewhere on the Mac. What you
 allowed yourself isn't allowed to whoever is talking in the room.
+
+**No backup holds a saved key, and none is sent unless it's private**
+(`backups.py`). Saved keys and passwords are left out of both. Before each send
+GitHub is asked whether the repository is still private and still the same one,
+each file is looked through for passwords, and nothing there is ever written
+over by force. Without it, one changed setting on github.com could put your
+notes in front of everyone.
 
 ## What isn't ours to waive
 

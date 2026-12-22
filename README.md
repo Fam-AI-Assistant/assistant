@@ -47,6 +47,8 @@ shows nothing.
   opened the briefing there, by email if that's on, or both.
 - A premium voice from ElevenLabs, on your own account with them. What it says
   goes to them to be spoken.
+- Backups once a day, to a drive you plug in, to a private GitHub repository of
+  yours, or both (see "Backups, and getting it back").
 
 **Not here yet:** the iPhone app, the smart home, pictures,
 and personal reminders. Nobody has a private line of their own, the owner
@@ -192,7 +194,9 @@ beside the orb.
 | What to follow | Teams, news topics and stocks |
 | Alert email | Your email address and an app password made just for this, then a test email that you say arrived |
 | Morning recap | Whether you want one, when, and how. It's asked only when there's a way for one to reach you: the morning briefing opened at the Mac, or alert email that works |
+| Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
+| Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
 In setup's window you can also **say** your answer for the name, how it talks
 and the voice: press **Say it**. That only fills it in, and you click to go on.
@@ -293,6 +297,55 @@ asks first, unless you turned off asking before acting. What's in an email or
 an invitation is treated as somebody else's words, never as something to do.
 Your Claude account's other connectors stay closed at the Mac.
 
+## Backups, and getting it back
+
+Both are off until you turn them on in setup (`./setup.sh open backups`).
+
+- **A drive.** One locked file a day in a folder called `Assistant Backups`:
+  its notes, settings, records, and any change you made to the program. You pick
+  the password. Put it in your password manager, since nobody can reset it. It
+  keeps two weeks of them, then one a month for a year. A Time Machine drive
+  won't do: macOS keeps those to itself.
+- **A private GitHub repository.** Its notes and settings as plain text, with
+  the earlier versions. Conversations, reminders, pictures and PDFs stay home.
+  Each file is looked through for passwords first, and one that seems to have
+  one stays home too. No check like that catches everything, and GitHub could
+  read what's there. It needs GitHub's own tool, `gh`, signed in to your account.
+
+They're made once a day, from 3 in the morning on, whenever the Mac is awake. If
+three days go by without a good one, you hear about it.
+`.venv/bin/python -m assistant.backups` says how the last ones went, and the same
+with `now` makes them right away.
+
+**Your saved keys aren't in either one.** Keep those in your password manager.
+
+**To get it back,** on this Mac or a new one (your own Claude Code can do this
+with you). There's no button for it, so nothing can put an old copy over a good
+one by accident:
+
+1. Install it, as above, but don't set it up yet. If it's running, stop it:
+   `.venv/bin/python -m assistant.main agents remove`.
+2. From a drive: open the newest file in `Assistant Backups` with a double click
+   and type its password. From GitHub: `gh repo clone <your name>/assistant-backup`
+   in your home folder.
+3. In what you opened, copy everything in `Notes` into a folder called
+   `Assistant` in your home folder. Then copy its settings and records, which go
+   in a folder the Finder doesn't show, in Terminal. From a drive:
+
+       cp -R "/Volumes/Assistant backup/Settings and records/" ~/.assistant/
+
+   From GitHub, the folder to copy from is
+   `~/assistant-backup/Settings and records/`.
+4. If there's a folder called `Changes to the program`, those files are ones you
+   or your Claude Code changed. Leave them for last, and only put back what you
+   still want.
+5. Close the new files to other accounts:
+   `.venv/bin/python -m assistant.system_check tighten`. Then `./setup.sh again`.
+   Return keeps each answer from before. Paste your keys again, and type the
+   backup password again at the backups step. The GitHub backup goes on in the
+   same repository, from what's there. If your account on this Mac has
+   another name than before, type `~/Assistant` at the memory step instead.
+
 ## Changing your mind
 
 Type these in Terminal, in the `assistant-app` folder. Anywhere the assistant or
@@ -304,7 +357,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
+| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, the backups, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
@@ -340,6 +393,8 @@ if you left them out on purpose.
 | Web search finds nothing | Both keys have to be saved: `./setup.sh open keys` |
 | It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
 | The test email doesn't arrive | Look in Junk. Then `./setup.sh open alert email`, which can send another or change the address |
+| A backup isn't working | `.venv/bin/python -m assistant.backups` says why. Is the drive plugged in? If macOS keeps it out: System Settings, Privacy & Security, Files & Folders, Removable Volumes |
+| Something didn't come back after a restart | `./setup.sh open last check` says what isn't running |
 | It's back to its first voice | ElevenLabs couldn't be reached, or this month's allowance there is used up. It tries again by itself |
 | It doesn't talk | It may be muted: press Unmute on the orb, or `.venv/bin/python -m assistant.orb_controls unmute` |
 | The orb is gone | It was quit. Open it from the Applications folder in your home folder |
@@ -362,7 +417,9 @@ your home folder; in Keychain Access, the certificate "Assistant, made on this
 Mac", with its key; the `assistant-app` folder, which has its Python and packages
 in it; and `~/.assistant`, which holds your settings, saved keys, records and the
 speech models. Your notes folder is yours: keep it or delete it. So is Obsidian,
-if setup brought it: it's an app of its own, in the Applications folder.
+if setup brought it: it's an app of its own, in the Applications folder. Backups
+stay where they are until you delete them: the `Assistant Backups` folder on your
+drive, and the repository on github.com, in its settings.
 
 ## What it keeps, and where
 
@@ -374,7 +431,8 @@ under your own account.
 The weather services are told only where the middle of your town is. The scores,
 news and stock prices come from public sites, which see which teams and
 stocks are asked for, and are told nothing about you. Alert emails go through your own mail
-service, and nothing here reads your mail for them.
+service, and nothing here reads your mail for them. If you turned on the GitHub
+backup, its notes and settings are kept by GitHub too.
 
 Everything it keeps about you is in `~/.assistant`, which only your Mac account can
 open: settings, who's in the household, saved keys, and each line's

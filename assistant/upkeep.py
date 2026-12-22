@@ -9,6 +9,10 @@ Once a minute (main starts it, like the other loops):
     once a day, or again if it drops another 5; under 8, where the
     assistant's records and notes stop saving, at once; back over 25, a quiet
     note in the alert's place;
+  * the backups (backups.py makes them), every hour: the owner hears once when
+    one isn't working, again after a week, and gets a quiet note once it is;
+  * the restart the owner said they'd make to end setup, if they did
+    (closing_check.py): whether everything came back by itself;
   * the watch for dead lines (line_watchdog.py), which watches this program
     from outside: if it has stopped, the owner hears once, and again when
     it's back. So each of the two watches the other.
@@ -21,8 +25,8 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alerts, heartbeat, json_state, messages, household, packets, private_logs, signin_expiry
-from assistant import system_check, vendor_status
+from assistant import alerts, backups, closing_check, heartbeat, json_state, messages, household, packets, private_logs
+from assistant import signin_expiry, system_check, vendor_status
 from assistant.vlog import log
 
 TICK_S = 60
@@ -31,6 +35,8 @@ DISK_EVERY_S = 3600
 LOW_GB, CLEAR_GB, DANGER_GB, STEP_GB = 20.0, 25.0, 8.0, 5.0
 LOW_AGAIN_S = 24 * 3600
 DISK_TAG, WATCH_TAG = "disk", "watchdog-watch"
+BACKUPS_EVERY_S = 3600
+BACKUP_AGAIN_S = 7 * 86400
 
 
 def _state_path():
@@ -118,6 +124,26 @@ def check_watchdog(now: float, st: dict) -> str | None:
     return None
 
 
+# ---- the backups -----------------------------------------------------------------------------------------
+
+def check_backups(now: float, st: dict) -> dict:
+    """{kind: "told" or "back"} for those with something to tell. Said once a
+    week, or at once when it's urgent and isn't what they were told."""
+    told, did, going = dict(st.get("backup_told") or {}), {}, backups.on()
+    for kind in (backups.DRIVE, backups.GITHUB):
+        tag, why = f"backup-{kind}", backups.trouble(kind, now) if kind in going else ""
+        at, said = told.get(kind) or (0, "")
+        if why and (now - at >= BACKUP_AGAIN_S or why != said and backups.known(kind).get("urgent")):
+            text = f"{why[0].upper()}{why[1:]}. Running the self-check at the Mac shows more."
+            if _told(alerts.owner("A backup needs you", text, tag=tag, packet=_packet(text, "backups"))):
+                told[kind], did[kind] = (now, why), "told"
+        elif not why and told.pop(kind, None) and kind in going:
+            _quiet("Backups are working again", f"The {backups.called(kind)} is working again.", tag, "backups")
+            did[kind] = "back"
+    st["backup_told"] = told
+    return did
+
+
 # ---- one pass ----------------------------------------------------------------------------------------
 
 def tick(now: float | None = None) -> dict:
@@ -125,13 +151,17 @@ def tick(now: float | None = None) -> dict:
     heartbeat.beat("upkeep", now)
     st, did = _state(), {}
     steps = [("services", lambda: vendor_status.run(now)),
-             ("watchdog", lambda: check_watchdog(now, st))]
+             ("watchdog", lambda: check_watchdog(now, st)),
+             ("restart", lambda: closing_check.look(now))]
     if now - float(st.get("signin_at") or 0) >= SIGNIN_EVERY_S - 30:
         st["signin_at"] = now
         steps.append(("signin", lambda: signin_expiry.run(now)))
     if now - float(st.get("disk_at") or 0) >= DISK_EVERY_S - 30:
         st["disk_at"] = now
         steps.append(("disk", lambda: check_disk(now, st)))
+    if now - float(st.get("backups_at") or 0) >= BACKUPS_EVERY_S - 30:
+        st["backups_at"] = now
+        steps.append(("backups", lambda: check_backups(now, st)))
     for name, step in steps:
         try:
             did[name] = step()

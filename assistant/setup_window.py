@@ -63,6 +63,7 @@ MOST = 4000                                   # letters in one answer; every que
 PAGE = 2                                      # what the orb's page can draw (orb/main.js); an older orb doesn't say
 LOOK_S = 0.25                                 # how often something live is looked at
 SKIP, BACK = "Skip for now", "Back"
+CHECK = "last check"                          # the one step after the start
 ELSEWHERE = "Setup's window is opened from the orb: Control and a click on it, then Set it up. To type it, ./setup.sh"
 
 
@@ -324,6 +325,11 @@ class Window:
         if closed:
             if not held:
                 self._left_behind("That hasn't taken hold yet", self._said)
+            if "start" in s.finished and CHECK not in s.done:         # which ended the orb this window belonged to
+                on = s.answers.get("start") == "on"
+                self._left_behind(f"{household.assistant_name()} is set up", [
+                    ("It's running, and it starts when you log in. " if on else "") + "One thing is left: a last check of what "
+                    "works" + (", and whether it all comes back after a restart." if on else ".")], after="check")
             raise Closed
         return s
 
@@ -366,14 +372,14 @@ class Window:
             self.hear()
             return
 
-    def _left_behind(self, title: str, words: list[str] = (), trouble: str = "") -> None:
+    def _left_behind(self, title: str, words: list[str] = (), trouble: str = "", after: str = "") -> None:
         """If nobody is there to read how it went, it goes on a card beside the
         orb: the orb was ended by what was just done, or the window was closed."""
         if not self.gone:
             return
         if not install_steps.installing():    # its card has more to say
             card = install_steps.Shown("setup", title, ())
-            card.stopped(trouble) if trouble else card.done(_for_a_card(words))
+            card.stopped(trouble) if trouble else card.done(_for_a_card(words), next=after)
         install_steps.open_orb()
         raise Closed
 

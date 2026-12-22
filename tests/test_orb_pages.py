@@ -734,6 +734,25 @@ class TheInstall(Orb):
         self.assertIsNone(self.there())
         self.assertEqual(self.last(), ["off", "Juniper isn't running"])
 
+    def test_the_last_check_is_offered_until_its_done(self):
+        self.do("beat();")
+        self.set_up("Juniper")
+        self.leave("done", what="setup", next="check", words="One thing is left.")
+        self.assertEqual(self.there()[-3:], ["One thing is left.", "Close", "Go on"])
+        self.do("pass(700000); beat(); pass(300);")
+        self.assertEqual(self.there()[-1], "Go on")              # however long they take
+        self.do('put("setup.json", {done: ["notice", "start", "last check"]}); pass(300);')
+        self.assertIsNone(self.there())
+
+    def test_how_the_restart_went_waits_a_day_to_be_read(self):
+        self.do("beat();")
+        self.set_up("Juniper")
+        self.leave("done", what="setup", next="read", words="Everything came back.")
+        self.do("pass(700000); beat(); pass(300);")
+        self.assertEqual(self.there()[-2:], ["Everything came back.", "Close"])       # and nothing to press
+        self.do("clock.now += 86400000; beat(); pass(300);")
+        self.assertIsNone(self.there())
+
     def test_what_to_type_comes_from_the_orb_itself(self):
         self.leave("done", next="setup", type="curl x.test | sh")
         self.assertEqual(self.there()[-2:], ["Close", "Set it up"])

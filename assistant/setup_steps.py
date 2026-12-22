@@ -17,7 +17,7 @@
                 might say, or their own words
   voice         one of three, each of which can be heard first (voice_samples.py)
   premium voice, and after the choices: weather, what to follow, alert email,
-  morning recap
+  morning recap, backups
                 the extras, each off until it's asked for (setup_extras.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
@@ -44,6 +44,8 @@
                 mic, plan usage and the two outside-text switches): each with
                 our recommendation and its risk (choices.py asks it)
   start         whether it starts with the Mac; no takes out a start set before
+  last check    what's been seen to work here and what hasn't, and a restart
+                the owner makes to see it all come back (setup_extras.py)
 
 A step's function gives its questions one at a time, saves the answers, and
 ends with True, or False to leave it for later. No answer always means "as it is
@@ -61,7 +63,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from assistant import (
-    boot_file, choices, config, connections, credentials, household, install_steps, mac_use, obsidian, orb_build,
+    boot_file, choices, closing_check, config, connections, credentials, household, install_steps, mac_use, obsidian, orb_build,
     permissions, private_logs, setup_extras, setup_record, signin_expiry, voice_samples, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
@@ -615,6 +617,8 @@ def _talk_key(s: Session, part: str) -> Asking:
                     "both questions now, while you're here.",))):
                 break
         next_, keep = (yield from _try_the_key(s, key)), key
+        if next_ == "yes":                    # for the last check, which only calls tested what was
+            closing_check.heard_now(key)
     config.apply(ptt_key=key)
     s.say(f"The typing page works too, any time: it's at http://127.0.0.1:{cfg['text_chat']['port']}/ while the "
           "assistant is running.")
@@ -749,7 +753,10 @@ STEPS = (
     Step("what to follow", setup_extras.follow, setup_extras.follow_now, parts=setup_extras.FOLLOWED),
     Step("alert email", setup_extras.email, setup_extras.email_now),
     Step("morning recap", setup_extras.recap, setup_extras.recap_now),
+    Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step("start", _start, _start_now),
+    Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),
+         stands=lambda _: not closing_check.not_back()),
 )
 
 

@@ -90,7 +90,9 @@ const MARKS = ["done", "now", "left"];
 const AGAIN = { install: { do: "again", label: "Go on" }, rename: { do: "rename", label: "Try again" },
   setup: { do: "setup", label: "Try again" } };
 const SET_UP = { do: "setup", label: "Set it up" };
+const CHECK = { do: "setup", label: "Go on" };        // to the last of setup, which comes after the start
 const FRESH_S = 600;                          // how long the card says a repair is done
+const A_DAY_S = 86400;                        // and one that's to be read whenever they're back ("read")
 const words = (s, most) => (typeof s === "string" ? s.slice(0, most) : "");
 
 // How far install_steps.py says it is, or null. Setup leaves one too, "setup",
@@ -114,6 +116,12 @@ function install(home, now, woke = false) {
 function setUp(home) {
   const { done } = json(path.join(home, "setup.json"));
   return Array.isArray(done) && done.includes("start");
+}
+
+// Whether the last check is done too, which only comes once it's been started.
+function checked(home) {
+  const { done } = json(path.join(home, "setup.json"));
+  return Array.isArray(done) && done.includes("last check");
 }
 
 // The name the owner gave it in setup, if the orb hasn't got it, or "". Setup
@@ -142,14 +150,16 @@ function card({ home, name }, now = Date.now() / 1000, woke = false, closed = []
   const said = it && {
     working: () => true,
     stopped: () => it.what !== "rename" || other,
-    done: () => !(it.next && setUp(home)) && (it.trouble || (it.what === "setup" && now - it.at < FRESH_S)
-      || (it.what === "install" && (setUp(home) ? now - it.at < FRESH_S : !running(home, now)))),
+    done: () => (it.next === "check" ? !checked(home) : it.next === "read" ? now - it.at < A_DAY_S : null) ?? (
+      !(it.next && setUp(home)) && (it.trouble || (it.what === "setup" && now - it.at < FRESH_S)
+      || (it.what === "install" && (setUp(home) ? now - it.at < FRESH_S : !running(home, now))))),
   }[it.state]();
   if (said) {
     const key = `${it.go} ${it.state}`;
     if (it.state !== "done" || !other || !closed.includes(key)) return { ...it, key,
       close: it.state === "working" ? "Hide" : "Close",
-      button: it.state === "stopped" ? AGAIN[it.what] : it.next === "setup" && it.state === "done" ? SET_UP : null };
+      button: it.state === "stopped" ? AGAIN[it.what] : it.state !== "done" ? null
+        : { setup: SET_UP, check: CHECK }[it.next] || null };
   }
   if (!other) return null;
   return { key: `name ${other}`, title: `It's called ${other} now`, steps: [], ask: "", trouble: "", amount: null,

@@ -40,6 +40,7 @@ RUNNERS = {
     "jobs": ("the background job runner", 30),
     "panels": ("the weather, scores, news and markets refresher", 60),
     "recap": ("the morning recap", 60),
+    "backups": ("the backup runner", 60),
     "upkeep": ("the upkeep check", 60),
     WATCHDOG: ("the watch for dead lines", 60),
 }

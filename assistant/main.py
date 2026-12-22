@@ -47,7 +47,8 @@ Terminal window). It runs:
                     (compaction.py), and kept warm only if the owner turned
                     that on (warmup.py)
   the loops         reminders, background jobs, the weather, scores, news
-                    and markets panels, the morning recap, and upkeep
+                    and markets panels, the morning recap, backups and
+                    upkeep
   tidying           every few hours: what's kept for people who no longer
                     have a line, and jobs told about long ago, go once
                     they're past their time
@@ -81,7 +82,7 @@ import time
 from pathlib import Path
 
 from assistant import (
-    alerts, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
+    alerts, backups, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
     line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, permissions, private_logs,
     reminders, screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
@@ -773,7 +774,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     flight_recorder.record(None, "assistant started", "with the voice" if voice else "without the voice")
     signals.clear()                           # nothing from before this start (what was said included) is shown again
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
-             "upkeep": upkeep.Runner()}
+             "backups": backups.Runner(), "upkeep": upkeep.Runner()}
     jobs = deferred.Runner(servers=job_tools)
     tasks = {"its beat": asyncio.ensure_future(heartbeat.keep_beating(heartbeat.PROGRAM)),
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),

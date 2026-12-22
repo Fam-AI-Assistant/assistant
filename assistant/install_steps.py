@@ -12,9 +12,12 @@ another gives the orb the assistant's new name.
                      "state", "at", "pid", "title", "steps", "words", "ask",
                      "trouble", "next", "amount"}. "what" is "install" or
                      "rename" (or "setup": setup_window.py, when its window
-                     is gone before it could say how it went); "state" is "working", "stopped" or "done". One
-                     that's "working" with nobody behind it was cut off, and
-                     the orb says so.
+                     is gone before it could say how it went, and
+                     closing_check.py); "state" is "working", "stopped" or
+                     "done". One that's "working" with nobody behind it was
+                     cut off, and the orb says so. "next" is what a card
+                     that's done leads to: "setup", "check" (the last of
+                     setup), "read" (nothing, but it stays a day), or "".
 
 Until the speech models are here it has no voice of its own, so a few fixed
 lines are said in the Mac's built-in one: never while the orb is muted, and

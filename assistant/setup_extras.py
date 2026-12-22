@@ -11,6 +11,12 @@
   alert email     from the owner's own mail account to itself, on once a test
                   email has gone and they've said it arrived (alerts.py)
   morning recap   whether one comes each morning, when, and how
+  backups         once a day to a drive of theirs, to a private GitHub
+                  repository of theirs, or both; the first of each is made
+                  and compared before it's switched on (backups.py)
+  last check      after the start: what's been seen to work, what hasn't been
+                  tried, and a restart they make to see it all come back
+                  (closing_check.py)
 
 What's looked up on the internet is tried before anything is saved, so what's
 saved works. The town, the teams, the voices and the address are put as
@@ -23,10 +29,11 @@ import re
 import time
 
 from assistant import (
-    alerts, briefing_status, config, credentials, dash_markets, dash_news, dash_scores, dashboards, downloads, household,
-    models, morning_briefing, morning_recap, place_lookup, premium_voice, setup_record, voice_samples, weather_here)
+    alerts, backups, briefing_status, closing_check, config, credentials, dash_markets, dash_news, dash_scores, dashboards,
+    downloads, household, models, morning_briefing, morning_recap, place_lookup, premium_voice, setup_record, voice_samples,
+    weather_here)
 from assistant.setup_engine import (
-    HIDDEN, ONE_OF, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
+    DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
 
 NONE = {"none", "no", "nothing", "nope"}
 A_KEY = {"fits": lambda typed: typed if re.fullmatch(r"[\x21-\x7e]{10,300}", typed) else None,
@@ -561,3 +568,265 @@ def recap_now(_: dict) -> str:
     now = morning_recap.settings()
     at = a_time(str(now["at"]))
     return f"at {clock_words(at)}" if now["on"] and at else "off"
+
+
+# ---- backups -----------------------------------------------------------------------------------------
+
+LEAST = 12                                    # letters in the drive's password
+
+
+def _first_one(s: Session, kind: str, where: dict, password: str = "") -> str:
+    """Makes the first one, right there. "" if it worked, or why not."""
+    try:
+        got = backups.make(kind, where, password, by="setup")
+    except backups.Failed as e:
+        return f"That didn't work: {e}."
+    size = f"{got['files']} files, {max(got['bytes'] / 1e6, 0.1):,.1f} MB"
+    s.say(f"The first one is made ({size}). It was opened again and compared, and it's all there." if kind == backups.DRIVE else
+          f"It's sent ({size}). It was downloaded again and compared, and it's all there.")
+    if got.get("held"):
+        s.say(f"{len(got['held'])} of your files seem to have a password or key in, so they stayed home. "
+              "python -m assistant.backups says which.")
+    return ""
+
+
+def _drive(s: Session) -> Asking:
+    now = config.load()["backups"]["drive"]
+    if not (yield yes_no("backups.drive", "Back up to a drive of yours?", now["on"], title="A backup drive", card=card(
+            "Once a day it puts one locked file on a drive you plug in: your notes, your settings, what it remembers, and any "
+            "changes to the program. It keeps two weeks of them, then one a month for a year.",
+            "A USB drive that can stay plugged in (not your Time Machine drive), and a password you pick.",
+            "yes. If this Mac breaks, that's how you get its memory back.",
+            "Without the password nobody can open it, and that means you too. Your saved keys aren't in it."))):
+        if now["on"]:
+            config.apply(backups={"drive": {"on": False, "id": "", "name": ""}})
+            credentials.forget(backups.SECRET)
+            setup_record.gone("key", "backup password")
+            setup_record.gone("elsewhere", "backup drive")
+            s.say("No more backups go to the drive. What's on it stays there, and still opens with its password.")
+        return True
+    about = ("Plug it in now, if it isn't. Which one? It only adds a folder of its own, and leaves the rest alone.",)
+    while True:
+        found = backups.drives()
+        try:
+            its = backups.place(now["id"], now["name"]) if now["on"] else None
+        except backups.Failed:
+            its = None
+        which = yield Question(
+            "backups.which", "Which drive?", ONE_OF, about=about, no="Type one of the names in the list, or its number.",
+            keep="later" if its is None else str(its.parent), picks=(
+                *_found(((str(d.path), d.name, f"{d.free / 1e9:,.0f} GB free." + (
+                    " The one it uses now." if its and its.parent == d.path else "")) for d in found), ("look again", "later")),
+                Pick("again", "look again", "You've just plugged one in."),
+                Pick("later", "later", "Leaves it as it is.")))
+        if which == "later":
+            return bool(now["on"])
+        drive = next((d for d in found if str(d.path) == which), None)
+        if which == "again" or drive is None:
+            about = ("Here's what's plugged in now." if found else "No drive that can be written to is plugged in.",)
+            continue
+        same = its is not None and its.parent == drive.path
+        there = same and saved(backups.SECRET)
+        password = yield from _drive_password(there)
+        if password is None:
+            return bool(now["on"])
+        s.say("Making the first one. macOS may ask whether it may use the drive: click Allow. This can take a few minutes...")
+        try:
+            where = {"on": True, "id": backups.claim(drive, now["id"] if same else ""), "name": drive.name}
+            older = backups.made_there(where["id"])
+            why = _first_one(s, backups.DRIVE, where, password)
+        except backups.Failed as e:
+            why = f"That didn't work: {e}."
+        if why:
+            about = (Now(why), "Pick another drive, try this one again, or leave it for later.")
+            continue
+        if password:
+            credentials.put(backups.SECRET, password)
+            setup_record.note("key", "backup password", "what opens the backups on your drive, in a file of its own")
+        config.apply(backups={"drive": where})
+        s.kept += 1
+        setup_record.note("elsewhere", "backup drive", f"the folder {_called(where['id'])} on {drive.name}")
+        if password and older:
+            s.say("The older ones there still open with the password they were made with, so keep that one too.")
+        s.say("From now on there's one each day the Mac is awake and the drive is plugged in. You hear if three days go by "
+              "without one.")
+        return True
+
+
+def _called(mine: str) -> str:
+    """The folder's own name: with another assistant's beside it, it has a number."""
+    try:
+        folder = backups.place(mine)
+    except backups.Failed:
+        folder = None
+    return folder.name if folder else backups.FOLDER
+
+
+def _drive_password(there: bool):
+    """A new one, typed twice; "" to go on with the one that's saved; None to leave it for later."""
+    about = (f"Pick a password for the backups, {LEAST} letters or more. Put it in your password manager now: nobody can reset "
+             "it, and this Mac's copy is no help once this Mac is gone.",)
+    while True:
+        first = yield Question(
+            "backups.password", "Type it, or press Return:", HIDDEN, keep="", about=about,
+            keep_says="uses the one that's saved" if there else "leaves this for later",
+            fits=lambda t: t if t.isprintable() and LEAST <= len(t) <= 200 else None, no=f"At least {LEAST} letters, please.")
+        if not first:
+            return "" if there else None
+        again = yield Question("backups.password again", "Type it once more:", HIDDEN, keep="", keep_says="goes back")
+        if again == first:
+            return first
+        about = ("Those two weren't the same. Type it again.",)
+
+
+def _tools():
+    """git, GitHub's own tool, and being signed in to it: (who, True), or ("", False) to leave it for later."""
+    while True:
+        try:
+            who, needs = backups.account()
+        except backups.Failed as e:
+            who, needs = "", str(e)
+        if who:
+            return who, True
+        if needs == backups.NO_GIT:
+            def look() -> tuple[tuple[str, ...], bool]:
+                return ("Waiting for Apple's command line tools...",), backups.has_git()
+            got = yield Question("backups.git", "Get Apple's command line tools?", WATCH, look=look, about=(
+                "Sending to GitHub takes git, which comes from Apple with its command line tools (about 1 GB). Apple's own "
+                "window asks you, and this goes on by itself once they're here.",), picks=(
+                Pick("get", "get them", "Opens Apple's window.", also=("yes",)), Pick("skip", "later", also=("skip", "no"))))
+            if got == "skip":
+                return "", False
+            if got != DONE:
+                backups.ask_for_git()
+            continue
+        about = {backups.NO_GH: ("Next, GitHub's own free tool, gh. Get it at cli.github.com (the macOS installer), then open "
+                                 "Terminal, type gh auth login, and answer: GitHub.com, HTTPS, yes, and sign in with the browser.",),
+                 backups.NOT_IN: ("GitHub's tool is here, but nobody is signed in. In Terminal, type gh auth login, and answer: "
+                                  "GitHub.com, HTTPS, yes, and sign in with the browser.",)}.get(needs, (f"{needs}.",))
+        if not (yield yes_no("backups.gh", "Check again now? (no leaves this for later)", about=about)):
+            return "", False
+
+
+def _github(s: Session) -> Asking:
+    now = config.load()["backups"]["github"]
+    if not (yield yes_no("backups.github", "Back up to a private GitHub repository of yours?", now["on"], title="A GitHub backup",
+                         card=card(
+            "Once a day it sends your notes and settings to a repository only you can see, as plain text with every earlier "
+            "version kept. It's away from home, so it's there after a fire or a theft.",
+            "A free GitHub account of your own, and GitHub's own tool signed in to it on this Mac.",
+            "yes, if you'd be fine with your notes being kept by GitHub. If not, a drive is enough.",
+            "Your notes leave this Mac, and GitHub (part of Microsoft) could read them. Each file is looked through first, and one "
+            "that seems to have a password in it stays home, but no check like that catches everything. Pictures, PDFs, "
+            "conversations and reminders never go."))):
+        if now["on"]:
+            config.apply(backups={"github": {"on": False, "repo": "", "number": 0}})
+            setup_record.gone("elsewhere", "GitHub backup")
+            s.say("Nothing more is sent. What's there stays until you delete it on github.com.")
+        return True
+    who, ready = yield from _tools()
+    if not ready:
+        return bool(now["on"])
+    old = now["repo"].partition("/")[2] if now["repo"].partition("/")[0] == who else ""
+    keep, about = old or "assistant-backup", (
+        Now(f"You're signed in to GitHub as {who}."), "What should it be called there? If there's none by that name, it's made, and "
+        "made private. Type none to leave this for later.")
+    while True:
+        name = yield Question("backups.repository", "Its name:", keep=keep, about=about,
+                              fits=lambda t: "none" if t.lower() in NONE else t if backups.NAME.fullmatch(t) else None,
+                              no="Letters, digits, dashes and dots only, please.")
+        if name == "none":
+            return bool(now["on"])
+        s.say("Making the first one, then downloading it again to compare...")
+        try:
+            repo, number = backups.repository(who, name, now["number"] if now["on"] else 0)
+            where = {"on": True, "repo": repo, "number": number}
+            why = _first_one(s, backups.GITHUB, where)
+        except backups.Failed as e:
+            why = f"That didn't work: {e}."
+        if not why:
+            break
+        keep, about = name, (Now(why), "Try again, with this name or another, or type none to leave it for later.")
+    config.apply(backups={"github": where})
+    s.kept += 1
+    setup_record.note("elsewhere", "GitHub backup", f"{repo} on github.com, private")
+    s.say("From now on it's sent once a day. Before each one, GitHub is asked whether it's still private.")
+    return True
+
+
+def backup(s: Session, part: str) -> Asking:
+    done = True
+    if part in ("", backups.DRIVE):
+        done = yield from _drive(s)
+    if part in ("", backups.GITHUB):
+        done = (yield from _github(s)) and done
+    if not part and not backups.on():
+        s.say("No backups, then. Everything it knows is on this Mac only.")
+    return done
+
+
+def _backup_now(kind: str) -> str:
+    now = config.load()["backups"][kind]
+    return (now.get("name") or now.get("repo") or "on") if now["on"] else "off"
+
+
+BACKUPS = (Part(backups.DRIVE, "backup drive", lambda: _backup_now(backups.DRIVE)),
+           Part(backups.GITHUB, "GitHub backup", lambda: _backup_now(backups.GITHUB)))
+
+
+def backup_now(_: dict) -> str:
+    return " and ".join({backups.DRIVE: "a drive", backups.GITHUB: "GitHub"}[k] for k in backups.on()) or "off"
+
+
+# ---- the last check ----------------------------------------------------------------------------------
+
+def _all_running(s: Session):
+    """If it's only just been started, watches the parts of it come up."""
+    until = time.time() + closing_check.START_S
+
+    def look() -> tuple[tuple[str, ...], bool]:
+        gone = closing_check.missing()
+        late = time.time() > until
+        return tuple(f"{'Not running' if late else 'Starting'}: {x}" for x in gone), not gone
+    if look()[1]:
+        return
+    yield Question("last check.starting", "Seeing whether every part of it is running...", WATCH, look=look, about=(
+        "It was just started, so this can take a minute. If something stays on the list, go on: the check says what to do.",),
+        picks=(Pick("on", "go on", also=("go",)),))
+
+
+def last_check(s: Session, part: str) -> Asking:
+    from assistant import main as program
+    starts = "main" in program.agents_set()
+    if starts:
+        yield from _all_running(s)
+    while True:
+        s.say("Looking at everything...")
+        tested, not_yet, wrong = closing_check.summary()
+        about = [Now("Seen to work: " + " ".join(tested))] if tested else []
+        if not_yet:
+            about.append(Now("Not tested here: " + "; ".join(not_yet) + "."))
+        if wrong:
+            about.append(Now("Needs doing: " + "; ".join(w.rstrip(".") for w in wrong) + "."))
+        done = closing_check.armed() or bool(closing_check.came_back()) or not starts
+        if starts:
+            about.append("The last thing to try is a restart: only that shows it all comes back without you. You do it yourself "
+                         "from the Apple menu, and a card beside the orb says how it went.")
+        else:
+            about.append("You start it yourself, so there's no restart to try.")
+        got = yield Question("last check", "What now?", ONE_OF, about=tuple(about), keep="done" if done else "later", picks=(
+            *((Pick("restart", "I'll restart it", "It watches for the Mac to come back.", ("restart",)),) if starts else ()),
+            Pick("again", "check again", also=("again",)),
+            *((Pick("done", "that's all", also=("done",)),) if done else (Pick("later", "not now", "Setup keeps this for later.", ("later",)),))))
+        if got == "again":
+            continue
+        if got != "restart":
+            return got == "done"
+        if not closing_check.arm():
+            s.say("This Mac doesn't say when it was last started, so a restart can't be watched here. Restart it, then look at "
+                  "the self-check: python -m assistant.system_check")
+            return False
+        s.say("Now save what you have open, choose Restart in the Apple menu, and log in as usual. Within a few minutes a card "
+              "beside the orb says whether everything came back. If no card comes, that's an answer too: ./setup.sh open last "
+              "check shows what's missing.")
+        return True

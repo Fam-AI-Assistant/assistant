@@ -184,6 +184,11 @@ DEFAULTS = {
     # (python -m assistant.dashboards find nfl <name> gives the id), news
     # topics (top, world, business, tech, science) and stock tickers.
     "follow": {"teams": [], "topics": ["top", "world"], "tickers": []},
+    # Backups, once a day (backups.py): to a drive, known by the id in a small
+    # file on it, and to a private GitHub repository, known by GitHub's own
+    # number for it. Setup fills these in once the first one has worked. The
+    # drive's password is the saved secret "backup-drive", never here.
+    "backups": {"drive": {"on": False, "id": "", "name": ""}, "github": {"on": False, "repo": "", "number": 0}},
 }
 CHOICES = {
     "permission_mode": ("ask", "bypassPermissions"),

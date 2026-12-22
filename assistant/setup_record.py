@@ -5,7 +5,7 @@
 Everything the installer, the orb's builder and setup add outside this folder
 or beside it gets one line here: folders, apps, tools, the programs macOS is
 set to start, the notes folder, the owner's saved keys and what's in the
-Keychain (their names, never what they hold). It's for taking the assistant off
+Keychain (their names, never what they hold), and where its backups go. It's for taking the assistant off
 again, or mending it, without guessing, and for leaving alone whatever was
 there before it.
 
@@ -30,7 +30,7 @@ from assistant import json_state, private_logs
 from assistant.config import REPO
 
 KINDS = {"folder": "Folders", "app": "Apps", "tool": "Tools", "service": "Started by macOS",
-         "keychain": "In the Keychain", "key": "Saved keys, by name"}
+         "keychain": "In the Keychain", "key": "Saved keys, by name", "elsewhere": "Kept somewhere else"}
 # Tools the assistant uses or might be taken for having brought.
 OTHERS = {"Claude Code": "claude", "GitHub's own tool": "gh", "uv": "uv", "Homebrew": "brew"}
 
