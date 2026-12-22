@@ -580,7 +580,9 @@ class Music(unittest.TestCase):
 
 class TalkKey(unittest.TestCase):
     def setUp(self):
-        with mock.patch.object(ptt.keyboard, "Listener"):
+        self.order = mock.Mock()
+        with (mock.patch.object(ptt.keyboard, "Listener", self.order.listen),
+              mock.patch.object(ptt, "ask_macos", self.order.ask)):
             self.k = ptt.PTTListener("a")
         self.key = ptt.resolve_key("a")
 
@@ -588,6 +590,19 @@ class TalkKey(unittest.TestCase):
         key = ptt.keyboard.Key
         self.assertEqual([ptt.resolve_key(n) for n in ("right_option", "F13", "", "nonsense")],
                          [key.alt_r, key.f13, key.home, key.home])
+
+    def test_macos_is_asked_before_the_listener_starts(self):
+        """The other way round, macOS refuses the key without asking anybody."""
+        self.assertEqual([c[0] for c in self.order.mock_calls][:2], ["ask", "listen"])
+
+    def test_not_allowed_yet_is_said_in_the_log(self):
+        for allowed in (True, False):
+            with (mock.patch.object(ptt.ctypes, "CDLL") as graphics, mock.patch.object(ptt, "log") as said):
+                graphics.return_value.CGRequestListenEventAccess.return_value = allowed
+                self.assertIs(ptt.ask_macos(), allowed)
+                self.assertEqual(said.called, not allowed)
+        with mock.patch.object(ptt.ctypes, "CDLL", side_effect=OSError), mock.patch.object(ptt, "log"):
+            self.assertFalse(ptt.ask_macos())
 
     def test_a_keyboard_that_repeats_the_key_is_one_press(self):
         now = [100.0]

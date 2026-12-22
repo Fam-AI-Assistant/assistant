@@ -1,0 +1,32 @@
+/* Copyright (C) 2026 Project Maintainers
+   SPDX-License-Identifier: AGPL-3.0-or-later
+
+   The orb's page: see-through everywhere but the orb. Nothing here moves by
+   itself, so it costs the Mac nothing while it waits. */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+body {
+  display: grid;
+  place-items: center;
+}
+
+#orb {
+  width: 75vmin;
+  height: 75vmin;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 28%, rgb(255 255 255 / 55%), transparent 26%),
+    radial-gradient(circle at 50% 50%, rgb(120 215 255 / 90%), rgb(30 110 200 / 82%) 55%, rgb(8 30 80 / 88%) 100%);
+  box-shadow:
+    0 0 5vmin rgb(90 190 255 / 55%),
+    inset 0 0 6vmin rgb(190 240 255 / 45%);
+}

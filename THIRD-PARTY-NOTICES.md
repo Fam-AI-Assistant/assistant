@@ -6,10 +6,12 @@ at the top of each file. Its voice at the Mac is built on backtalk by Jared
 Rhodenizer, under the same license.
 
 None of the work below is kept in this repository. `install.sh` downloads each
-package, at the exact version and checksum in `requirements.txt`, and the
-speech models download the first time they're used. Each one's full license
-comes with it: for a package, in its folder under `.venv`; for a model, on its
-page at Hugging Face. The licenses below are what each package says about
+package, at the exact version and checksum in `requirements.txt`, the speech
+models download the first time they're used, and building the orb
+(`assistant/orb_build.py`) downloads Electron at its own version and checksum.
+Each one's full license comes with it: for a package, in its folder under
+`.venv`; for a model, on its page at Hugging Face; for Electron, inside the
+built orb. The licenses below are what each package says about
 itself, read from the versions that were tested.
 
 ## Speech models
@@ -19,6 +21,21 @@ itself, read from the versions that were tested.
 | Kokoro-82M, the voice | hexgrad, on Hugging Face | Apache-2.0 |
 | Whisper small.en, the listening | OpenAI, converted for Apple silicon by the MLX community on Hugging Face | Apache-2.0 on OpenAI's own model page; the conversion names none of its own |
 | en_core_web_sm, for working out how English is said | Explosion (spaCy) | MIT (the package below) |
+
+## The orb
+
+| What | Version | License |
+|---|---|---|
+| Electron, the app the orb is made from | 45.8.2 | MIT, with the notice below |
+
+```
+Copyright (c) Electron contributors
+Copyright (c) 2013-2020 GitHub Inc.
+```
+
+Electron has Chromium, Node.js, FFmpeg and more inside it, each under its own
+license. Electron's license and all of theirs are kept in the built orb, in
+`Contents/Resources`, as `Electron LICENSE` and `Electron LICENSES.chromium.html`.
 
 ## Python packages
 

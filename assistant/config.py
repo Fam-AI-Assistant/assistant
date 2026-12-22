@@ -31,6 +31,7 @@ The assistant's character isn't here either. That's the CLAUDE.md in its notes
 folder. All this adds is how to talk when the words are going to be heard.
 """
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -40,6 +41,11 @@ from assistant import json_state, private_logs
 
 REPO = Path(__file__).resolve().parent.parent
 HOME = private_logs.HOME
+# The orb, the app orb_build.py makes on this Mac. Its file name stays the
+# same whatever the assistant is called; a second assistant here has its own.
+ORB_APP = Path.home() / "Applications" / (
+    f"Assistant-{hashlib.sha256(str(HOME).encode()).hexdigest()[:8]}.app" if os.environ.get("ASSISTANT_HOME")
+    else "Assistant.app")
 
 DEFAULTS = {
     # The notes folder. The CLAUDE.md there says who the assistant is, and

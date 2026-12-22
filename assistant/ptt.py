@@ -19,6 +19,7 @@
 #
 # The original author's notice is above (his-notice-kept: moved from backtalk/ptt.py).
 # Changed 2026-12-19: Mac only, and an unknown key goes in the log.
+# Changed 2026-12-21: it asks macOS to let it watch for the key before it starts.
 """Hold-to-talk — a global key listener.
 
 HOLD the key -> mic opens. RELEASE -> mic closes and the utterance is
@@ -45,6 +46,7 @@ recordings. So a release is never trusted on sight -- see is_held().
 macOS needs Input Monitoring permission for whatever program started this
 (System Settings -> Privacy & Security -> Input Monitoring).
 """
+import ctypes
 import threading
 import time
 
@@ -77,6 +79,24 @@ def resolve_key(name: str):
         return keyboard.Key.home
 
 
+def ask_macos() -> bool:
+    """Asks macOS to let this watch for the key (Input Monitoring). Whether it
+    may already. It has to come before the listener starts: pynput begins by
+    checking for Accessibility, which is far more than a talk key needs, and
+    once macOS has that down as a no it refuses the key without ever asking."""
+    try:
+        graphics = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        graphics.CGRequestListenEventAccess.restype = ctypes.c_bool
+        allowed = graphics.CGRequestListenEventAccess()
+    except (OSError, AttributeError) as e:
+        log(f"[ptt] couldn't ask macOS about the talk key ({type(e).__name__})")
+        return False
+    if not allowed:
+        log("[ptt] macOS doesn't let the talk key be listened for yet: turn it on in System Settings, "
+            "Privacy & Security, Input Monitoring, then start the assistant again")
+    return allowed
+
+
 class PTTListener:
     # How long a release must stand unchallenged before it is believed.
     # Comfortably longer than any keyboard's auto-repeat period (measured
@@ -88,6 +108,7 @@ class PTTListener:
         self._held = False
         self._release_t = None          # a release awaiting confirmation
         self._press_evt = threading.Event()
+        ask_macos()
         self._listener = keyboard.Listener(on_press=self._on_press,
                                            on_release=self._on_release)
         self._listener.daemon = True
