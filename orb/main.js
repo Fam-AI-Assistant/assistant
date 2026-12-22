@@ -20,7 +20,8 @@
 //     all while the screen is locked, the Mac sleeps, or somebody else's
 //     account has the screen. Nor can it be held to talk then.
 //   - Its buttons (Stop, Replay, Mute) and its menu leave the assistant a note
-//     too (ask.json, which orb_controls.py reads).
+//     too (ask.json, which orb_controls.py reads). An icon in the menu bar has
+//     the same menu, and counts jobs and unread messages (tray.js).
 //   - An alert shows on a card beside the orb, in a second window that's only
 //     there while there is one. The assistant leaves them in orb/alerts; the
 //     orb says which are on the screen and which were closed. If it doesn't,
@@ -33,6 +34,13 @@
 //     is left for the assistant, and taken back if it doesn't pick it up, so
 //     nothing is ever said to be sent that wasn't. Where a panel was put and
 //     how big it is are kept (panels.json).
+//   - Pictures the assistant found have a panel too, and so do the plan's
+//     meters where the owner switched them on. The orb fetches no picture: the
+//     assistant did, checked it and made it again, and a page gets only the
+//     ones the assistant says are up.
+//   - How the orb looks (looks.json) is changed out loud, in setup, or on a
+//     panel with sliders, and shows as they move. Thinking stays amber and an
+//     alert stays red and solid, whatever is picked.
 //   - Setup has a window of its own, an ordinary one that's typed in. It opens
 //     only when somebody clicks the button for it on that card, or its line in
 //     the orb's menu. The program behind it (setup_window.py) asks the
@@ -52,11 +60,13 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { app, BrowserWindow, Menu, clipboard, ipcMain, powerMonitor, protocol, screen, session } = require("electron");
-const { look, card, json, setUp, setupLine, running, paper, conversation, NOTHING } = require("./state.js");
+const { look, card, json, setUp, setupLine, running, paper, conversation, pictures, plan, counts, looks, fit, LIMITS, USUAL,
+  NOTHING } = require("./state.js");
+const { putUp, inWords } = require("./tray.js");
 
-const WIDTH = 300;                            // the orb and its rings are this wide and this high
-const HEIGHT = 384;                           // with room for the words and three jobs under it (orb.css)
-const HOLD = 0.29 * WIDTH;                    // from the orb's middle to its edge, as in orb.css
+const WIDTH = 300;                            // the orb and its rings are this wide and this high, at the usual size
+const UNDER = 84;                             // and under it there's room for the words and three jobs (orb.css)
+const HOLD = 0.29;                            // from the orb's middle to its edge, as in orb.css: this much of its width
 const MARGIN = 32;
 const PAGE = "orb://app/orb.html";
 const CARDS_WIDTH = 300;                      // the alerts' window; as high as what's in it, up to a limit
@@ -66,7 +76,14 @@ const CARDS_PAGE = "orb://app/alert.html";
 const INSTALL_HEIGHT = 520;
 const INSTALL_PAGE = "orb://app/installer.html";
 const PANEL_PAGE = "orb://app/panel.html";
-const PANELS = { document: { width: 440, height: 560 }, conversation: { width: 380, height: 520 } };
+const LOOKS_PAGE = "orb://app/looks.html";
+const PANELS = {
+  document: { width: 440, height: 560, page: PANEL_PAGE },
+  conversation: { width: 380, height: 520, page: PANEL_PAGE },
+  pictures: { width: 460, height: 520, page: PANEL_PAGE },
+  usage: { width: 320, height: 260, page: PANEL_PAGE },
+  looks: { width: 340, height: 430, page: LOOKS_PAGE },
+};
 const PANEL_LEAST = { width: 300, height: 240 };
 const SCALES = [0.85, 1, 1.2, 1.45, 1.75];    // how big its words are; the window goes with them
 const SETUP_SIZE = { width: 560, height: 640 };
@@ -89,7 +106,11 @@ const PAGES = {                               // everything a page may load, and
   "panel.css": "text/css; charset=utf-8",
   "panel.js": "text/javascript; charset=utf-8",
   "cards.js": "text/javascript; charset=utf-8",
+  "looks.html": "text/html; charset=utf-8",
+  "looks.js": "text/javascript; charset=utf-8",
 };
+const PICTURE_PAGE = /^picture\/([0-9a-f]{24})(\.small)?\.jpg$/;      // and a picture that's up
+const BIGGEST_PICTURE = 20 * 1024 * 1024;     // pictures.py makes them far smaller
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
   + "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const RELOADS = 3;                            // this many close together is a real fault, so it waits longer
@@ -122,6 +143,13 @@ const BUILT = JSON.parse(fs.readFileSync(path.join(__dirname, "built.json"), "ut
 const FOLDER = path.join(BUILT.home, "orb", "window");
 
 let win = null;
+let wide = WIDTH;                             // its window, at the size it's set to
+let high = WIDTH + UNDER;
+let anchor = null;                            // the orb's middle while only its size changes, so it can go back exactly
+let how = { ...USUAL };                       // how it looks (state.js)
+let looksAt = 0;                              // when that was last read
+let bar = null;                               // the icon in the menu bar
+let barAt = 0;
 let moving = null;                            // where the pointer took hold of the window
 let goneAt = [];
 let press = null;                             // one hold of the orb to talk: the name its notes go by
@@ -150,8 +178,10 @@ const panelNotBefore = {};                    // if one breaks
 let panelsAt = 0;                             // when it last looked at what they show
 let lastPanel = "";                           // the one "that" means, when somebody says "close that"
 let kept = {};                                // where each was put and how big it is, by which
-let chatOpen = false;                         // whether the conversation is meant to be up
+const opened = new Set();                     // the ones somebody asked for, which stay until they're closed
 let paperClosed = "";                         // the showing of a document that was closed
+let picturesClosed = "";                      // and of pictures
+let picturesDrawn = { key: "", n: 0 };        // how many of them the page had on it
 const drafts = new Map();                     // what's typed and not sent, by which: {text, about, began, at, failed}
 let toldId = null;                            // the last thing asked for out loud
 let setup = null;                             // setup's window and the program behind it, while it's open
@@ -182,15 +212,15 @@ const PLACE = path.join(FOLDER, "place.json");
 
 function corner() {
   const a = screen.getPrimaryDisplay().workArea;
-  return { x: a.x + a.width - WIDTH - MARGIN, y: a.y + MARGIN };
+  return { x: a.x + a.width - wide - MARGIN, y: a.y + MARGIN };
 }
 
 // The nearest place to `at` where all of it is on a screen.
 function onScreen(at) {
-  const a = screen.getDisplayNearestPoint({ x: at.x + WIDTH / 2, y: at.y + HEIGHT / 2 }).workArea;
+  const a = screen.getDisplayNearestPoint({ x: at.x + wide / 2, y: at.y + high / 2 }).workArea;
   return {
-    x: Math.round(Math.min(Math.max(at.x, a.x), Math.max(a.x, a.x + a.width - WIDTH))),
-    y: Math.round(Math.min(Math.max(at.y, a.y), Math.max(a.y, a.y + a.height - HEIGHT))),
+    x: Math.round(Math.min(Math.max(at.x, a.x), Math.max(a.x, a.x + a.width - wide))),
+    y: Math.round(Math.min(Math.max(at.y, a.y), Math.max(a.y, a.y + a.height - high))),
   };
 }
 
@@ -209,9 +239,62 @@ function savePlace(at) {
 }
 
 function put(at) {
-  if (win) win.setBounds({ ...onScreen(at), width: WIDTH, height: HEIGHT });
+  anchor = null;
+  if (win) win.setBounds({ ...onScreen(at), width: wide, height: high });
   placeCards();
   placePanels(true);
+}
+
+// ---- how it looks -----------------------------------------------------------------
+
+const LOOKS = path.join(BUILT.home, "orb");
+
+// Its middle stays where it is, as far as the screen allows. The words under
+// it keep their size.
+function resize() {
+  const to = 2 * Math.round((WIDTH * how.size) / 200);
+  if (to === wide) return;
+  if (win && !anchor) {
+    const b = win.getBounds();
+    anchor = { x: b.x + wide / 2, y: b.y + wide / 2 };
+  }
+  wide = to;
+  high = to + UNDER;
+  if (!win) return;
+  moving = null;                              // where it was taken hold of isn't there any more
+  const at = onScreen({ x: anchor.x - wide / 2, y: anchor.y - wide / 2 });
+  win.setBounds({ ...at, width: wide, height: high });
+  savePlace(at);
+  placeCards();
+  placePanels(true);                          // but for one with a slider being moved
+}
+
+function lookLike(now) {
+  how = now;
+  resize();
+}
+
+// What was said out loud or picked in setup is in the file. While a slider is
+// being moved, the slider says.
+function lookAtLooks() {
+  const now = Date.now();
+  if ((now - looksAt < ALERTS_MS && now >= looksAt) || panels.get("looks")?.sliding) return;
+  looksAt = now;
+  lookLike(looks(BUILT.home));
+}
+
+function saveLooks(p, now) {
+  p.trouble = "";
+  try {
+    leaveFile(LOOKS, "looks.json", JSON.stringify(now));
+  } catch (e) {
+    note(`how the orb looks couldn't be saved (${e.code || e.name})`);
+    p.trouble = "That couldn't be saved, so it's as it was.";
+  }
+  looksAt = 0;
+  lookAtLooks();                              // what the file says now, whether that worked or not
+  placePanels();
+  lookNow();
 }
 
 // ---- what it leaves for the assistant ----------------------------------------------------
@@ -268,7 +351,7 @@ function letGo() {
 function pointed() {
   const at = screen.getCursorScreenPoint();
   const b = win.getBounds();
-  return Math.hypot(at.x - (b.x + WIDTH / 2), at.y - (b.y + WIDTH / 2)) <= HOLD + 8;
+  return Math.hypot(at.x - (b.x + wide / 2), at.y - (b.y + wide / 2)) <= HOLD * wide + 8;
 }
 
 // ---- showing what the assistant is doing ------------------------------------------------
@@ -277,14 +360,17 @@ function tell() {
   clearTimeout(looking);
   if (!win) return;
   if (!resting.size) {
+    lookAtLooks();
     lookForAlerts();
     lookAtTheInstall();
     lookAtPanels();
+    lookAtTheBar();
   }
   const held = press ? (Date.now() - since) / 1000 : null;
   const seen = resting.size ? { mood: "rest", words: "", wave: null, jobs: [], can: NOTHING }
     : look(BUILT.home, BUILT.name, held, Date.now() / 1000, alerts.some((a) => !a.gentle), justWoke());
   can = seen.can;
+  seen.looks = { color: how.color, clear: how.clear, speed: how.speed };
   const now = JSON.stringify(seen);
   if (now !== shown) {
     shown = now;
@@ -301,8 +387,11 @@ function rest(why, on) {
     resting.delete(why);
   }
   beat();
-  alertsAt = panelsAt = 0;
-  for (const p of panels.values()) p.shown = "";      // drawn again, so it's said again that it's drawn
+  alertsAt = panelsAt = barAt = 0;
+  for (const p of panels.values()) {
+    p.shown = "";                             // drawn again, so it's said again that it's drawn
+    p.sliding = false;
+  }
   tell();
 }
 
@@ -357,9 +446,9 @@ function lookForAlerts() {
 function placeCards() {
   if (!win || !(cards || install)) return;
   const b = win.getBounds();
-  const a = screen.getDisplayNearestPoint({ x: b.x + WIDTH / 2, y: b.y + HEIGHT / 2 }).workArea;
+  const a = screen.getDisplayNearestPoint({ x: b.x + wide / 2, y: b.y + high / 2 }).workArea;
   const left = b.x - CARDS_WIDTH - CARDS_GAP;
-  let x = left >= a.x ? left : Math.min(b.x + WIDTH + CARDS_GAP, a.x + a.width - CARDS_WIDTH);
+  let x = left >= a.x ? left : Math.min(b.x + wide + CARDS_GAP, a.x + a.width - CARDS_WIDTH);
   let top = b.y;
   const set = (which, height) => {
     const y = Math.max(a.y, Math.min(top, a.y + a.height - height));
@@ -369,7 +458,7 @@ function placeCards() {
   if (cards) top = set(cards, cardsHeight);
   if (!install) return placePanels();
   if (cards && top + installHeight > a.y + a.height) {
-    const past = x < b.x ? [x - CARDS_WIDTH - CARDS_GAP, b.x + WIDTH + CARDS_GAP] : [x + CARDS_WIDTH + CARDS_GAP];
+    const past = x < b.x ? [x - CARDS_WIDTH - CARDS_GAP, b.x + wide + CARDS_GAP] : [x + CARDS_WIDTH + CARDS_GAP];
     const room = past.find((at) => at >= a.x && at + CARDS_WIDTH <= a.x + a.width);
     if (room !== undefined) [x, top] = [room, b.y];
   }
@@ -549,10 +638,10 @@ function fitted(b) {
 function placePanels(moved = false) {
   if (!win || !panels.size) return;
   const orb = win.getBounds();
-  const a = screen.getDisplayNearestPoint({ x: orb.x + WIDTH / 2, y: orb.y + HEIGHT / 2 }).workArea;
+  const a = screen.getDisplayNearestPoint({ x: orb.x + wide / 2, y: orb.y + high / 2 }).workArea;
   const inTheWay = [orb, ...[cards, install, setup && setup.win].filter(Boolean).map((w) => w.getBounds())];
   let covered = 0;
-  const mine = [...panels].filter(([, p]) => !p.held);
+  const mine = [...panels].filter(([, p]) => !p.held && !p.sliding);
   for (const [which, p] of mine) {
     const { at, width, height } = howIsIt(which);
     if (!at) continue;
@@ -560,9 +649,9 @@ function placePanels(moved = false) {
     inTheWay.push(p.win.getBounds());
   }
   for (const [which, p] of mine) {
-    const { at, width: wide, height: high } = howIsIt(which);
+    const { at, width: across, height: down } = howIsIt(which);
     if (at) continue;
-    const size = { width: Math.min(wide, a.width), height: Math.min(high, a.height) };
+    const size = { width: Math.min(across, a.width), height: Math.min(down, a.height) };
     const was = p.win.getBounds();
     const clear = (b) => b.x >= a.x && b.x + b.width <= a.x + a.width && !inTheWay.some((o) => overlap(o, b));
     const y = Math.round(Math.min(Math.max(orb.y, a.y), a.y + a.height - size.height));
@@ -586,7 +675,8 @@ function placePanels(moved = false) {
 // `byHand`: somebody clicked for it, so it's the one they'd type in.
 function openPanel(which, byHand = false) {
   const { width, height } = howIsIt(which);
-  const p = { win: null, ready: false, shown: "", held: null, keyAt: 0, sending: false, placed: false };
+  const p = { win: null, ready: false, shown: "", held: null, keyAt: 0, sending: false, placed: false,
+    sliding: false, was: how, trouble: "" };  // for the orb's looks: a slider is held, how they were, what went wrong
   p.win = makeWindow({ ...fitted({ ...win.getBounds(), width, height }) });
   if (setup) p.win.setAlwaysOnTop(false);     // never over what setup is asking
   panels.set(which, p);
@@ -624,7 +714,7 @@ function openPanel(which, byHand = false) {
     beat();
   });
   placePanels();
-  p.win.loadURL(PANEL_PAGE).catch((e) => broke(e.code || e.name));
+  p.win.loadURL(PANELS[which].page).catch((e) => broke(e.code || e.name));
 }
 
 // The usual keys. There's no menu on the menu bar to do them.
@@ -644,25 +734,41 @@ function lookAtPanels() {
   heedWhatWasSaid();
   if (!win || quitting || (now - panelsAt < ALERTS_MS && now >= panelsAt)) return;
   panelsAt = now;
-  const up = paper(BUILT.home);
-  const wanted = { document: Boolean(up) && up.key !== paperClosed, conversation: chatOpen };
   for (const which of Object.keys(PANELS)) {
     const p = panels.get(which);
-    if (p && !wanted[which]) p.win.destroy();
-    else if (p) tellPanel(which, p, up);
-    else if (wanted[which] && now >= (panelNotBefore[which] || 0)) openPanel(which);
+    const its = whatIn(which, p);
+    if (p && !its) p.win.destroy();
+    else if (p) tellPanel(which, p, its);
+    else if (its && now >= (panelNotBefore[which] || 0)) openPanel(which);
   }
 }
 
-function tellPanel(which, p, up = which === "document" ? paper(BUILT.home) : null) {
-  if (!p.ready) return;
-  const its = which === "document" ? up : conversation(BUILT.home);
-  if (!its) return;
+// What's in one, or null if it isn't to be up. The document and the pictures
+// come by themselves and stay until they're closed or taken down; the rest are
+// there when somebody asked for them.
+function whatIn(which, p) {
+  if (which === "document") {
+    const up = paper(BUILT.home);
+    return up && up.key !== paperClosed ? up : null;
+  }
+  if (which === "pictures") {
+    const up = pictures(BUILT.home);
+    return up && !up.closed && up.key !== picturesClosed ? { key: up.key, words: up.words, shown: up.shown } : null;
+  }
+  if (!opened.has(which)) return null;
+  if (which === "conversation") return conversation(BUILT.home);
+  if (which === "usage") return plan(BUILT.home);
+  const same = (one) => Object.keys(LIMITS).every((part) => how[part] === one[part]);
+  return { looks: how, changed: Boolean(p) && !same(p.was), usual: same(USUAL), trouble: p ? p.trouble : "" };
+}
+
+function tellPanel(which, p, its = whatIn(which, p)) {
+  if (!p.ready || !its || p.sliding) return;
   const show = { which, name: BUILT.name, scale: howIsIt(which).scale, running: running(BUILT.home, Date.now() / 1000),
     doing: "", ...its };
   const text = JSON.stringify(show);
   if (text === p.shown) return;
-  if (which === "document" && p.key !== up.key) lastPanel = which;       // another went up
+  if (its.key && p.key !== its.key) lastPanel = which;       // another went up
   p.key = its.key;
   p.shown = text;
   p.win.webContents.send("panel", show);
@@ -676,27 +782,33 @@ function lookNow() {
 function closePanel(which) {
   const p = panels.get(which);
   if (!p) return;
-  if (which === "conversation") {
-    chatOpen = false;
-  } else {
-    if (p.key) {                              // the one that's on it: another may have gone up just now
-      paperClosed = p.key;                    // in case that can't be saved
-      try {
-        leaveFile(STATE, "document_closed.json", JSON.stringify({ key: p.key }));
-      } catch (e) { note(`the assistant couldn't be told a document was closed (${e.code || e.name})`); }
-    }
+  opened.delete(which);
+  if (p.key) {                                // the one that's on it: another may have gone up just now
+    if (which === "pictures") picturesClosed = p.key;      // in case that can't be saved
+    else paperClosed = p.key;
+    try {
+      leaveFile(STATE, `${which}_closed.json`, JSON.stringify({ key: p.key }));
+    } catch (e) { note(`the assistant couldn't be told the ${which} panel was closed (${e.code || e.name})`); }
   }
   p.win.destroy();
 }
 
-function chat(on, byHand = false) {
+// Somebody asked for one. Pictures that were closed come back.
+function bring(which, byHand = false) {
   if (resting.size || !win) return;
-  chatOpen = on;
-  const p = panels.get("conversation");
-  if (!on) {
-    closePanel("conversation");
+  if (which === "pictures") {
+    picturesClosed = "";
+    try {
+      fs.unlinkSync(path.join(STATE, "pictures_closed.json"));
+    } catch { /* they weren't */ }
+  } else if (which !== "document") {
+    opened.add(which);
+  }
+  const p = panels.get(which);
+  if (!whatIn(which, p)) {
+    opened.delete(which);                     // there's nothing to show in it
   } else if (!p) {
-    openPanel("conversation", byHand);
+    openPanel(which, byHand);
   } else if (byHand) {
     p.win.show();
     p.win.webContents.send("panel-type");
@@ -734,7 +846,7 @@ function heedWhatWasSaid() {
   if (typeof id !== "string" || id === toldId) return;
   toldId = id;
   if (!(Math.abs(Date.now() / 1000 - ts) < TOLD_FRESH_S)) return;
-  if (what === "show") return chat(true);
+  if (what === "show") return Object.hasOwn(PANELS, which || "conversation") && bring(which || "conversation");
   const it = which || lastPanel;
   if (!panels.has(it)) return;
   if (what === "close") return closePanel(it);
@@ -823,7 +935,7 @@ function openSetup(want) {
     return;
   }
   const b = win.getBounds();
-  const a = screen.getDisplayNearestPoint({ x: b.x + WIDTH / 2, y: b.y + HEIGHT / 2 }).workArea;
+  const a = screen.getDisplayNearestPoint({ x: b.x + wide / 2, y: b.y + high / 2 }).workArea;
   const height = Math.min(SETUP_SIZE.height, a.height);
   const mine = setup = { win: null, child: null, want, now: null, stopped: false, goneAt: [] };
   mine.win = makeWindow({ x: besideTheOrb(b, a, SETUP_SIZE.width), y: Math.round(a.y + (a.height - height) / 2),
@@ -1005,7 +1117,8 @@ function makeWindow(where, plain = false) {
 }
 
 function open() {
-  win = makeWindow({ ...onScreen(savedPlace()), width: WIDTH, height: HEIGHT });
+  lookLike(looks(BUILT.home));                // first, so it's the right size from the start
+  win = makeWindow({ ...onScreen(savedPlace()), width: wide, height: high });
   win.webContents.on("render-process-gone", (_e, d) => pageGone(d.reason));
   win.on("closed", () => { letGo(); win = null; for (const w of [cards, install, setup && setup.win, ...[...panels.values()].map((p) => p.win)]) if (w) w.destroy(); });
   win.webContents.on("did-finish-load", () => { shown = ""; tell(); });      // a new page knows nothing yet
@@ -1018,12 +1131,38 @@ function open() {
 async function page(request) {
   const url = new URL(request.url);
   const name = url.pathname.slice(1);
-  if (request.method !== "GET" || url.host !== "app" || !Object.hasOwn(PAGES, name)) {
-    return new Response("", { status: 404 });
+  const as = (what, type) => new Response(what, {
+    headers: { "content-type": type, "content-security-policy": POLICY, "x-content-type-options": "nosniff" } });
+  if (request.method === "GET" && url.host === "app") {
+    if (Object.hasOwn(PAGES, name)) return as(await fs.promises.readFile(path.join(__dirname, name)), PAGES[name]);
+    const [, id, small] = PICTURE_PAGE.exec(name) || [];
+    const jpeg = id && await picture(id, Boolean(small));
+    if (jpeg) return as(jpeg, "image/jpeg");
   }
-  return new Response(await fs.promises.readFile(path.join(__dirname, name)), {
-    headers: { "content-type": PAGES[name], "content-security-policy": POLICY, "x-content-type-options": "nosniff" },
-  });
+  return new Response("", { status: 404 });
+}
+
+// One of the pictures that are up, or null. It has to be a JPEG, and a file of
+// its own (never a link to one) in a folder that's really inside the assistant's.
+async function picture(id, small) {
+  const up = pictures(BUILT.home);
+  if (!up || !up.shown.some((p) => p.id === id)) return null;
+  for (const name of small ? [`${id}.small.jpg`, `${id}.jpg`] : [`${id}.jpg`]) {
+    let file;
+    try {
+      const folder = await fs.promises.realpath(path.join(BUILT.home, up.folder));
+      if (!folder.startsWith(`${await fs.promises.realpath(BUILT.home)}/`)) return null;
+      file = await fs.promises.open(path.join(folder, name), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const about = await file.stat();
+      if (!about.isFile() || about.size > BIGGEST_PICTURE) continue;
+      const got = await file.readFile();
+      if (got[0] === 0xff && got[1] === 0xd8 && got[2] === 0xff) return got;
+    } catch { /* not there at that size */
+    } finally {
+      await file?.close();
+    }
+  }
+  return null;
 }
 
 function closeIn(ses) {
@@ -1095,7 +1234,8 @@ ipcMain.on("orb-ask", (e, what) => {
   if (!fromTheOrb(e) || !within(win)) return;
   const open = panels.get("conversation");
   if (what !== "chat") ask(what);
-  else if (!open || open.ready) chat(!open, true);      // still opening: a second press would close it unseen
+  else if (!open) bring("conversation", true);
+  else if (open.ready) closePanel("conversation");      // still opening: a second press would close it unseen
 });
 
 // The alerts' page has drawn these: [id, which showing of it], and is this high.
@@ -1154,7 +1294,7 @@ ipcMain.on("setup-drawn", (e, n) => {
 // A panel's page. It has to be the window that's being used, except for being
 // taken hold of, where the pointer has to be in it.
 function panelOf(e) {
-  return [...panels].find(([, p]) => from(e, p.win, PANEL_PAGE)) || [];
+  return [...panels].find(([which, p]) => from(e, p.win, PANELS[which].page)) || [];
 }
 
 // Somebody clicked in that panel or pressed a key in it, just now. macOS never
@@ -1169,6 +1309,20 @@ ipcMain.on("panel-do", (e, what, words) => {
   if (!p || !used(p)) return;
   if (what === "close") closePanel(which);
   else if (what === "copy" && typeof words === "string" && words) clipboard.writeText(words.slice(0, MOST_COPIED));
+  else if (which === "looks" && what === "back") saveLooks(p, p.was);
+  else if (which === "looks" && what === "usual") saveLooks(p, USUAL);
+});
+
+// One of the sliders, as it moves and when it's let go (`done`). One that was
+// begun in the panel goes on to its end, wherever the pointer goes meanwhile.
+ipcMain.on("looks-set", (e, part, value, done) => {
+  const [which, p] = panelOf(e);
+  if (which !== "looks" || resting.size || !(p.sliding || used(p))) return;
+  if (!Object.hasOwn(LIMITS, part) || !Number.isFinite(value)) return;
+  p.sliding = done !== true;
+  lookLike(fit({ ...how, [part]: value }));
+  if (done === true) saveLooks(p, how);
+  tell();
 });
 
 ipcMain.on("panel-send", (e, words, about, began) => {
@@ -1214,8 +1368,9 @@ ipcMain.on("panel-hold", (e, how, step) => {
   }
 });
 
-ipcMain.on("panel-drawn", (e, key, go) => {
+ipcMain.on("panel-drawn", (e, key, go, n) => {
   const [which, p] = panelOf(e);
+  if (which === "pictures") return drewPictures(p, key, n);
   const up = which === "document" && !resting.size && p.win.isVisible() ? paper(BUILT.home) : null;
   if (!up || up.key !== key || up.go !== go) return;
   try {
@@ -1223,28 +1378,56 @@ ipcMain.on("panel-drawn", (e, key, go) => {
   } catch (e2) { note(`the assistant couldn't be told a document is drawn (${e2.code || e2.name})`); }
 });
 
-ipcMain.on("orb-menu", (e) => {
-  if (!fromTheOrb(e)) return;
+function drewPictures(p, key, n) {
+  const up = pictures(BUILT.home);
+  if (resting.size || !p.win.isVisible() || !up || up.key !== key || !Number.isInteger(n)) return;
+  if (n < 1 || n > up.shown.length || (picturesDrawn.key === key && n <= picturesDrawn.n)) return;
+  picturesDrawn = { key, n };
+  try {
+    leaveFile(STATE, "pictures_drawn.json", JSON.stringify({ key, drawn: n }));
+  } catch (e) { note(`the assistant couldn't be told pictures are drawn (${e.code || e.name})`); }
+}
+
+// ---- its menu, on the orb and in the menu bar ----------------------------------------------
+
+// `about`: how things stand, in lines under its name.
+function menu(about = []) {
   letGo();
   const hidden = installCard && installClosed.includes(installCard.key) ? installCard : null;
-  Menu.buildFromTemplate([
+  const shows = (which, its) => (panels.has(which) ? { label: `Hide ${its}`, click: () => closePanel(which) }
+    : { label: `Show ${its}`, click: () => bring(which, true) });
+  return Menu.buildFromTemplate([
     { label: BUILT.name, enabled: false },
+    ...about.map((label) => ({ label, enabled: false })),
     { type: "separator" },
     { label: "Stop", enabled: can.stop, click: () => ask("stop") },
     { label: "Replay", enabled: can.replay, click: () => ask("replay") },
     can.muted ? { label: "Unmute", enabled: can.mute, click: () => ask("unmute") }
       : { label: "Mute", enabled: can.mute, click: () => ask("mute") },
     { type: "separator" },
-    panels.has("conversation") ? { label: "Hide the conversation", click: () => chat(false) }
-      : { label: "Show the conversation", click: () => chat(true, true) },
+    shows("conversation", "the conversation"),
+    ...(pictures(BUILT.home) ? [shows("pictures", "the pictures")] : []),
+    ...(plan(BUILT.home) ? [shows("usage", "the plan meters")] : []),
+    { label: "How the orb looks...", click: () => bring("looks", true) },
     { label: setUp(BUILT.home) ? "Change how it's set up..." : "Set it up...",
       enabled: !(installCard && installCard.what === "install" && installCard.state === "working"),
       click: () => openSetup(setUp(BUILT.home) ? "list" : "go") },
     ...(hidden ? [{ label: `${hidden.title}...`, click: () => setClosed("") }] : []),
     { label: "Put the orb back in the corner", click: () => { put(corner()); savePlace(corner()); } },
     { label: "Quit the orb (the assistant keeps running)", click: () => app.quit() },
-  ]).popup({ window: win });
+  ]);
+}
+
+ipcMain.on("orb-menu", (e) => {
+  if (fromTheOrb(e)) menu().popup({ window: win });
 });
+
+function lookAtTheBar() {
+  const now = Date.now();
+  if (!bar || (now - barAt < ALERTS_MS && now >= barAt)) return;
+  barAt = now;
+  bar.tell(counts(BUILT.home), BUILT.name);
+}
 
 // ---- starting ------------------------------------------------------------------------------------
 
@@ -1260,6 +1443,9 @@ app.whenReady().then(() => {
   paperClosed = String(json(path.join(STATE, "document_closed.json")).key || "");
   forgetTyped();
   open();
+  try {
+    bar = putUp(path.join(__dirname, "trayTemplate.png"), () => menu(inWords(counts(BUILT.home), BUILT.name, plan(BUILT.home))));
+  } catch (e) { note(`the menu bar's icon couldn't be put up (${e.message})`); }      // the orb has the same menu
   const again = () => { if (win) { float(); put(win.getBounds()); } };
   for (const change of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(change, again);
   powerMonitor.on("suspend", () => rest("asleep", true));

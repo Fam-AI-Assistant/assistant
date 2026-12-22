@@ -329,7 +329,9 @@ class TheRepo(unittest.TestCase):
             self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", top, p)
             if "Jared Rhodenizer" in top:     # a file with another author's work says when it was changed
                 self.assertRegex(top, r"# Changed \d{4}-\d\d-\d\d: ", p)
-        for p in sorted(p for p in (REPO / "orb").rglob("*") if p.suffix):      # the one without is a program
+        for p in sorted((REPO / "orb").rglob("*")):
+            if not p.suffix:                  # a program
+                continue
             top = p.read_text()[:600]
             if p.name == "noise.js":          # its makers' own, whole (test_orb_pages)
                 self.assertIn("SPDX-License-Identifier: MIT\n", top)

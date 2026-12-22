@@ -57,7 +57,7 @@ KINDS = {
     "paid": ("spending money", r"pay|spend|buy|purchase|order"),
     "screen": ("putting something on their screen or changing what's on it", r"show|display|see|look at|view|"
                r"put (?:\w+ )?(?:up|on)|pull (?:\w+ )?up|bring (?:\w+ )?up|(?:on|to) (?:the |my |our |your )?screen|"
-               r"mark|handled|dealt with|took care|done|settle|answer|update|change|edit|add|fix|redo"),
+               r"mark|handled|dealt with|took care|done|settle|answer|update|change|edit|add|fix|redo|pictures?|photos?"),
     "press": ("pressing something on a web page that counts", r"buy|purchase|order|check ?out|pay|book|reserve|register|"
               r"sign (?:me |us )?up|subscribe|unsubscribe|submit|send|post|confirm|delete|remove|cancel|donate|press|tap|"
               r"click"),
@@ -127,7 +127,7 @@ def reads_outside(tool: str, given: dict) -> bool:
     """What this call hands back was written by somebody outside the house."""
     server = lockdown.server_for(tool)
     if server:                                # for one the owner added, even what it says after a change
-        return server.outside and (server is lockdown.ADDED or lockdown.only_looks(tool))
+        return server.outside and (server is lockdown.ADDED or server.always or lockdown.only_looks(tool))
     if tool == "Bash":
         command = str(given.get("command") or "")
         return bool(re.search(_OUT, command, re.I) or _FETCHES.search(command))

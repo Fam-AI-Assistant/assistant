@@ -17,7 +17,7 @@
                 might say, or their own words
   voice         one of three, each of which can be heard first (voice_samples.py)
   premium voice, and after the choices: weather, what to follow, alert email,
-  morning recap, backups
+  morning recap, looks, backups
                 the extras, each off until it's asked for (setup_extras.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
@@ -63,8 +63,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from assistant import (
-    boot_file, choices, closing_check, config, connections, credentials, household, install_steps, mac_use, obsidian, orb_build,
-    permissions, private_logs, setup_extras, setup_record, signin_expiry, voice_samples, what_they_have)
+    boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
+    orb_build, permissions, private_logs, setup_extras, setup_record, signin_expiry, voice_samples, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
 from assistant.setup_extras import a_time as _a_time, clock_words as _clock_words, saved as _saved
@@ -517,7 +517,7 @@ def _keys(s: Session, part: str) -> Asking:
         s.say("Three optional keys, each from your own account with that service. Paste one when asked (it won't show "
               "as you type), or give no answer to skip it. They're saved where only this Mac account can open them. "
               "Web search needs the first two together: with only one of them, it shows nothing. The third is for "
-              "pictures, which nothing at the Mac shows yet, so you can leave it for later.")
+              "pictures, which show beside the orb when you ask for some. They need the first two as well.")
     for key in KEYS:
         if part not in ("", key.secret):
             continue
@@ -753,6 +753,7 @@ STEPS = (
     Step("what to follow", setup_extras.follow, setup_extras.follow_now, parts=setup_extras.FOLLOWED),
     Step("alert email", setup_extras.email, setup_extras.email_now),
     Step("morning recap", setup_extras.recap, setup_extras.recap_now),
+    Step("looks", setup_extras.orb_looks, lambda _: looks.words(), owner_only=False),
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step("start", _start, _start_now),
     Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),

@@ -16,7 +16,8 @@ or two. If you hit one, see "If something isn't working" below.
   starts fresh the next day.
 - The orb (see "The orb" below): a small circle that floats on the Mac's screen,
   shows what the assistant is doing, shows its alerts, and opens the
-  conversation beside it, where you can type.
+  conversation beside it, where you can type. It has an icon in the menu bar
+  too, and you pick its color and size.
 - Family reminders, shown on the Mac's screen. A reminder goes once, and once
   more the next day if nobody opened it. Ask for an urgent one and it comes
   back every five minutes until somebody opens it, six times at most.
@@ -26,6 +27,10 @@ or two. If you hit one, see "If something isn't working" below.
 **With two keys of your own:** web search, filtered for a child. It needs
 both, a Brave Search key and a Google Safe Browsing key. With only one, it
 shows nothing.
+
+**With a third, for checking pictures:** pictures, shown beside the orb when
+somebody asks for some. That's a Google Cloud Vision key, and it needs the two
+above as well.
 
 **Only if you open them for the Mac during setup** (all off until you do):
 
@@ -50,10 +55,9 @@ shows nothing.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
   yours, or both (see "Backups, and getting it back").
 
-**Not here yet:** the iPhone app, the smart home, pictures,
-and personal reminders. Nobody has a private line of their own, the owner
-included: everyone talks to the same assistant at the Mac, and it can't tell
-who's talking.
+**Not here yet:** the iPhone app, the smart home, and personal reminders.
+Nobody has a private line of their own, the owner included: everyone talks to
+the same assistant at the Mac, and it can't tell who's talking.
 
 ## Before you install: use at your own risk
 
@@ -100,8 +104,13 @@ Every rule it ships with, and why we recommend it, is in
 - A Google Safe Browsing API key, from your own Google Cloud account. Every
   result is checked with it before anything is shown.
 
-Setup also asks for a Google Cloud Vision key, for checking pictures. Nothing
-at the Mac shows pictures yet, so leave it empty to skip it.
+**Optional, for pictures (it needs the two above as well):**
+
+- A Google Cloud Vision API key, from your own Google Cloud account. Google
+  looks at each picture with it before anything is shown. Google bills you if
+  you use more than it gives you free, so check its price list, and set a
+  budget alert there. With no key here no pictures are shown, unless you tell
+  setup to show them unchecked.
 
 ## Install
 
@@ -194,12 +203,14 @@ beside the orb.
 | What to follow | Teams, news topics and stocks |
 | Alert email | Your email address and an app password made just for this, then a test email that you say arrived |
 | Morning recap | Whether you want one, when, and how. It's asked only when there's a way for one to reach you: the morning briefing opened at the Mac, or alert email that works |
+| Looks | The orb's color and size, which it shows right away |
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
-In setup's window you can also **say** your answer for the name, how it talks
-and the voice: press **Say it**. That only fills it in, and you click to go on.
+In setup's window you can also **say** your answer for the name, how it talks,
+the voice, and the orb's color and size: press **Say it**. That only fills it
+in, and you click to go on.
 
 **The first time it listens,** macOS asks to let it use the microphone; click
 Allow. The talk key also needs Input Monitoring (System Settings, Privacy &
@@ -217,8 +228,8 @@ with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
   voice is on.
 - **Things to try:** "Remind the family at 6:30 to feed the dog." "What
   reminders are waiting?" With both search keys: "Look up how long to boil an
-  egg." With background jobs open: "Look into gutter guards and get back to
-  me."
+  egg." With the picture key too: "Show me some pictures of red pandas."
+  With background jobs open: "Look into gutter guards and get back to me."
 - **When it asks a question** before doing something, the next thing said at
   the Mac is the answer, whoever says it. Anything but a yes is a no.
 
@@ -237,13 +248,18 @@ middle of a longer sentence they're just words.
 | "Usage report" | How full your plan's five-hour window and week are |
 | "Say that again", "Mute yourself", "Unmute yourself", "Stop talking" | The same as the orb's buttons |
 | "Show the conversation", "Hide the conversation" | Opens or closes that panel beside the orb |
+| "Show the pictures", "Show the plan meters" | Brings back the last pictures, for a day, or opens the plan's meters if you turned those on |
+| "Make the orb green" | Or lime, teal, blue, violet or pink. "Bigger", "smaller", "more see-through", "less see-through", "faster" and "slower" work the same way |
+| "Put the orb back to normal" | Its usual color, size and speed, and not see-through |
+| "Change how you look" | Opens sliders for all of that beside the orb |
 | "Close that", "Make that bigger", "Make that smaller", "Move that to the other screen", "Put that back beside the orb" | Does it to the panel you used last. With no panel up, they're just words |
 
 "Go deep" and an effort level last for that day's conversation, or until the
 assistant is started again. They use your plan faster, so at the Mac they work
 only if you told setup that nobody else uses it. The usage report is yours too:
 the Mac says it only if you turn on "Plan usage at the Mac", one of setup's
-choices (`./setup.sh open plan usage`). Anyone at the Mac can hear it then.
+choices (`./setup.sh open plan usage`). Anyone at the Mac can hear it then, and
+see it in the plan meters.
 
 ## The orb
 
@@ -276,6 +292,24 @@ beside the orb offers to change it: press **Change it**. In Terminal, in the
   one keep up to date while it's there. Reply about it in the box underneath.
   Close it and it's still saved: ask for it again. One nobody closes comes down
   after a day.
+- **Pictures** you ask for go up beside it, all together. Click one to see it
+  bigger and where it came from. The assistant fetches and checks them, and the
+  orb never goes to a website for one. It can't see them itself: it knows only
+  their titles. Reply about one in the box underneath. After a day they come
+  down, and can't be brought back.
+- **The menu bar** has an icon for it, with how many jobs it's working on beside
+  a gear, and how many messages nobody has read beside an envelope. Only
+  numbers show there. Click it for the same menu as the orb's, wherever the orb
+  is.
+- **Plan meters,** if you turned on "Plan usage at the Mac" in setup: how full
+  your plan's five-hour window and week are, and when each starts over. They're
+  in the menu, and anyone at the Mac can see them.
+- **How it looks:** "How the orb looks..." in the menu opens a slider each for
+  its color, its size, how see-through it is and how fast it moves. The orb
+  changes as you slide. "Put it back" undoes what you did since you opened it,
+  and "The usual look" is how it came. Amber always means it's thinking and red
+  is always an alert, so you can't pick those, and an alert is never
+  see-through.
 - **Moving a panel:** drag it by its top, and size it by its bottom corner. It
   stays where you put it, until you say "put that back beside the orb". Copy
   takes the words you picked, or all of them. If what you typed didn't reach the
@@ -372,7 +406,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, the backups, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
+| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, the orb's color and size, the backups, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
@@ -406,6 +440,7 @@ if you left them out on purpose.
 | It hears the key but not you | System Settings, Privacy & Security, Microphone |
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
 | Web search finds nothing | Both keys have to be saved: `./setup.sh open keys` |
+| It finds no pictures | They need all three keys: `./setup.sh open keys`. And they show only beside the orb, so it has to be open and the screen unlocked |
 | It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
 | The test email doesn't arrive | Look in Junk. Then `./setup.sh open alert email`, which can send another or change the address |
 | A backup isn't working | `.venv/bin/python -m assistant.backups` says why. Is the drive plugged in? If macOS keeps it out: System Settings, Privacy & Security, Files & Folders, Removable Volumes |

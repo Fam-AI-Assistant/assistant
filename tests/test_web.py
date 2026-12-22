@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The way out to the web: which addresses, what's searched, what's shown, and
 what the browser may do. No test reaches the internet."""
+import asyncio
 import contextlib
 import ipaddress
 import json
@@ -369,6 +370,34 @@ class Pictures(Searching):
         with mock.patch.object(pictures.time, "time", return_value=time.time() + pictures.KEPT_S + 60):
             pictures.tidy_up("mac")
         self.assertIsNone(pictures.load("mac", shown["id"]))
+
+    def ask(self, show, why_not=lambda: ""):
+        """The tool itself, as the model calls it: what it hands back."""
+        import claude_agent_sdk
+        with mock.patch.object(claude_agent_sdk, "create_sdk_mcp_server", side_effect=lambda **k: k["tools"][0]):
+            tool = pictures.server("mac", show, why_not)
+        return asyncio.run(tool.handler({"words": "tall trees", "how_many": 2}))["content"][0]["text"]
+
+    def test_the_tool_says_where_they_are_or_why_not(self):
+        shown = []
+
+        async def show(them, words):
+            shown.append(([p["title"] for p in them], words))
+            return "up beside the orb"
+        said = self.ask(show)
+        self.assertEqual(shown, [(["Picture 0", "Picture 1"], "tall trees")])
+        self.assertIn("up beside the orb", said)
+        self.assertIn("1. Picture 0", said)
+        self.sent.clear()
+        said = self.ask(show, lambda: "the orb isn't open on the Mac")
+        self.assertIn("the orb isn't open on the Mac", said)
+        self.assertEqual((self.sent, len(shown)), ([], 1))       # nothing was searched for, or paid for
+
+        async def broken(_them, _words):
+            raise TimeoutError
+        said = self.ask(broken)
+        self.assertIn("the screen didn't take them", said)
+        self.assertNotIn("Picture 0", said)
 
     def test_the_same_picture_twice_is_one(self):
         self.results = [self.item(1), self.item(1), self.item(2)]

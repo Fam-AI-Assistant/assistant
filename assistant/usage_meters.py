@@ -36,6 +36,7 @@ from assistant.vlog import log
 STALE_S = 15 * 60                             # older than this, a reading isn't current
 FRESH_S = 3 * 60                              # newer than this, nobody needs another
 RETRY_S = 60                                  # after a failed try, the next waits this long
+SHOWN_RETRY_S = 5 * 60                        # ...and longer when it's only for the screen
 KEPT_DAYS = 21
 ASK_S = 45
 
@@ -159,13 +160,13 @@ def read_now(now: float | None = None) -> dict | None:
         json_state.write(folder() / "meters.json", reading)
         json_state.append_log(folder() / "meters.jsonl", reading, KEPT_DAYS)
         (folder() / "trouble.json").unlink(missing_ok=True)
-        _show(reading)
+        show(reading)
     except OSError as e:
         log(f"[usage] a reading wasn't kept ({type(e).__name__})")
     return reading
 
 
-def _show(reading: dict) -> None:
+def show(reading: dict) -> None:
     """On the Mac's screen too, only if the owner switched that on."""
     from assistant import signals
     from assistant.config import CFG
@@ -173,7 +174,22 @@ def _show(reading: dict) -> None:
         for key, window in (("five_hour", "five_hour"), ("week", "seven_day")):
             m = reading.get(key) or {}
             if m.get("pct") is not None:
-                signals.set_plan_use(window, m["pct"] / 100, m.get("resets"))
+                signals.set_plan_use(window, m["pct"] / 100, m.get("resets"), reading.get("at"))
+
+
+def keep_shown(most_s: float, shown_at: float | None = None, now: float | None = None) -> float | None:
+    """Keeps the screen's meters no older than `most_s`, reading them again if
+    they are. `shown_at` is when the reading it shows was taken; the one it
+    shows now comes back. Blocking."""
+    now = time.time() if now is None else now
+    have = latest(now)
+    if (not have or have["age_s"] > most_s) and now - float(trouble().get("tried") or 0) >= SHOWN_RETRY_S:
+        have = fresh(now) or have
+    if not have:
+        return shown_at
+    if have["at"] != shown_at:
+        show(have)
+    return have["at"]
 
 
 def fresh(now: float | None = None) -> dict | None:

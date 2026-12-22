@@ -37,6 +37,7 @@ Date.now = () => clock.now;
 // ---- the folder ---------------------------------------------------------------------
 
 const files = new Map();
+const links = new Map();                      // a link, and where it really goes
 const missing = () => { throw Object.assign(new Error("not there"), { code: "ENOENT" }); };
 const fs = {
   full: false,
@@ -50,6 +51,16 @@ const fs = {
   },
   unlinkSync(f) { if (!files.delete(f)) missing(); },
   renameSync(a, b) { files.set(b, files.get(a) ?? missing()); files.delete(a); },
+  constants: { O_RDONLY: 0, O_NOFOLLOW: 256 },
+  promises: {
+    readFile: async (f) => files.get(f) ?? missing(),
+    realpath: async (f) => links.get(f) || f,
+    open: async (f, how) => {
+      const got = files.get(f) ?? missing();
+      if (links.has(f) && how & 256) throw Object.assign(new Error("a link"), { code: "ELOOP" });
+      return { stat: async () => ({ isFile: () => true, size: got.size || got.length }), readFile: async () => got, close: async () => {} };
+    },
+  },
   appendFileSync: (f, text) => { files.set(f, (files.get(f) || "") + text); },
   readdirSync: (d) => {
     const there = [...files.keys()].filter((f) => f.startsWith(`${d}/`)).map((f) => f.slice(d.length + 1));
@@ -86,7 +97,15 @@ let theWindow = null;                         // the orb's
 const theCards = [];                          // each window made for the alerts
 const theInstalls = [];                       // and for the install
 const theSetups = [];                         // and for setup
-const thePanels = [];                         // and for a panel
+const thePanels = [];                         // and for a panel, the orb's looks included
+const trays = [];                             // each icon put in the menu bar
+let served = null;                            // main.js's answer to a page that loads something
+class Tray {
+  constructor(image) { Object.assign(this, hears(), { image, title: "", tip: "" }); trays.push(this); }
+  setTitle(t) { this.title = t; this.titles = (this.titles || 0) + 1; }
+  setToolTip(t) { this.tip = t; }
+  popUpContextMenu(menu) { this.menu = menu.items; }
+}
 const screens = [{ id: 1, workArea: area }];  // a test may add another
 const copied = [];                            // what was put on the clipboard
 const edits = [];                             // the usual keys, as the page got them
@@ -113,6 +132,7 @@ class BrowserWindow {
     if (url.endsWith("/installer.html")) { theInstalls.push(this); openInstall(this, url); }
     if (url.endsWith("/setup.html")) { if (!theSetups.includes(this)) theSetups.push(this); openSetupPage(this, url); this.say("ready-to-show"); }
     if (url.endsWith("/panel.html")) { thePanels.push(this); openPanelPage(this, url); }
+    if (url.endsWith("/looks.html")) { thePanels.push(this); openLooksPage(this, url); }
     this.webContents.say("did-finish-load");
     return { catch() {} };
   }
@@ -130,6 +150,7 @@ class BrowserWindow {
 const FRAME = "orb://app/orb.html";
 const say = (what, ...rest) => ipcMain.say(what, { sender: theWindow.webContents, senderFrame: { url: FRAME } }, ...rest);
 const electron = {
+  Tray, nativeImage: { createFromPath: (f) => ({ isEmpty: () => globalThis.noIcon || false, from: f, setTemplateImage() {} }) },
   app, BrowserWindow, powerMonitor, ipcMain,
   Menu: { setApplicationMenu: (menu) => { appMenus.push(menu && menu.items); },
     buildFromTemplate: (items) => ({ items, popup: () => menus.push(items) }) },
@@ -141,7 +162,7 @@ const electron = {
       return [Math.hypot(x - Math.min(Math.max(x, a.x), a.x + a.width), y - Math.min(Math.max(y, a.y), a.y + a.height)), s];
     }).sort((m, n) => m[0] - n[0])[0][1],
     getCursorScreenPoint: () => ({ ...pointer }) },
-  session: { defaultSession: { ...hears(), protocol: { handle() {} }, webRequest: { onBeforeRequest() {} },
+  session: { defaultSession: { ...hears(), protocol: { handle: (_what, fn) => { served = fn; } }, webRequest: { onBeforeRequest() {} },
     setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} } },
   contextBridge: { exposeInMainWorld: (name, what) => { world[name] = what; } },
   ipcRenderer: { on: page.on, send: say },
@@ -150,7 +171,7 @@ const electron = {
 // ---- the page -------------------------------------------------------------------------------
 
 function element(kind = "") {
-  const e = { ...hears(), kind, children: [], attributes: {}, dataset: {}, hidden: false, textContent: "", classes: new Set() };
+  const e = { style: { set: {}, setProperty(k, v) { this.set[k] = v; } }, ...hears(), kind, children: [], attributes: {}, dataset: {}, hidden: false, textContent: "", classes: new Set() };
   e.append = (...them) => { e.children.push(...them); };
   e.prepend = (...them) => { e.children.unshift(...them); };
   e.scrollIntoView = () => {};
@@ -163,12 +184,15 @@ function element(kind = "") {
   e.querySelector = () => e.all().find((c) => c.checked) || null;           // the one that's picked, all that's asked for
   e.focus = () => { element.focused = e; };
   e.select = () => {};
+  if (kind === "img") e.decode = () => (globalThis.broken && e.attributes.src.includes(broken) ? Promise.reject(new Error("no")) : Promise.resolve());
   Object.defineProperty(e, "tagName", { get: () => kind.toUpperCase() });
   e.setPointerCapture = (id) => { e.captured = id; };
   e.classList = { add: (c) => e.classes.add(c), remove: (c) => e.classes.delete(c),
     toggle: (c, on) => (on ? e.classes.add(c) : e.classes.delete(c)) };
   return e;
 }
+const LOOKS_NOW = { color: 214, clear: 0, speed: 100 };      // as main.js sends them, when nobody has changed anything
+const its = (e, kind) => e.all().filter((c) => c.kind === kind);
 const parts = { face: element(), words: element(), jobs: element(), orb: element(), stop: element(), replay: element(),
   mute: element() };
 const EDGE = 0.29 * 300;
@@ -288,8 +312,9 @@ function openPanelPage(which, url) {
   for (const b of ["send", "copy", "close"]) bits[b].dataset.do = b;
   const its = {};
   const its_window = element();
-  const root = Object.assign(element(), { style: {} });
-  const its_document = { createElement: element, documentElement: root, getElementById: (id) => bits[id] };
+  const root = element();
+  const its_document = { createElement: element, documentElement: root, getElementById: (id) => bits[id],
+    querySelectorAll: () => bits.what.all().filter((c) => c.kind === "img") };        // the pictures, all that's asked for
   const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
   Object.assign(which, { page: inside, bits, inside: its_window, root, picked: "" });
   run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
@@ -299,6 +324,33 @@ function openPanelPage(which, url) {
   its_document.made = true;
   run(`${SOURCES["cards.js"]}\n${SOURCES["panel.js"]}`, { document: its_document, assistant: its.assistant, Date: Today });
 }
+
+// The page for the orb's looks, the same way.
+function openLooksPage(which, url) {
+  const inside = hears();
+  const parts = ["color", "size", "clear", "speed"];
+  const bits = Object.fromEntries([...parts, ...parts.map((p) => `${p}-is`), "trouble", "back", "usual", "close", "top"].map((id) => [id, element()]));
+  for (const p of parts) bits[p].dataset.look = p;
+  for (const b of ["back", "usual", "close"]) bits[b].dataset.do = b;
+  bits.top.dataset.hold = "move";
+  const its = {};
+  const its_window = element();
+  const root = element();
+  const its_document = { documentElement: root, getElementById: (id) => bits[id] };
+  const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
+  Object.assign(which, { page: inside, bits, inside: its_window, root });
+  run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
+      ipcRenderer: { on: inside.on, send } }) });
+  its_document.made = true;
+  run(SOURCES["looks.js"], { document: its_document, assistant: its.assistant });
+}
+const slide = (p, part, value) => {           // one of its sliders is moved, and still held
+  p.bits[part].value = String(value);
+  p.bits[part].say("input", {});
+  p.inside.say("input", { isTrusted: true, target: p.bits[part] });
+};
+const letSlide = (p, part, what = "change") => p.inside.say(what, { isTrusted: true, target: p.bits[part] });
 const panel = (which) => thePanels.find((p) => !p.gone && p.shows && p.shows.which === which) || null;
 const use = (p) => {                          // the pointer over it, and pressed
   const b = p.getBounds();
@@ -345,6 +397,8 @@ function clickCard(text, more = {}) {
 const GIVEN = {
   setTimeout: later(false), setInterval: later(true), clearTimeout: drop, clearInterval: drop,
   requestAnimationFrame: (fn) => later(false)(fn, 16), cancelAnimationFrame: drop,
+  URL: class { constructor(u) { const [, host, path_] = /^orb:\/\/([^/]*)(\/.*)$/.exec(u); Object.assign(this, { host, pathname: path_ }); } },
+  Response: class { constructor(body, how = {}) { Object.assign(this, { body, status: how.status || 200, headers: how.headers || {} }); } },
   matchMedia: () => ({ matches: false }), console: { warn: (t) => { print.push(t); } },
 };
 
@@ -357,6 +411,11 @@ const paths = { sep: "/", join: (...p) => p.join("/") };
 const state = () => {
   const module = { exports: {} };
   run(SOURCES["state.js"], { module, process, require: (what) => ({ fs, os, path: paths })[what] });
+  return module.exports;
+};
+const tray = () => {
+  const module = { exports: {} };
+  run(SOURCES["tray.js"], { module, require: () => electron });
   return module.exports;
 };
 const os = { tmpdir: () => "/tmp", homedir: () => "/home", userInfo: () => ({ homedir: "/home", username: "sam" }) };
@@ -373,7 +432,7 @@ function start() {                            // main.js, its window, and the wa
     spawned.push([...how, child]);
     return child;
   } };
-  const built = { fs, path: paths, electron, "./state.js": state(), crypto, os, child_process };
+  const built = { fs, path: paths, electron, "./state.js": state(), "./tray.js": tray(), crypto, os, child_process };
   run(SOURCES["main.js"], { require: (what) => built[what], __dirname: "/orb", process });
   run(SOURCES["preload.js"], { require: (what) => built[what], window, document, location: { pathname: "/orb.html" } });
 }

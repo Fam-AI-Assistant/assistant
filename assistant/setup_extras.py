@@ -11,6 +11,8 @@
   alert email     from the owner's own mail account to itself, on once a test
                   email has gone and they've said it arrived (alerts.py)
   morning recap   whether one comes each morning, when, and how
+  looks           the orb's color and size, seen on the orb itself right away.
+                  The rest of how it looks has sliders beside the orb (looks.py)
   backups         once a day to a drive of theirs, to a private GitHub
                   repository of theirs, or both; the first of each is made
                   and compared before it's switched on (backups.py)
@@ -30,8 +32,8 @@ import time
 
 from assistant import (
     alerts, backups, briefing_status, closing_check, config, credentials, dash_markets, dash_news, dash_scores, dashboards,
-    downloads, household, models, morning_briefing, morning_recap, place_lookup, premium_voice, setup_record, voice_samples,
-    weather_here)
+    downloads, household, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, setup_record,
+    voice_samples, weather_here)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
 
@@ -568,6 +570,36 @@ def recap_now(_: dict) -> str:
     now = morning_recap.settings()
     at = a_time(str(now["at"]))
     return f"at {clock_words(at)}" if now["on"] and at else "off"
+
+
+# ---- how the orb looks ---------------------------------------------------------------------------------
+
+def orb_looks(s: Session, part: str) -> Asking:
+    about: tuple[str, ...] = (
+        "How the orb looks, whenever it isn't busy. Amber always means it's thinking and red is always an alert, so those two "
+        "aren't here. Any time later, say \"change how you look\" and sliders open beside the orb, for this and for how "
+        "see-through it is and how fast it moves.",)
+    while True:
+        was = looks.now()
+        named = next((n for n, c in looks.COLORS.items() if c == was["color"]), "")
+        sized = next((n for n, z in looks.SIZES.items() if z == was["size"]), "")
+        color = yield Question("looks.color", "Which color?", ONE_OF, keep=named or "yours", say_it=True, about=about, picks=(
+            *(Pick(n, n, "The usual one." if c == looks.USUAL["color"] else "",
+                   tuple(other for other, same in looks.ALSO.items() if same == n)) for n, c in looks.COLORS.items()),
+            *(() if named else (Pick("yours", "the one it has now", f"Close to {looks.color_name(was['color'])}.", ("yours",)),))))
+        size = yield Question("looks.size", "How big?", ONE_OF, keep=sized or "yours", say_it=True, picks=(
+            *(Pick(n, n) for n in looks.SIZES),
+            *(() if sized else (Pick("yours", "the size it has now", also=("yours",)),))))
+        new = {**({"color": looks.COLORS[color]} if color != "yours" else {}), **({"size": looks.SIZES[size]} if size != "yours" else {})}
+        if all(was[k] == v for k, v in new.items()):
+            return True
+        looks.save(**new)
+        s.kept += 1
+        if not orb_controls.can_be_seen():
+            return True
+        if (yield yes_no("looks.right", "Look at the orb. Is that how you want it?", True)):
+            return True
+        about = ()
 
 
 # ---- backups -----------------------------------------------------------------------------------------

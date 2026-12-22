@@ -203,6 +203,8 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
     tested, not_yet = tested + did, not_yet + didnt
     if _saved("brave-search"):
         not_yet.append("the web search key: ask it to look something up")
+    if _saved("brave-search") and _saved("safe-browsing") and (_saved("google-vision") or not cfg["picture_check"]):
+        not_yet.append("pictures beside the orb: ask it to show you some of something")
     if cfg["elevenlabs"]["enabled"]:
         not_yet.append("the premium voice in a conversation: you'll hear it the next time it talks")
     if cfg["morning"]["on"]:

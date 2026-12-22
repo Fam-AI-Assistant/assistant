@@ -24,7 +24,7 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import downloads, household, orb_build as o
+from assistant import downloads, household, orb_build as o, tray_icon
 
 ORB = o.REPO / "orb"
 WIRE = b"101100011"                           # the fuses as Electron ships them
@@ -117,12 +117,15 @@ class Sealed(unittest.TestCase):
         self.assertEqual(json.loads(files["package.json"])["main"], "main.js")
         self.assertEqual(json.loads(files["built.json"])["name"], "Juniper")
         served = set(re.findall(r'^  "([\w.-]+)": "', files["main.js"].decode(), re.M))
-        ours = {"main.js", "state.js", "preload.js"}      # these run beside the page, never in it
+        ours = {"main.js", "state.js", "preload.js", "tray.js", *tray_icon.SIZES}      # these run beside the page, never in it
         self.assertEqual({n for n in files if not n.endswith(".json")} - ours, served)
         for name in served:
             text = files[name].decode()
             if name.endswith(".js"):          # a script loads nothing at all
                 self.assertNotRegex(text, r"\bfetch\(|\bimport\b|XMLHttpRequest|WebSocket|\bWorker\(|\.src\b")
+                # but for a picture, by its own name, which main.js gives only while it's up
+                self.assertEqual(re.findall(r'setAttribute\("(?:src|href)".*', text),
+                                 ['setAttribute("src", `picture/${id}${small ? ".small" : ""}.jpg`);'] if name == "panel.js" else [], name)
                 continue
             for loaded in re.findall(r'(?:src|href)="([^"]+)"|url\(([^)]+)\)', text):
                 self.assertIn("".join(loaded), served)
@@ -132,8 +135,14 @@ class Sealed(unittest.TestCase):
         """A page added to orb/ and forgotten here would be missing on their Mac."""
         self.assertEqual({p.name for p in ORB.iterdir() if p.is_file() and not p.name.startswith(".")}, set(o.PAGES))
 
+    def test_the_menu_bars_icon_is_the_one_that_was_looked_at(self):
+        """Changed on purpose, look at it again before changing these."""
+        self.assertEqual([hashlib.sha256(data).hexdigest()[:16] for data in tray_icon.drawn().values()],
+                         ["e7060fc7e5dfe59f", "f16f4353d03dc09f"])
+        made = o.pages("Juniper")
+        self.assertEqual({name: made[name] for name in tray_icon.SIZES}, tray_icon.drawn())
+        self.assertIn('"trayTemplate.png"', (ORB / "main.js").read_text())
 
-class TheWindow(unittest.TestCase):
     def test_its_locks_are_there(self):
         main = (ORB / "main.js").read_text()
         for lock in ("contextIsolation: true", "sandbox: true", "nodeIntegration: false", "devTools: false",
@@ -149,18 +158,22 @@ class TheWindow(unittest.TestCase):
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 16)
+        self.assertEqual(len(heard), 17)
         for one in heard:
             self.assertTrue(any(check in one for check in ("fromTheOrb(e)", "from(e, cards, CARDS_PAGE)",
                                                            "from(e, install, INSTALL_PAGE)",
                                                            "from(e, setup.win, SETUP_PAGE)", "panelOf(e)")), one[:80])
-        self.assertIn("find(([, p]) => from(e, p.win, PANEL_PAGE))", main)
+        self.assertIn("find(([which, p]) => from(e, p.win, PANELS[which].page))", main)
+        pages = main[main.index("const PANELS = {"):].split("};")[0]
+        self.assertEqual(re.findall(r"^  (\w+): \{.* page: (\w+) \},$", pages, re.M), [
+            ("document", "PANEL_PAGE"), ("conversation", "PANEL_PAGE"), ("pictures", "PANEL_PAGE"), ("usage", "PANEL_PAGE"),
+            ("looks", "LOOKS_PAGE")])
         preload = (ORB / "preload.js").read_text()
         said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
         # Each page is given one thing: a way to hear what to show. It can't say anything.
         given = [g[:g.index("\n  });")] for g in preload.split("contextBridge.exposeInMainWorld")[1:]]
-        self.assertEqual(len(given), 5)
+        self.assertEqual(len(given), 6)
         for one in given:
             self.assertEqual(re.findall(r"^    (\w+):", one, re.M), ["hear"])
             self.assertNotIn(".send(", one)

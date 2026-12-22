@@ -128,18 +128,18 @@ def passing(pictures: list[bytes], kids: bool) -> list[bool]:
 
 # ---- keeping them --------------------------------------------------------------------------------
 
-def _folder(line: str | None) -> Path:
+def folder(line: str | None) -> Path:
     return household.folder(line) / "pictures"
 
 
 def _keep(line: str, made: bytes, width: int, height: int, title: str, site: str) -> dict:
     name = secrets.token_hex(12)
     record = {"id": name, "title": title, "site": site, "width": width, "height": height, "at": time.time()}
-    private_logs.write_bytes(_folder(line) / f"{name}.jpg", made)
+    private_logs.write_bytes(folder(line) / f"{name}.jpg", made)
     small = jpeg(made, SMALL_SIDE) if max(width, height) > SMALL_SIDE else None
     if small:
-        private_logs.write_bytes(_folder(line) / f"{name}.small.jpg", small[0])
-    json_state.write(_folder(line) / f"{name}.json", record)
+        private_logs.write_bytes(folder(line) / f"{name}.small.jpg", small[0])
+    json_state.write(folder(line) / f"{name}.json", record)
     return record
 
 
@@ -148,14 +148,14 @@ def load(line: str, picture: str, small: bool = False) -> bytes | None:
     if not _ID.fullmatch(str(picture or "")):
         return None
     for name in ([f"{picture}.small.jpg"] if small else []) + [f"{picture}.jpg"]:
-        f = _folder(line) / name
+        f = folder(line) / name
         if private_logs.is_private(f):
             return f.read_bytes()
     return None
 
 
 def tidy_up(line: str) -> None:
-    for f in _folder(line).glob("*"):
+    for f in folder(line).glob("*"):
         try:
             if time.time() - f.stat().st_mtime > KEPT_S:
                 f.unlink()
@@ -247,21 +247,27 @@ def told(found: Found, where: str) -> str:
                      + [f"{i}. {s['title'] or 'no title'} ({s['site']})" for i, s in enumerate(found.shown, 1)])
 
 
-def server(line: str, show):
-    """The picture tool for one line. `show(pictures)` puts them where that
-    person will see them, and says in a few words where that is."""
+def server(line: str, show, why_not=lambda: ""):
+    """The picture tool for one line. `show(pictures, words)` puts them where
+    that person will see them, and says in a few words where that is.
+    `why_not()` says why nobody could see them just now, before anything is
+    searched for, or ""."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
-    @tool("show_pictures", "Find pictures of something on the web and show them, checked for safety first.", {
+    @tool("show_pictures", "Find pictures of something on the web and show them, checked for safety first. Only one set is up at "
+          "a time, so for two things at once ask for both in one search.", {
         "type": "object", "required": ["words"], "properties": {
             "words": {"type": "string", "description": "What to show, short and plain."},
             "how_many": {"type": "integer", "description": f"1 to {SHOWN}."}}})
     async def show_pictures(given):
+        why = await asyncio.to_thread(why_not)
+        if why:
+            return {"content": [{"type": "text", "text": told(Found("", broken=why), "")}]}
         found = await asyncio.to_thread(find, given.get("words"), line, web_search.number(given.get("how_many"), SHOWN))
         where = ""
         if found.shown:
             try:
-                where = await show(found.shown)
+                where = await show(found.shown, found.words)
             except Exception as e:
                 log(f"[pictures] found, but not shown ({type(e).__name__})")
                 found.shown, found.broken = [], "they were found, but the screen didn't take them"

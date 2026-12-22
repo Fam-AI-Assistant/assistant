@@ -5,6 +5,7 @@
 They run in the JavaScript engine that's part of macOS, inside a made-up Mac
 (tests/_orb/pages.js), so nothing is opened, drawn or heard. How the face looks
 is checked by eye; here, that everything it's drawn from fits together."""
+import asyncio
 import ctypes
 import hashlib
 import json
@@ -19,7 +20,8 @@ import numpy as np
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    canvas, click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals, setup_window)
+    canvas, click_talk, heartbeat, install_steps, json_state, looks, orb_build, orb_controls, private_logs, setup, signals,
+    setup_window, usage_meters)
 
 ORB = orb_build.ORB
 FILES = {name: (ORB / name).read_text(encoding="utf-8") for name in orb_build.PAGES}
@@ -414,10 +416,10 @@ class ItsButtons(Orb):
     def test_what_the_page_does_with_them(self):
         self.do("""globalThis.show = null; run(SOURCES["orb.js"], {document, Face: class { draw() { return true; } },
                                                                 assistant: {hear: (fn) => { show = fn; }}});
-                   show({mood: "idle", words: "", wave: null, jobs: [], can: {stop: false, replay: true, mute: true, muted: true}});""")
+                   show({mood: "idle", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {stop: false, replay: true, mute: true, muted: true}});""")
         self.assertEqual(self.do("return ['stop', 'replay', 'mute'].map((b) => parts[b].disabled);"), [True, False, False])
         self.assertEqual(self.do("return [parts.mute.textContent, parts.mute.dataset.ask];"), ["Unmute", "unmute"])
-        self.do('show({mood: "idle", words: "", wave: null, jobs: [], can: {stop: false, replay: true, mute: true, muted: false}});')
+        self.do('show({mood: "idle", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {stop: false, replay: true, mute: true, muted: false}});')
         self.assertEqual(self.do("return [parts.mute.textContent, parts.mute.dataset.ask];"), ["Mute", "mute"])
 
     def test_it_says_when_its_muted(self):
@@ -443,8 +445,8 @@ class ItsButtons(Orb):
         self.assertEqual(self.do("return files.get(`${HOME}/orb/window/orb.log`).match(/beat couldn't be saved/g).length;"), 1)
 
 
-class Panels(Orb):
-    """The document that's up and the conversation, beside the orb."""
+class Beside(Orb):
+    """The orb's panels, and what a test needs to use one."""
     KEY = "ab" * 16 + ":1:1700000000.5"
 
     def setUp(self):
@@ -485,6 +487,9 @@ class Panels(Orb):
     def typed(self):
         return self.do("return typedFiles().map((f) => JSON.parse(files.get(f)));")
 
+
+class Panels(Beside):
+    """The document that's up and the conversation, beside the orb."""
     # ---- the document
 
     def test_a_document_opens_beside_the_orb_and_is_said_to_be_drawn(self):
@@ -854,6 +859,415 @@ class Panels(Orb):
         self.assertEqual(self.up(), [])
         self.do("beat(); pass(10000);")
         self.assertEqual(self.up(), ["document"])
+
+
+PICTURE = "0123456789ab" * 2
+
+
+class Pictures(Beside):
+    KEY = "c" * 16
+
+    def pictures(self, key=KEY, n=2, **more):
+        """The assistant puts some up."""
+        shown = [{"id": f"{i}{PICTURE[1:]}", "title": f"<b>Gutter</b> {i}", "site": "example.com", "width": 800, "height": 600}
+                 for i in range(1, n + 1)]
+        what = {"key": key, "words": "copper gutters", "at": 1_700_000_000, "folder": "lines/mac/0a/pictures", "shown": shown, **more}
+        self.do(f'put("state/pictures.json", {json.dumps(what)}); pass(600);')
+        self.do("pass(100);")                 # what's fetched is there by the next time anything happens
+        return what
+
+    def drawn(self):
+        return self.file("state/pictures_drawn.json")
+
+    def test_they_come_up_beside_the_orb_and_it_says_how_many(self):
+        self.pictures()
+        self.assertEqual(self.up(), ["pictures"])
+        self.assertEqual(self.do('return panel("pictures").bits.title.textContent;'), "Pictures: copper gutters")
+        self.assertEqual(self.do('return its(panel("pictures").bits.what, "img").map((i) => i.attributes.src);'),
+                         [f"picture/{i}{PICTURE[1:]}.small.jpg" for i in (1, 2)])
+        self.assertEqual(self.words("pictures"), ["<b>Gutter</b> 1", "example.com", "Reply", "<b>Gutter</b> 2", "example.com", "Reply"])
+        self.assertEqual(self.drawn(), {"key": self.KEY, "drawn": 2})
+        self.assertFalse(self.do('return panel("pictures").focused;'))
+        self.assertEqual(self.file("orb/window/beat.json")["panels"], ["pictures"])
+
+    def test_one_that_doesnt_come_isnt_counted(self):
+        self.do(f'globalThis.broken = "2{PICTURE[1:]}";')
+        self.pictures()
+        self.assertEqual(self.drawn(), {"key": self.KEY, "drawn": 1})
+        self.do(f'globalThis.broken = "{PICTURE[1:]}";')
+        self.pictures("d" * 16)
+        self.assertEqual(self.drawn()["key"], self.KEY)         # none of these, so nothing is said of them
+
+    def test_a_page_cant_say_more_than_there_are_or_say_it_of_others(self):
+        self.do('globalThis.broken = "jpg";')
+        self.pictures()
+        say = """ipcMain.say("panel-drawn", { sender: panel("pictures").webContents,
+                 senderFrame: { url: "orb://app/panel.html" } }, %s);"""
+        for wrong in (f'"{self.KEY}", undefined, 3', f'"{self.KEY}", undefined, 0', f'"{self.KEY}", undefined, "2"', '"other", undefined, 1'):
+            self.do(say % wrong)
+            self.assertIsNone(self.drawn(), wrong)
+        self.do('powerMonitor.say("lock-screen");' + say % f'"{self.KEY}", undefined, 2')
+        self.assertIsNone(self.drawn())
+
+    def test_bigger_and_what_a_reply_is_about(self):
+        self.pictures()
+        box = 'const p = panel("pictures"); '
+        self.assertEqual(self.do(box + "return p.bits.field.dataset.about;"), f"pictures:{self.KEY}")
+        self.do(box + 'clickPanel(p, its(p.bits.what, "button").find((b) => b.className === "open"));')
+        self.assertEqual(self.do(box + 'return its(p.bits.what, "img").map((i) => i.attributes.src);'), [f"picture/1{PICTURE[1:]}.jpg"])
+        self.do(box + 'clickPanel(p, its(p.bits.what, "button").find((b) => b.textContent === "All of them"));')
+        self.assertEqual(self.do(box + 'return its(p.bits.what, "img").length;'), 2)
+        self.do(box + """use(p); clickPanel(p, its(p.bits.what, "button").filter((b) => b.textContent === "Reply")[1]);
+                         type(p, "Where's this one from?"); key(p, "Enter"); pass(50);""")
+        self.assertEqual(self.do(box + "return p.bits.quote.textContent;"), "About picture 2: <b>Gutter</b> 2")
+        self.assertEqual([(t["text"], t["about"]) for t in self.typed()], [("Where's this one from?", f"pictures:{self.KEY}:2")])
+        self.do("files.delete([...files.keys()].find((f) => f.includes('/typed/'))); pass(200);")
+        self.assertEqual(self.do(box + "return [p.bits.field.value, p.bits.field.dataset.about, p.bits.about.hidden];"),
+                         ["", f"pictures:{self.KEY}", True])
+
+    def test_words_already_begun_stay_about_the_ones_they_were_about(self):
+        box = 'const p = panel("pictures"); '
+        now = box + "return [p.bits.field.value, p.bits.field.dataset.about, p.bits.about.hidden ? '' : p.bits.quote.textContent];"
+        self.pictures()
+        self.do(box + '''use(p); clickPanel(p, its(p.bits.what, "button").filter((b) => b.textContent === "Reply")[1]);
+                         type(p, "Where was this?");''')
+        self.pictures("d" * 16)               # somebody else asked for others
+        self.assertEqual(self.do(now), ["Where was this?", f"pictures:{self.KEY}:2",
+                                        "From the pictures before these, picture 2: <b>Gutter</b> 2"])
+        self.pictures("e" * 16)
+        self.assertEqual(self.do(now)[2], "From the pictures before these, picture 2: <b>Gutter</b> 2")
+        self.do(box + "clickPanel(p, p.bits.drop);")
+        self.assertEqual(self.do(now), ["Where was this?", f"pictures:{'e' * 16}", ""])
+        self.pictures("f" * 16)
+        self.assertEqual(self.do(now)[1:], [f"pictures:{'e' * 16}", "About the pictures before these"])
+        self.do(box + 'type(p, "");')
+        self.pictures("a" * 16)
+        self.assertEqual(self.do(now), ["", f"pictures:{'a' * 16}", ""])
+
+    def test_the_same_for_a_document_but_not_for_a_new_version_of_it(self):
+        box = 'const p = panel("document"); '
+        one, two = "1" * 32, "2" * 32
+        now = box + "return [p.bits.field.dataset.about, p.bits.about.hidden ? '' : p.bits.quote.textContent];"
+        self.paper(f"{one}:1:5.0")
+        self.do(box + 'use(p); type(p, "Add gloves");')
+        self.paper(f"{one}:2:6.0")
+        self.assertEqual(self.do(now), [f"document:{one}:2:6.0", ""])
+        self.paper(f"{two}:1:7.0")
+        self.assertEqual(self.do(now), [f"document:{one}:2:6.0", "About the document before this one"])
+
+    def test_closed_they_stay_closed_until_theyre_asked_for(self):
+        self.pictures()
+        self.do('const p = panel("pictures"); use(p); clickPanel(p, p.bits.close); pass(1100);')
+        self.assertEqual(self.up(), [])
+        self.assertEqual(self.file("state/pictures_closed.json"), {"key": self.KEY})
+        self.tell("show", "pictures")
+        self.assertEqual(self.up(), ["pictures"])
+        self.assertIsNone(self.file("state/pictures_closed.json"))
+        self.tell("close", "pictures")
+        self.pictures("d" * 16)               # others come up by themselves
+        self.assertEqual(self.up(), ["pictures"])
+        self.do("beat(); pass(1100); files.delete(`${HOME}/state/pictures.json`); pass(1100);")
+        self.assertEqual(self.up(), [])       # taken down by the assistant
+
+    def test_a_day_old_or_nonsense_shows_nothing(self):
+        for more in ({"at": 1_700_000_000 - 86500}, {"at": "now"}, {"key": "../x"}, {"folder": "../../secrets"}, {"folder": "/etc"},
+                     {"folder": "lines/../../x"}, {"shown": [{"id": "../../../x"}]}, {"shown": []}, {"shown": "all"}):
+            with self.subTest(more):
+                self.pictures(**more)
+                self.assertEqual(self.up(), [])
+
+    def fetched(self, path, method="GET"):
+        """What the page gets for that address: its status, what it is, how it starts."""
+        self.do(f"""globalThis.got = null; served({{ method: "{method}", url: "orb://app/{path}" }}).then((r) => {{
+                    got = [r.status, r.headers["content-type"] || "", r.body ? [...r.body].slice(0, 3) : []]; }});""")
+        return self.do("return got;")
+
+    def test_a_page_is_given_only_what_is_up(self):
+        here = "`${HOME}/lines/mac/0a/pictures/%s`"
+        jpeg = "Uint8Array.from([255, 216, 255, 1, 2])"
+        for name in ("1", "2", "3"):
+            self.do(f"files.set({here % (name + PICTURE[1:] + '.jpg')}, {jpeg});")
+        self.do(f"files.set({here % ('1' + PICTURE[1:] + '.small.jpg')}, {jpeg});")
+        one = f"picture/1{PICTURE[1:]}"
+        self.assertEqual(self.fetched(f"{one}.jpg")[0], 404)     # none are up yet
+        self.pictures()
+        good = [200, "image/jpeg", [255, 216, 255]]
+        self.assertEqual(self.fetched(f"{one}.jpg"), good)
+        self.assertEqual(self.fetched(f"{one}.small.jpg"), good)
+        self.assertEqual(self.fetched(f"picture/2{PICTURE[1:]}.small.jpg"), good)       # it was small already
+        for no in (f"picture/3{PICTURE[1:]}.jpg", f"{one}.json", f"picture/../{one}.jpg", "picture/", "state.js", "tray.js",
+                   "trayTemplate.png", "built.json"):
+            self.assertEqual(self.fetched(no)[0], 404, no)
+        self.assertEqual(self.fetched(f"{one}.jpg", "POST")[0], 404)
+        page = self.fetched("panel.html") if self.do("files.set('/orb/panel.html', 'x'); return true;") else None
+        self.assertEqual(page[0], 200)
+
+    def test_never_a_link_or_something_else_or_from_outside(self):
+        path = f"picture/1{PICTURE[1:]}.jpg"
+        full = f"`${{HOME}}/lines/mac/0a/{path.replace('picture/', 'pictures/')}`"
+        self.pictures()
+        self.do(f"files.set({full}, Uint8Array.from([137, 80, 78, 71]));")
+        self.assertEqual(self.fetched(path)[0], 404)             # not a JPEG
+        self.do(f"files.set({full}, Object.assign(Uint8Array.from([255, 216, 255]), {{ size: 21 * 1024 * 1024 }}));")
+        self.assertEqual(self.fetched(path)[0], 404)             # far bigger than any it keeps
+        self.do(f"files.set({full}, Uint8Array.from([255, 216, 255]));")
+        self.assertEqual(self.fetched(path)[0], 200)
+        self.do(f"links.set({full}, '/etc/x');")
+        self.assertEqual(self.fetched(path)[0], 404)
+        self.do(f"links.clear(); links.set(`${{HOME}}/lines/mac/0a/pictures`, '/Volumes/other');")
+        self.assertEqual(self.fetched(path)[0], 404)
+
+    def test_what_the_assistant_really_leaves(self):
+        """orb_controls.py's file, read by the orb's own reader, and the orb's answer by it."""
+        home = private_logs.HOME
+        self.addCleanup(shutil.rmtree, signals.folder(), True)
+        them = [{"id": PICTURE, "title": "A gutter", "site": "example.com", "width": 8, "height": 6, "at": 1.0}]
+        with self.assertRaises(TimeoutError), mock.patch.object(json_state, "write", wraps=json_state.write) as wrote:
+            asyncio.run(orb_controls.show_pictures(them, "gutters", wait_s=0.01))
+        left = json.loads(json.dumps(wrote.call_args.args[1]))
+        self.assertTrue((home / left["folder"]).is_relative_to(home))
+        got = self.do(f'put("state/pictures.json", {json.dumps({**left, "at": 1_700_000_000})}); return state().pictures(HOME, clock.now / 1000);')
+        self.assertEqual((got["key"], got["words"], got["folder"], got["closed"]), (left["key"], "gutters", left["folder"], False))
+        self.assertEqual(got["shown"], [{"id": PICTURE, "title": "A gutter", "site": "example.com"}])
+        self.assertIn(f"PICTURES_KEPT_S = {orb_controls.PICTURES_KEPT_S};", FILES["state.js"])
+
+
+class PlanMeters(Beside):
+    def use_of(self, five=0.42, week=0.93, at=1_700_000_000, resets=1_700_003_600):
+        self.do(f"""put("state/plan_use.json", {{ five_hour: {{ utilization: {five}, resets_at: {resets} }},
+                    seven_day: {{ utilization: {week}, resets_at: 1700200000 }}, at: {at} }}); beat(); pass(1100);""")
+
+    def test_only_when_asked_for_and_only_when_theres_one(self):
+        self.tell("show", "usage")
+        self.assertEqual(self.up(), [])       # the owner never switched showing them on, so there's no file
+        self.use_of()
+        self.assertEqual(self.up(), [])
+        self.tell("show", "usage")
+        self.assertEqual(self.up(), ["usage"])
+        said = self.words("usage")
+        self.assertEqual(said[:2], ["Five hours", "42% used"])
+        self.assertRegex(said[2], r"^Starts again \d+:\d\d")
+        self.assertEqual(said[3:5], ["This week", "93% used"])
+        self.assertRegex(said[5], r"^Starts again \w+day, \d+:\d\d")
+        self.assertRegex(said[6], r"^As of \d+:\d\d")
+        self.assertEqual(self.do('return its(panel("usage").bits.what, "progress").map((b) => [b.value, b.className || ""]);'),
+                         [[42, ""], [93, "full"]])
+        self.assertEqual(self.do('return panel("usage").root.dataset.which;'), "usage")
+        self.tell("close", "usage")
+        self.assertEqual(self.up(), [])
+
+    def test_past_its_reset_its_empty_and_an_old_one_says_so(self):
+        self.use_of(resets=1_700_000_000 - 5, at=1_700_000_000 - usage_meters.STALE_S - 5)
+        self.tell("show", "usage")
+        said = self.words("usage")
+        self.assertEqual(said[:3], ["Five hours", "0% used", "Nothing used yet"])
+        self.assertRegex(said[-1], r"It hasn't been read since\.$")
+        self.assertIn(f"METERS_OLD_S = {usage_meters.STALE_S};", FILES["state.js"])
+        self.do("files.delete(`${HOME}/state/plan_use.json`); pass(1100);")
+        self.assertEqual(self.up(), [])       # switched off
+
+    def test_what_the_assistant_really_leaves(self):
+        self.addCleanup(shutil.rmtree, signals.folder(), True)
+        with mock.patch.object(signals, "_plan", {}):
+            signals.set_plan_use("five_hour", 0.25, 1_700_003_600, 1_700_000_000)
+            signals.set_plan_use("seven_day", 0.5, None, 1_700_000_000)
+        left = (signals.folder() / "plan_use.json").read_text()
+        got = self.do(f'put("state/plan_use.json", {json.dumps(left)}); return state().plan(HOME, clock.now / 1000);')
+        self.assertEqual(got, {"meters": [{"name": "Five hours", "used": 25, "resets": 1_700_003_600},
+                                          {"name": "This week", "used": 50, "resets": 0}], "at": 1_700_000_000, "old": False})
+        for wrong in ('"x"', "{}", '{"five_hour": 5, "at": 1}', '{"five_hour": {"utilization": "all"}, "at": 1}',
+                      '{"five_hour": {"utilization": 0.5}}'):
+            self.assertIsNone(self.do(f"put('state/plan_use.json', {json.dumps(wrong)}); return state().plan(HOME);"), wrong)
+
+
+class HowItLooks(Beside):
+    def set(self, **parts):
+        """Said out loud, or picked in setup: it's in the file."""
+        self.do(f'put("orb/looks.json", {json.dumps({**looks.USUAL, **parts})}); pass(600);')
+
+    def orb(self):
+        b = self.do("return theWindow.getBounds();")
+        return b["x"], b["y"], b["width"], b["height"]
+
+    def middle(self):
+        x, y, wide, _ = self.orb()
+        return x + wide / 2, y + wide / 2
+
+    def open(self):
+        self.tell("show", "looks")
+        self.do('use(panel("looks"));')
+
+    def saved(self):
+        return self.file("orb/looks.json")
+
+    def test_the_two_lists_agree(self):
+        got = self.do("const s = state(); return [s.USUAL, s.LIMITS];")
+        self.assertEqual(got, [looks.USUAL, {k: list(v) for k, v in looks.LIMITS.items()}])
+        self.assertIn("const COLORS = { " + ", ".join(f"{k}: {v}" for k, v in looks.COLORS.items()) + " };", FILES["looks.js"])
+        self.assertIn(f"const BLUE = {looks.USUAL['color']};", FILES["face.js"])
+        for part, (low, high) in looks.LIMITS.items():
+            self.assertRegex(FILES["looks.html"], rf'<input id="{part}" type="range" min="{low}" max="{high}" data-look="{part}">')
+        with mock.patch.object(looks, "now", return_value=dict(looks.USUAL)):
+            looks.save(color=140, size=125)   # and what it really leaves is what the orb reads
+        self.addCleanup(shutil.rmtree, private_logs.HOME / "orb", True)
+        left = (private_logs.HOME / "orb" / "looks.json").read_text()
+        self.assertEqual(self.do(f'put("orb/looks.json", {json.dumps(left)}); return state().looks(HOME);'),
+                         {**looks.USUAL, "color": 140, "size": 125})
+
+    def test_what_doesnt_fit_is_made_to(self):
+        for wrong, right in (({"color": 45, "size": 1000, "clear": 100, "speed": 0}, {"color": 90, "size": 160, "clear": 70, "speed": 25}),
+                             ({"color": "red", "size": None, "clear": [], "speed": {}}, looks.USUAL), ([], looks.USUAL)):
+            self.assertEqual(self.do(f'put("orb/looks.json", {json.dumps(wrong)}); return state().looks(HOME);'), right)
+
+    def test_changed_out_loud_it_shows_and_keeps_its_place(self):
+        middle = self.middle()
+        self.set(color=140, clear=40, speed=150, size=80)
+        self.assertEqual(self.do("return told.at(-1).looks;"), {"color": 140, "clear": 40, "speed": 150})
+        self.assertEqual(self.orb()[2:], (240, 324))
+        self.assertEqual(self.middle(), middle)
+        self.set(size=160)                    # there's no room for all of it there
+        x, y, wide, high = self.orb()
+        self.assertEqual((wide, high, x + wide <= 1440, y >= 25), (480, 564, True, True))
+        self.assertEqual(self.file("orb/window/place.json"), {"x": x, "y": y})
+        self.set()
+        self.assertEqual((self.orb()[2:], self.middle()), ((300, 384), middle))        # exactly where it was
+
+    def test_the_pointer_takes_hold_of_all_of_it(self):
+        self.set(size=160)
+        self.do("""parts.orb.getBoundingClientRect = () => ({ left: 240 - 139, top: 240 - 139, width: 278, height: 278 });
+                   point("pointerdown", 240 + 130, 240); pass(250);""")
+        self.assertTrue(self.file("state/talk.json")["down"])
+
+    def test_it_opens_at_the_size_it_was(self):
+        Orb.setUp(self)
+        self.do(f'put("orb/looks.json", {json.dumps({**looks.USUAL, "size": 80})}); beat(); start(); pass(50);')
+        self.assertEqual(self.orb(), (1440 - 240 - 32, 57, 240, 324))
+
+    def test_a_slider_shows_as_it_moves_and_is_kept_when_its_let_go(self):
+        self.open()
+        self.assertEqual(self.up(), ["looks"])
+        where = self.place("looks")
+        self.do('const p = panel("looks"); for (const s of [110, 125, 150]) slide(p, "size", s);')
+        self.assertEqual(self.orb()[2:], (450, 534))
+        self.assertIsNone(self.saved())
+        self.assertEqual(self.place("looks"), where)            # not pulled out from under the pointer
+        self.assertEqual(self.do('return panel("looks").bits["size-is"].textContent;'), "150%")
+        self.do("Object.assign(pointer, { x: 3, y: 3 }); pass(3000); slide(panel('looks'), 'size', 130); letSlide(panel('looks'), 'size'); pass(1100);")
+        self.assertEqual(self.saved(), {**looks.USUAL, "size": 130})
+        orb, (x, _, wide, _) = self.orb(), self.place("looks")
+        self.assertTrue(x + wide <= orb[0] or x >= orb[0] + orb[2])              # and then it's clear of it
+        self.do('use(panel("looks")); slide(panel("looks"), "color", 270); letSlide(panel("looks"), "color", "pointerup"); pass(600);')
+        self.assertEqual(self.saved()["color"], 270)
+        self.assertEqual(self.do('return panel("looks").bits["color-is"].textContent;'), "violet")
+
+    def test_let_go_where_it_began_is_still_let_go(self):
+        self.open()
+        self.do('const p = panel("looks"); slide(p, "clear", 40); slide(p, "clear", 0); letSlide(p, "clear", "pointerup"); pass(100);')
+        self.set(clear=20)                    # so what's said out loud counts again
+        self.assertEqual(self.do("return told.at(-1).looks.clear;"), 20)
+
+    def test_putting_it_back(self):
+        self.set(color=140)
+        self.open()
+        orb = self.orb()
+        can = 'const { back, usual } = panel("looks").bits; return [!back.disabled, !usual.disabled];'
+        self.assertEqual(self.do(can), [False, True])
+        self.do('const p = panel("looks"); slide(p, "size", 160); letSlide(p, "size"); slide(p, "color", 300); letSlide(p, "color"); pass(600);')
+        self.assertEqual(self.do(can), [True, True])
+        self.do('use(panel("looks")); clickPanel(panel("looks"), panel("looks").bits.back); pass(600);')
+        self.assertEqual(self.saved(), {**looks.USUAL, "color": 140})
+        self.assertEqual(self.orb(), orb)
+        self.assertEqual(self.do('return panel("looks").bits.color.value;'), "140")
+        self.do('use(panel("looks")); clickPanel(panel("looks"), panel("looks").bits.usual); pass(600);')
+        self.assertEqual(self.saved(), looks.USUAL)
+        self.assertEqual(self.do(can), [True, False])
+
+    def test_one_that_cant_be_kept_goes_back_and_says_so(self):
+        self.open()
+        self.do('fs.full = true; const p = panel("looks"); slide(p, "size", 140); letSlide(p, "size"); pass(600);')
+        self.assertEqual(self.orb()[2], 300)
+        self.assertIn("couldn't be saved", self.do('return panel("looks").bits.trouble.textContent;'))
+        self.do('fs.full = false; use(panel("looks")); slide(panel("looks"), "size", 140); letSlide(panel("looks"), "size"); pass(600);')
+        self.assertEqual(self.do('return [theWindow.getBounds().width, panel("looks").bits.trouble.hidden];'), [420, True])
+
+    def test_only_from_its_own_page_while_its_used(self):
+        self.open()
+        say = """const p = panel("looks"); ipcMain.say("looks-set", { sender: p.webContents,
+                 senderFrame: { url: "orb://app/%s" } }, %s); pass(600);"""
+        self.do(say % ("panel.html", '"color", 100, true'))
+        self.do(say % ("looks.html", '"mood", 100, true'))
+        self.do(say % ("looks.html", '"color", "100", true'))
+        self.do("Object.assign(pointer, { x: 3, y: 3 }); pass(3000);" + say % ("looks.html", '"color", 100, true'))
+        self.do('use(panel("looks")); powerMonitor.say("lock-screen");' + say % ("looks.html", '"color", 100, true'))
+        self.do("""powerMonitor.say("unlock-screen"); const p = panel("looks"); use(p); p.bits.color.value = "100";
+                   p.inside.say("input", { isTrusted: false, target: p.bits.color }); pass(600);""")
+        self.assertIsNone(self.saved())
+
+    def test_the_menu_opens_it_and_the_words(self):
+        self.do('point("contextmenu", 150, 150); menus.at(-1).find((m) => m.label === "How the orb looks...").click(); pass(100);')
+        self.assertEqual(self.up(), ["looks"])
+        self.assertTrue(self.do('return panel("looks").focused;'))
+        self.do("files.delete(`${HOME}/upkeep/beats/program.json`); pass(1100);")
+        self.assertIn("gray while Juniper isn't running", self.do('return panel("looks").bits.trouble.textContent;'))
+        self.assertNotIn("innerHTML", FILES["looks.js"])
+
+
+class TheMenuBar(Beside):
+    def bar(self):
+        return self.do("return [trays[0].title, trays[0].tip.split('\\n')];")
+
+    def items(self):
+        return self.do('trays[0].say("click"); return trays[0].menu.filter((m) => m.label).map((m) => [m.label, m.enabled ?? true]);')
+
+    def test_it_counts_what_is_worked_on_and_unread(self):
+        self.do("beat(); pass(600);")
+        self.assertEqual(self.bar(), ["", ["Juniper", "Nothing being worked on"]])
+        self.do("""put("state/jobs.json", { items: [{ status: "running", description: "Secret quotes" }, { status: "running" },
+                   { status: "waiting" }, { status: "paused" }, { status: "done" }] }); put("state/unread.json", { n: 1 }); pass(600);""")
+        title, tip = self.bar()
+        self.assertEqual([re.sub(r"[^\d]", "", part) for part in title.split()], ["2", "1"])
+        self.assertEqual(tip, ["Juniper", "Working on 2 jobs", "1 job waiting", "1 job paused", "1 unread message"])
+        self.assertNotIn("Secret", json.dumps(self.items()))    # whoever walks past sees it
+        before = self.do("return trays[0].titles;")
+        self.do("beat(); pass(5000);")
+        self.assertEqual(self.do("return trays[0].titles;"), before)             # nothing new, nothing said
+        self.do('put("state/unread.json", { n: 250 }); put("state/jobs.json", {}); pass(600);')
+        self.assertIn("99+", self.bar()[0])
+        self.do("files.delete(`${HOME}/upkeep/beats/program.json`); pass(1000);")
+        self.assertEqual(self.bar(), ["", ["Juniper", "Juniper isn't running"]])
+
+    def test_what_the_assistant_really_leaves(self):
+        self.addCleanup(shutil.rmtree, signals.folder(), True)
+        signals.set_unread(3)
+        signals.set_jobs([{"id": "a", "description": "x", "status": "running"}])
+        for name in ("unread", "jobs"):
+            self.do(f'put("state/{name}.json", {json.dumps((signals.folder() / f"{name}.json").read_text())});')
+        self.assertEqual(self.do("beat(); return state().counts(HOME, clock.now / 1000);"),
+                         {"working": 1, "waiting": 0, "paused": 0, "unread": 3})
+
+    def test_its_menu_is_the_orbs_as_it_is_right_then(self):
+        self.do('put("state/controls.json", { voice: true, stop: true }); pass(600);')
+        said = self.items()
+        self.assertEqual(said[:5], [["Juniper", False], ["Nothing being worked on", False], ["Stop", True], ["Replay", False], ["Mute", True]])
+        self.assertNotIn("Show the pictures", [label for label, _ in said])
+        self.assertNotIn("Show the plan meters", [label for label, _ in said])
+        self.do(f"""put("state/pictures.json", {{ key: "{'c' * 16}", words: "x", at: clock.now / 1000, folder: "lines/mac",
+                    shown: [{{ id: "{PICTURE}" }}] }}); put("state/plan_use.json", {{ five_hour: {{ utilization: 0.5 }}, at: clock.now / 1000 }}); pass(600);""")
+        labels = [label for label, _ in self.items()]
+        self.assertIn("Claude plan: five hours 50%", labels)
+        self.assertIn("Hide the pictures", labels)
+        self.do("""const click = (label) => { trays[0].say("right-click"); trays[0].menu.find((m) => m.label === label).click(); pass(1100); };
+                   click("Hide the pictures"); click("Show the plan meters"); click("Show the conversation"); click("Stop");""")
+        self.assertEqual(sorted(self.up()), ["conversation", "usage"])
+        self.assertEqual(self.file("state/ask.json")["what"], "stop")
+        self.do('trays[0].say("click"); trays[0].menu.find((m) => m.label === "Show the pictures").click(); pass(1100);')
+        self.assertIn("pictures", self.up())
+
+    def test_without_its_icon_the_orb_still_works(self):
+        Orb.setUp(self)
+        self.do('globalThis.noIcon = true; beat(); start(); pass(600);')
+        self.assertEqual(self.do("return [trays.length, told.length > 0];"), [0, True])
+        self.assertIn("menu bar's icon", self.do("return files.get(`${HOME}/orb/window/orb.log`);"))
 
 
 class Alerts(Orb):
@@ -1524,29 +1938,31 @@ class ThePage(Orb):
 
     def test_its_words_and_jobs(self):
         self.do("""open(); show({mood: "thinking", words: "Thinking", wave: null, jobs: [
-                       {name: "<b>Gutter</b> quotes", doing: "", running: true}, {name: "Trip", doing: "waiting", running: false}], can: {}});""")
+                       {name: "<b>Gutter</b> quotes", doing: "", running: true}, {name: "Trip", doing: "waiting", running: false}], looks: LOOKS_NOW, can: {}});""")
         got = self.do("""return {words: parts.words.textContent, hidden: [parts.words.hidden, parts.jobs.hidden],
                                  label: parts.orb.attributes["aria-label"], mood: document.documentElement.dataset.mood,
                                  jobs: parts.jobs.children.map((l) => [l.textContent, l.classes.has("running")])};""")
         self.assertEqual(got, {"words": "Thinking", "hidden": [False, False], "label": "Thinking", "mood": "thinking",
                                "jobs": [["<b>Gutter</b> quotes", True], ["Trip (waiting)", False]]})
-        self.do('show({mood: "idle", words: "", wave: null, jobs: [], can: {}});')
+        self.do('show({mood: "idle", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {}});')
         self.assertEqual(self.do("return [parts.words.hidden, parts.jobs.hidden, parts.jobs.children.length];"), [True, True, 0])
         self.assertNotIn("innerHTML", FILES["orb.js"])
+        self.do('show({mood: "idle", words: "", wave: null, jobs: [], looks: {color: 140, clear: 40, speed: 100}, can: {}});')
+        self.assertEqual(self.do("return document.documentElement.style.set;"), {"--solid": "0.6", "--turn": "-74deg"})
 
     def test_it_draws_less_when_nothing_is_going_on(self):
         slow = self.frames("open(); pass(2000)")
         self.assertTrue(12 <= slow <= 20, slow)
-        self.assertGreater(self.frames('show({mood: "listening", words: "", wave: null, jobs: [], can: {}}); pass(2000)'), 50)
-        self.assertEqual(self.frames('show({mood: "rest", words: "", wave: null, jobs: [], can: {}}); pass(2000)'), 0)
-        self.assertGreater(self.frames('show({mood: "idle", words: "", wave: null, jobs: [], can: {}}); pass(100)'), 0)
+        self.assertGreater(self.frames('show({mood: "listening", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {}}); pass(2000)'), 50)
+        self.assertEqual(self.frames('show({mood: "rest", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {}}); pass(2000)'), 0)
+        self.assertGreater(self.frames('show({mood: "idle", words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {}}); pass(100)'), 0)
         self.do("document.hidden = true; pass(200);")
         self.assertEqual(self.frames("pass(2000)"), 0)
         self.assertGreater(self.frames('document.hidden = false; document.say("visibilitychange"); pass(100)'), 0)
 
     def test_one_drawing_at_a_time(self):
         self.do("""open(); for (const mood of ["thinking", "speaking", "rest", "idle", "listening", "idle"]) {
-                     show({mood, words: "", wave: null, jobs: [], can: {}}); document.say("visibilitychange"); pass(7); }""")
+                     show({mood, words: "", wave: null, jobs: [], looks: LOOKS_NOW, can: {}}); document.say("visibilitychange"); pass(7); }""")
         self.assertEqual(self.do("return clock.timers.size;"), 1)
 
     def test_the_plain_circle_when_it_cant_be_drawn(self):
@@ -1582,6 +1998,34 @@ class TheFace(Orb):
         self.assertLessEqual({"idle", "listening", "thinking", "speaking", "off", "alert"}, set(looks))
         self.assertGreater(looks["thinking"]["color"][1], 0.4)        # amber
         self.assertLess(looks["alert"]["color"][1], 0.3)              # red
+
+    def test_the_color_and_speed_that_were_picked(self):
+        """Thinking stays amber and an alert red, whatever they are."""
+        got = self.do("""const {Face, LOOKS} = face(); const out = {};
+                         for (const mood of Object.keys(LOOKS)) for (const color of [214, 95]) {
+                           const f = new Face(card().canvas); for (let ms = 33; ms < 5000; ms += 33) f.draw(ms, mood, null, { color, speed: 100 });
+                           (out[mood] ||= []).push(f.now.color.map((c) => Math.round(c * 100))); }
+                         const far = (speed, mood, calm) => { const f = new Face(card().canvas, calm);
+                           for (let ms = 33; ms < 5000; ms += 33) f.draw(ms, mood, null, { color: 214, speed }); return f.spun; };
+                         return { out, usual: LOOKS.idle.color, fast: far(200, "idle") / far(100, "idle"), slow: far(50, "idle") / far(100, "idle"),
+                                  calm: far(200, "idle", true) / far(100, "idle", true) };""")
+        for mood, (blue, lime) in got["out"].items():
+            if mood in ("idle", "listening", "speaking"):
+                self.assertLess(abs(blue[2] - 100), 2)
+                self.assertGreater(lime[1], 98, mood)            # as bright as it was, and green
+                self.assertLess(lime[2], 20)
+            else:
+                self.assertEqual(blue, lime, mood)
+        self.assertAlmostEqual(got["fast"], 2, places=5)
+        self.assertAlmostEqual(got["slow"], 0.5, places=5)
+        self.assertAlmostEqual(got["calm"], 1, places=5)        # a Mac set to reduce motion never moves faster
+
+    def test_an_alert_is_never_see_through(self):
+        css = FILES["orb.css"]
+        self.assertIn("#face, #orb { opacity: var(--solid, 1); }", css)
+        self.assertIn('[data-mood="alert"] #face, [data-mood="alert"] #orb { opacity: 1; }', css)
+        for mood in ("alert", "thinking", "off"):             # and the plain circle keeps the colors that mean something
+            self.assertGreater(css.index(f'[data-mood="{mood}"] #orb {{ filter:'), css.index("hue-rotate(var(--turn"))
 
     def test_the_voice_moves_it_and_it_settles_after(self):
         got = self.do("""const {Face} = face(); const f = new Face(card().canvas); const out = []; let ms = 0;
@@ -1641,6 +2085,6 @@ class TheFace(Orb):
     def test_the_orb_is_where_the_pointer_takes_hold(self):
         """One size, written in three places."""
         wide = int(re.search(r"#orb \{\s*width: (\d+)vw", FILES["orb.css"])[1])
-        self.assertIn(f"const HOLD = {wide / 200} * WIDTH;", FILES["main.js"])
+        self.assertIn(f"const HOLD = {wide / 200}; ", FILES["main.js"])
         glass = float(re.search(r"const GLASS = ([\d.]+);", FILES["face.js"])[1])
         self.assertTrue(0 < wide / 100 - glass <= 0.03)

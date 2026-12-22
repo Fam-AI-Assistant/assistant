@@ -138,8 +138,9 @@ DEFAULTS = {
     # Pick the last conversation back up at the next start. If it can't, it
     # starts fresh and the log says so.
     "resume_last_session": False,
-    # Show how much of the Claude plan is used on the Mac's screen. Off, nothing
-    # is collected for it: others can see that screen.
+    # Let the Mac say and show how much of the Claude plan is used: the usage
+    # report, and the meters beside the orb and in its menu. Off, nothing is
+    # collected for it: others can see that screen.
     "show_usage": False,
     # A page in this Mac's own browser to type into the same conversation.
     "text_chat": {"enabled": True, "port": 8795},

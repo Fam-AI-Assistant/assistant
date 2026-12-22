@@ -120,7 +120,7 @@ class Typed(unittest.TestCase):
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
-        "backups": ["", ""], "start": ["yes"], "last check": ["restart"]}
+        "looks": ["", ""], "backups": ["", ""], "start": ["yes"], "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())
 
     def but(self, **other):
@@ -207,7 +207,7 @@ class Setup(Typed):
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
         code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
-                                      [""] * len(choices.CHOICES), [""] * 7, ["no", ""]),
+                                      [""] * len(choices.CHOICES), [""] * 9, ["no", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
@@ -639,9 +639,8 @@ class OneByItself(Alone):
             code, said = self.open(item.name, [""] * 30, keys=["", "", ""])
             self.assertEqual(code, 0, (item.name, said))
             now = self.everything()
-            when = re.compile(r'"answered": "[^"]*"')
-            self.assertEqual(when.sub("", now[0]), when.sub("", was[0]), item.name)
-            self.assertEqual(now[1:], was[1:], item.name)
+            when = re.compile(r'"(?:answered|saved)": "[^"]*"')      # a minute may have gone by
+            self.assertEqual([when.sub("", str(x)) for x in now], [when.sub("", str(x)) for x in was], item.name)
             self.assertEqual(setup.progress()["done"], done, item.name)
         self.restarted.assert_not_called()
         mac_use.alerts.owner.assert_not_called()
@@ -908,7 +907,7 @@ class OneByItself(Alone):
                 s.watched() if shown["kind"] == "watch" else s.answer("yes" if shown["must"] and shown["kind"] == "yes or no" else "")
         self.assertEqual(s.left, [])
         self.assertIn("keys.brave-search", seen)
-        self.assertEqual({s.name for s in setup_steps.STEPS if not s.owner_only}, {"name", "personality", "talk key", "voice"})
+        self.assertEqual({s.name for s in setup_steps.STEPS if not s.owner_only}, {"name", "personality", "talk key", "voice", "looks"})
 
 
 if __name__ == "__main__":

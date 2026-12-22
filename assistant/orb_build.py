@@ -54,7 +54,7 @@ import threading
 import time
 from pathlib import Path
 
-from assistant import downloads, household, private_logs, setup_record
+from assistant import downloads, household, private_logs, setup_record, tray_icon
 from assistant.config import ORB_APP, REPO, label
 
 # Moving these is a release step: the new version, its checksum from
@@ -66,9 +66,9 @@ BIGGEST_DOWNLOAD = 400_000_000
 
 ORB = REPO / "orb"
 # What goes in the sealed archive, with built.json. main.js says which of them the page may load.
-PAGES = ("main.js", "state.js", "preload.js", "orb.html", "orb.css", "orb.js", "face.js", "noise.js", "alert.html",
+PAGES = ("main.js", "state.js", "tray.js", "preload.js", "orb.html", "orb.css", "orb.js", "face.js", "noise.js", "alert.html",
          "alert.css", "alert.js", "installer.html", "installer.js", "setup.html", "setup.css",
-         "setup.js", "panel.html", "panel.css", "panel.js", "cards.js")
+         "setup.js", "panel.html", "panel.css", "panel.js", "cards.js", "looks.html", "looks.js")
 FOLDER = private_logs.HOME / "orb"
 CERTIFICATE = "Assistant, made on this Mac"
 LOGIN_KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
@@ -192,7 +192,7 @@ def fingerprint(archive: bytes) -> str:
 
 def pages(name: str) -> dict[str, bytes]:
     """Everything that goes in the archive."""
-    out = {f: (ORB / f).read_bytes() for f in PAGES}
+    out = {f: (ORB / f).read_bytes() for f in PAGES} | tray_icon.drawn()      # the menu bar's icon: no page may load it
     out["package.json"] = json.dumps({"name": "assistant-orb", "version": "1.0.0", "main": "main.js"}).encode()
     # "folder" is where the one program the orb may start is (install_steps.py).
     out["built.json"] = json.dumps({"name": name, "home": str(private_logs.HOME), "folder": str(REPO),

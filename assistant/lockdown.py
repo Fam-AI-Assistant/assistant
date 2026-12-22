@@ -48,6 +48,7 @@ class Server:
     outside: bool                             # what it hands back was written outside the house
     acts: str | None = None                   # the kind of action its tools take (web_guard.KINDS), if any
     looks: re.Pattern = NOTHING               # the tools of it that only look, when it also acts
+    always: bool = False                      # what it hands back was written outside, even when it acts
 
 
 # What's built into Claude Code. Anything it adds later stays out until it's read and listed.
@@ -58,7 +59,8 @@ FILES = ("Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "
 GMAIL, CALENDAR = "claude_ai_Gmail", "claude_ai_Google_Calendar"
 SERVERS = {
     "search": Server("web_search", outside=True),
-    "pictures": Server("web_search", outside=True),
+    # pictures.py. It puts them on the screen, and it hands back their titles, which websites wrote.
+    "pictures": Server("web_search", outside=True, acts="screen", always=True),
     "browser": Server("browser", outside=True),
     "spend": Server("paid", outside=False, acts="paid", looks=re.compile(r"check_\w+")),
     "usage": Server("usage", outside=False),

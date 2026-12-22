@@ -24,7 +24,7 @@ import httpx
 import numpy as np
 
 from assistant import (
-    alerts, config, credentials, dash_scores, dashboards, downloads, hooks, household as hh, models, morning_recap, mouth,
+    alerts, config, credentials, dash_scores, dashboards, downloads, hooks, household as hh, looks, models, morning_recap, mouth,
     orb_controls, place_lookup, premium_voice, private_logs, setup, setup_engine as engine, setup_extras, setup_record,
     setup_steps, setup_window as sw, voice_samples, weather_here)
 
@@ -682,6 +682,42 @@ class Recap(Extras):
             for a in ("sam@example.com", "smtp.example.com", "", "", "test-token", "yes"):
                 s.answer(a)
         self.assertEqual((s.step.name, s.question.key), ("morning recap", "morning recap"))
+
+
+class Looks(Extras):
+    def seen(self, on):
+        self.patch(setup_extras.orb_controls, "can_be_seen", return_value=on)
+
+    def test_picked_and_seen_right_away(self):
+        self.seen(True)
+        s = self.session("looks")
+        self.assertEqual(s.question.shown()["keep"], "blue")
+        for said, got in (("Make it purple, please", "violet"), ("turquoise", "teal"), ("green", "green")):
+            self.assertEqual(s.question.heard(said), got)
+        s.answer("green")
+        s.answer("bigger")
+        self.assertEqual((looks.now()["color"], looks.now()["size"]), (140, 125))      # before they say it's right
+        self.assertEqual(s.question.key, "looks.right")
+        s.answer("no")
+        self.assertEqual(s.question.shown()["keep"], "green")
+        s.answer("blue")
+        s.answer("usual")
+        s.answer("yes")
+        self.assertEqual((s.question, looks.now()), (None, looks.USUAL))
+
+    def test_with_no_orb_there_its_just_kept(self):
+        self.seen(False)
+        self.through("looks", "teal", "")
+        self.assertEqual(looks.now()["color"], 175)
+
+    def test_one_of_their_own_from_the_sliders_stays_on_return(self):
+        self.seen(True)
+        looks.save(color=231, size=93)
+        s = self.session("looks")
+        self.assertEqual(s.question.shown()["keep"], "the one it has now")
+        s.answer("")
+        s.answer("")
+        self.assertEqual((s.question, looks.now()["color"], looks.now()["size"]), (None, 231, 93))
 
 
 class ByTheAssistant(unittest.TestCase):

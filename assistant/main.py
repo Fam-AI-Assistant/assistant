@@ -29,7 +29,8 @@
 # phrases are done by the program itself (console.py).
 # Changed 2026-12-22: what's typed in the orb's panels is heard like what's
 # typed on the typing page, and the document that's up is kept ready for the
-# orb to draw.
+# orb to draw. The Mac's line can show pictures there, a few more phrases change
+# how the orb looks, and how many messages nobody has read is left for it.
 """The assistant itself: the voice at the Mac, the typing page, and every loop behind them.
 
 One program, started by macOS when the owner logs in (or by run.sh in a
@@ -87,8 +88,9 @@ from pathlib import Path
 
 from assistant import (
     alerts, backups, canvas, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
-    line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, permissions, private_logs,
-    reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
+    line_quiet, line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, packets, permissions, pictures,
+    private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep,
+    usage_gate, usage_meters, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -98,6 +100,8 @@ TELL_EVERY_S = 5                              # how often finished background wo
 TELL_AFTER_QUIET_S = 8                        # ...and how quiet the line must have been
 READY_EVERY_S = 30                            # opening, compacting and keeping warm
 TIDY_EVERY_S = 6 * 3600
+METERS_EVERY_S = 30                           # how often the plan's meters on the screen are looked at
+METERS_OPEN_S, METERS_SHUT_S = 3 * 60, 10 * 60      # how old they may get, with their panel open and without
 STOP_WAIT_S = 10                              # for the loops to finish their round when it's stopped
 SPOKEN, TYPED = "the Mac, spoken", "the Mac, typed"
 UNHEARD = "I was stopped before I got to the last thing you said. Say it once more."
@@ -126,9 +130,11 @@ async def ask_owner_to_spend(request: dict) -> bool:
 def conversation_tools(line: str) -> dict:
     """A conversation's own tools beyond the desk's, by their name in
     lockdown.SERVERS. The conversation keeps only what its line may have.
-    Pictures wait for a screen that can draw them, and the browser for the
-    phone app."""
-    return {"search": web_search.server(line), "usage": usage_gate.server(line),
+    Pictures show beside the Mac's orb, so only the Mac's line has them until
+    the phone app can draw them; the browser waits for that too."""
+    shown = {"pictures": pictures.server(line, orb_controls.show_pictures, orb_controls.why_no_pictures)} \
+        if line == household.MAC else {}
+    return {**shown, "search": web_search.server(line), "usage": usage_gate.server(line),
             "spend": spend_gate.server(line, ask_owner_to_spend)}
 
 
@@ -247,7 +253,8 @@ class MacLine:
         speaking or typing (time.monotonic): only what was begun after a
         question was asked can be its answer. `about` is what they're replying
         to in one of the orb's panels: "document:" and which showing of it
-        (orb_controls.Paper), or when a line was said."""
+        (orb_controls.Paper), "pictures:" and which of them, or when a line
+        was said."""
         # Blanked before anything keeps it or passes it on: the conversation,
         # the screen, and the model, whose own session record (Claude Code's)
         # this program can't blank afterwards. A password said by itself goes
@@ -263,6 +270,9 @@ class MacLine:
         panel = verb.split(":")[1:] if verb and verb.startswith("panel:") else None
         if panel and not (self.line == household.MAC and orb_controls.may_tell(*panel)):
             verb = panel = None               # there's no panel for it to be about
+        look = bool(verb) and verb.startswith("looks:")
+        if look and not (self.line == household.MAC and orb_controls.can_be_seen()):
+            verb, look = None, False          # nobody could see it change
         if self.waiting_answer and not verb:
             if spoke_from is None or spoke_from >= self._asked_at:
                 self._question.set_result(text)   # before anything waits, so it can't have run out meanwhile
@@ -270,7 +280,7 @@ class MacLine:
                 signals.add_said(False, text)
                 return
             self._drop_question()             # they began talking before it was asked: that's a new turn
-        if panel or verb in console.BUTTONS:  # like the orb's, only Stop ends what's being answered or asked
+        if panel or look or verb in console.BUTTONS:      # like the orb's, only Stop ends what's being answered or asked
             self.last_ask = self.now()
             await self._button(verb, text, device)
             return
@@ -340,6 +350,13 @@ class MacLine:
             if not await asyncio.to_thread(orb_controls.tell_panel, *verb.split(":")[1:]):
                 signals.add_said(True, console.SORRY)
                 self.mouth.say_aside(console.SORRY)
+        elif verb.startswith("looks:"):       # the same
+            try:
+                await asyncio.to_thread(looks.do, verb.partition(":")[2])
+            except (OSError, ValueError, TypeError) as e:
+                log(f"[main] how the orb looks couldn't be changed ({type(e).__name__})")
+                signals.add_said(True, console.SORRY)
+                self.mouth.say_aside(console.SORRY)
         else:
             self.mute(verb == "mute")
             words = "Muted." if verb == "mute" else "I'm back."
@@ -393,6 +410,15 @@ class MacLine:
             return (f"[From the program, not the person: they typed this in the box under a document on the Mac's screen, "
                     f"{screen_text.named(rec)} (id {rec['id'][:8]}){gone}. Read it with read_screen, by that id, before you "
                     "answer about it.]\n\n", "")
+        if about.startswith("pictures:"):
+            key, _, n = about.removeprefix("pictures:").partition(":")
+            up = orb_controls.pictures_kept()
+            if up is None or up["key"] != key:
+                return ("[From the program, not the person: they typed this in the box under some pictures on the Mac's "
+                        "screen that aren't kept there any more.]\n\n", "")
+            one = f", about picture {int(n)} of {len(up['shown'])}" if n.isdecimal() and 0 < int(n) <= len(up["shown"]) else ""
+            return (f"[From the program, not the person: they typed this in the box under the pictures on the Mac's "
+                    f"screen{one}. You can't see them. read_screen, document \"pictures\", has their titles.]\n\n", "")
         said = next((e for e in signals.recent_said(signals.SAID_KEPT) if isinstance(e, dict)
                      and about and _same_time(e.get("ts"), about)), None)
         if said is None:
@@ -788,8 +814,9 @@ async def keep_tidy(stop: asyncio.Event, every_s: float = TIDY_EVERY_S) -> None:
 
 async def keep_jobs_shown(stop: asyncio.Event, every_s: float = JOBS_EVERY_S) -> None:
     """The screen's list of what's being worked on: the names of the jobs the
-    Mac's own line has open. Nobody else's: the Mac is everybody's."""
-    shown = None
+    Mac's own line has open. Nobody else's: the Mac is everybody's. And how
+    many of the Mac's own messages nobody has read, as a number."""
+    shown = unread = None
     while not stop.is_set():
         try:
             now = [{"id": j["id"], "description": job_names.label(j), "status": j["state"]}
@@ -799,6 +826,30 @@ async def keep_jobs_shown(stop: asyncio.Event, every_s: float = JOBS_EVERY_S) ->
                 shown = now
         except Exception as e:
             log(f"[main] the screen's list of jobs wasn't looked at ({type(e).__name__})")
+        try:
+            n = sum(not m.get("read") for m in await asyncio.to_thread(messages.all_of, household.MAC, strict=True))
+            if n != unread and signals.set_unread(n):
+                unread = n
+        except OSError:
+            pass                              # it can't be read just now: the last count stays
+        except Exception as e:
+            log(f"[main] the unread messages weren't counted ({type(e).__name__})")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), every_s)
+
+
+async def keep_meters_shown(stop: asyncio.Event, every_s: float = METERS_EVERY_S) -> None:
+    """Keeps the plan's meters on the screen current, while somebody could see
+    it. Only run when the owner switched showing them on. A reading asks no
+    model anything, so it uses up none of the plan (usage_meters.py)."""
+    shown_at = None
+    while not stop.is_set():
+        try:
+            if orb_controls.can_be_seen():
+                most = METERS_OPEN_S if "usage" in orb_controls.panels_up() else METERS_SHUT_S
+                shown_at = await asyncio.to_thread(usage_meters.keep_shown, most, shown_at)
+        except Exception as e:
+            log(f"[main] the plan's meters weren't looked at for the screen ({type(e).__name__})")
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(stop.wait(), every_s)
 
@@ -843,6 +894,8 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
              "the screen's list of jobs": asyncio.ensure_future(keep_jobs_shown(stop)),
              "the orb's alerts": asyncio.ensure_future(orb_controls.keep_swept(stop)),
              "the Mac's line": asyncio.ensure_future(run_mac(stop, voice, jobs.wake))}
+    if CFG["show_usage"]:
+        tasks["the plan's meters on the screen"] = asyncio.ensure_future(keep_meters_shown(stop))
     for name, runner in loops.items():
         tasks[heartbeat.RUNNERS[name][0]] = asyncio.ensure_future(runner.run())
     for name, task in tasks.items():

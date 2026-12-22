@@ -53,6 +53,12 @@ body {
     inset 0 0 6vw rgb(190 240 255 / 45%);
 }
 
+/* How it looks is the owner's to pick (orb.js sets these two), but for the
+   colors that mean something, and an alert is never see-through. */
+#orb { filter: hue-rotate(var(--turn, 0deg)); }
+#face, #orb { opacity: var(--solid, 1); }
+[data-mood="alert"] #face, [data-mood="alert"] #orb { opacity: 1; }
+[data-mood="alert"] #orb { filter: hue-rotate(150deg) saturate(1.6); }
 [data-mood="thinking"] #orb { filter: hue-rotate(195deg) saturate(1.3); }
 [data-mood="off"] #orb { filter: grayscale(1) brightness(0.6); }
 

@@ -295,6 +295,101 @@ class Panels(Case):
         self.assertEqual((got["do"], got["which"]), ("close", "document"))
         self.assertFalse(orb.tell_panel("explode") or orb.tell_panel("close", "the orb"))
 
+    def test_the_plans_meters_and_the_looks(self):
+        self.orb_up()
+        self.assertTrue(orb.may_tell("show", "looks"))
+        self.says("plan_use.json", five_hour={"utilization": 0.4, "resets_at": None}, at=self.now)
+        self.assertFalse(orb.may_tell("show", "usage"))         # the owner didn't switch showing them on
+        with mock.patch.dict(orb.config.CFG, {"show_usage": True}):
+            self.assertTrue(orb.may_tell("show", "usage"))
+            (signals.folder() / "plan_use.json").unlink()
+            self.assertFalse(orb.may_tell("show", "usage"))
+
+
+class Pictures(Panels):
+    """Found by pictures.py, put up beside the orb."""
+    THEM = [{"id": f"{n}" * 24, "title": f"Tree {n}", "site": "example.com", "width": 80, "height": 60, "at": 5.0} for n in (1, 2)]
+
+    def show(self, drawn=None, key=None, wait_s=1.0):
+        """Shows them, with an orb that says it drew that many."""
+        def orb_draws():
+            wait_for(lambda: self.file("pictures.json"))
+            self.says("pictures_drawn.json", key=key or self.file("pictures.json")["key"], drawn=drawn)
+        t = threading.Thread(target=orb_draws)
+        if drawn is not None:
+            t.start()
+        try:
+            return asyncio.run(orb.show_pictures(self.THEM, "trees", wait_s=wait_s))
+        finally:
+            if drawn is not None:
+                t.join()
+
+    def test_up_only_when_the_orb_says_so(self):
+        self.assertEqual(self.show(2), "up beside the orb")
+        got = self.file("pictures.json")
+        self.assertEqual((got["words"], [p["title"] for p in got["shown"]]), ("trees", ["Tree 1", "Tree 2"]))
+        self.assertEqual(set(got["shown"][0]), {"id", "title", "site", "width", "height"})
+        self.assertTrue((private_logs.HOME / got["folder"]).resolve().is_relative_to(private_logs.HOME.resolve()))
+        self.assertTrue(private_logs.is_private(signals.folder() / "pictures.json"))
+        self.assertIsNotNone(orb.pictures_kept())
+
+    def test_two_asked_for_at_once_go_up_in_turn_and_the_second_says_so(self):
+        def orb_draws(times, last=None):
+            for _ in range(times):
+                wait_for(lambda: self.file("pictures.json") and self.file("pictures.json")["key"] != last)
+                last = self.file("pictures.json")["key"]
+                time.sleep(0.1)               # an orb takes a moment
+                self.says("pictures_drawn.json", key=last, drawn=2)
+
+        async def both():
+            return await asyncio.gather(orb.show_pictures(self.THEM, "cats"), orb.show_pictures(self.THEM, "dogs"))
+        t = threading.Thread(target=orb_draws, args=(2,))
+        t.start()
+        with mock.patch.object(orb, "_putting_up", asyncio.Lock()):
+            cats, dogs = asyncio.run(both())
+        t.join()
+        self.assertEqual(cats, "up beside the orb")
+        self.assertEqual(dogs, "up beside the orb, in place of the ones of \"cats\", which aren't on the screen any more")
+        self.assertEqual(self.file("pictures.json")["words"], "dogs")
+        key = self.file("pictures.json")["key"]
+        self.says("pictures_closed.json", key=key)
+        t = threading.Thread(target=orb_draws, args=(1, key))
+        t.start()
+        self.assertEqual(self.show(), "up beside the orb")       # those were closed already
+        t.join()
+
+    def test_some_of_them(self):
+        self.assertIn("only 1 of them", self.show(1))
+
+    def test_not_drawn_is_never_said_to_be(self):
+        for how in ({}, {"drawn": 0}, {"drawn": True}, {"drawn": "2"}, {"drawn": 2, "key": "another"}):
+            with self.subTest(how), self.assertRaises(TimeoutError):
+                self.show(**how, wait_s=0.15)
+            self.assertIsNone(self.file("pictures.json"))       # nor drawn later, after it was said they aren't there
+            (signals.folder() / "pictures_drawn.json").unlink(missing_ok=True)
+
+    def test_the_last_ones_are_kept_a_day(self):
+        self.orb_up()
+        self.assertFalse(orb.may_tell("show", "pictures"))
+        self.show(2)
+        self.assertTrue(orb.may_tell("show", "pictures"))
+        self.assertIsNone(orb.pictures_kept(time.time() + orb.PICTURES_KEPT_S + 5))
+        for wrong in ({}, {"key": 5}, {"key": "a", "shown": []}, {"key": "a", "shown": "x"}, {"key": "a", "shown": [1], "at": "now"}):
+            self.says("pictures.json", **wrong)
+            self.assertIsNone(orb.pictures_kept(), wrong)
+
+    def test_why_nobody_could_see_them(self):
+        self.assertIn("the orb isn't open", orb.why_no_pictures())
+        self.orb_up(seen=False)
+        self.assertIn("locked", orb.why_no_pictures())
+        self.orb_up()
+        self.assertEqual(orb.why_no_pictures(), "")
+
+    # what Panels checks is checked there
+    for _name in [n for n in vars(Panels) if n.startswith("test_")]:
+        locals()[_name] = None
+    del _name
+
 
 class HearsWhatIsTyped(Case, unittest.IsolatedAsyncioTestCase):
     async def test_and_goes_on_after_trouble(self):

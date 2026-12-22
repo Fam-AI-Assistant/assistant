@@ -25,6 +25,8 @@
 # conversation itself, so a password said aloud isn't kept for the screen.
 # Changed 2026-12-21: a start clears the talk button's own files too, and the
 # screen is told which of its buttons would do anything.
+# Changed 2026-12-22: the plan's meters say when they were read, and how many
+# messages nobody has read is left for the menu bar.
 """The signal bus: small files the Mac's screen watches.
 
 The voice leaves notes and the screen reads them, so either can stop and start
@@ -37,7 +39,11 @@ two the talk button has (click_talk.py) and what the orb's buttons ask for
   thinking_pid    there while the thinking sound plays
   direction.json  {ts, directions} what the reply asked the screen to do
   reply_done.json {ts} a whole reply has been said
-  plan_use.json   {window: {utilization, resets_at}}, only with show_usage on
+  plan_use.json   {window: {utilization, resets_at}, "at"}, only with show_usage
+                  on; "at" is when that was read
+  unread.json     {n} how many of the Mac's Messages nobody has read. The
+                  count only, never a word of one
+  pictures.json   the pictures that are up (orb_controls.py)
   jobs.json       {items: [{id, description, status}]} the background jobs
                   the Mac's own line has open
   said.json       {entries: [{from_assistant, text, ts}]} the last few lines
@@ -142,13 +148,14 @@ def reply_done():
     _put_json("reply_done.json", {"ts": time.time()})
 
 
-def set_plan_use(window: str, utilization, resets_at):
+def set_plan_use(window: str, utilization, resets_at, at: float | None = None):
     """How much of the Claude plan one window has used, 0 to 1, or None if it
-    hasn't said. They come one at a time and the screen draws them together.
-    Only called with show_usage on."""
+    hasn't said. They come one at a time and the screen draws them together,
+    with when they were read. Only called with show_usage on."""
     if window:
         with _lock:
             _plan[window] = {"utilization": utilization, "resets_at": resets_at}
+            _plan["at"] = time.time() if at is None else at
             _put_json("plan_use.json", _plan)
 
 
@@ -156,6 +163,12 @@ def set_jobs(items: list[dict]) -> bool:
     """What's being worked on: a name and a status each, never a result. False
     if it couldn't be left."""
     return _put_json("jobs.json", {"items": [{k: i.get(k) for k in ("id", "description", "status")} for i in items]})
+
+
+def set_unread(n: int) -> bool:
+    """How many messages nobody has read, for the menu bar. False if it
+    couldn't be left."""
+    return _put_json("unread.json", {"n": int(n)})
 
 
 def set_controls(now: dict) -> bool:
@@ -229,7 +242,8 @@ def clear():
     """At the start: nothing from last time is still true. Setup's window may
     be open right through it, so what that says stays."""
     for name in ("waveform.json", "thinking_pid", "direction.json", "reply_done.json", "plan_use.json", "jobs.json",
-                 "said.json", "talk.json", "talk_ready", "ask.json", "controls.json"):
+                 "said.json", "talk.json", "talk_ready", "ask.json", "controls.json", "unread.json", "pictures.json",
+                 "pictures_drawn.json", "pictures_closed.json"):
         try:
             (folder() / name).unlink(missing_ok=True)
         except OSError:

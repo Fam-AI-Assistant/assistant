@@ -4,7 +4,9 @@
 // What the assistant is doing, read from the small files it leaves for a
 // screen (assistant/signals.py), as the few things the orb's page shows, and
 // how far its install is (assistant/install_steps.py), as a card beside it.
-// Also the document that's up and the last of the conversation, for the panels.
+// Also what the panels show (the document that's up, the last of the
+// conversation, pictures, the plan's meters), how many jobs and messages the
+// menu bar counts, and how the orb is set to look (assistant/looks.py).
 // Any of them may be missing, half true or nonsense: then there's simply less
 // to show.
 "use strict";
@@ -220,4 +222,62 @@ function conversation(home, now = Date.now() / 1000) {
   return { lines, doing: controls(state).asking ? "Waiting for your answer" : Object.hasOwn(MOODS, mood) ? MOODS[mood] : "" };
 }
 
-module.exports = { look, card, json, setUp, setupLine, running, paper, conversation, NOTHING };
+const PICTURES_KEY = /^[0-9a-f]{16}$/;
+const PICTURE = /^[0-9a-f]{24}$/;              // one picture's own name (pictures.py)
+const INSIDE = /^[\w-]+(\/[\w-]+)*$/;        // a folder in the assistant's own, and nothing that climbs out of it
+const PICTURES_KEPT_S = 86400;                // orb_controls.py has it too
+const MOST_PICTURES = 12;
+
+// The last pictures the assistant found, closed since or not, or null.
+function pictures(home, now = Date.now() / 1000) {
+  const state = path.join(home, "state");
+  const d = json(path.join(state, "pictures.json"));
+  if (!PICTURES_KEY.test(words(d.key, 100)) || !INSIDE.test(words(d.folder, 200)) || !Number.isFinite(d.at)) return null;
+  if (now - d.at < -60 || now - d.at > PICTURES_KEPT_S) return null;
+  const shown = (Array.isArray(d.shown) ? d.shown : []).filter((p) => p && PICTURE.test(words(p.id, 100))).slice(0, MOST_PICTURES)
+    .map((p) => ({ id: p.id, title: words(p.title, 200), site: words(p.site, 100) }));
+  if (!shown.length) return null;
+  return { key: d.key, words: words(d.words, 200), folder: d.folder, shown,
+    closed: json(path.join(state, "pictures_closed.json")).key === d.key };
+}
+
+const METERS = { five_hour: "Five hours", seven_day: "This week" };
+const METERS_OLD_S = 900;                     // older than this, a reading isn't current (usage_meters.py, STALE_S)
+
+// The plan's meters, or null. They're only left where the owner switched
+// showing them on. One past its reset has started again from nothing.
+function plan(home, now = Date.now() / 1000) {
+  const d = json(path.join(home, "state", "plan_use.json"));
+  const meters = Object.entries(METERS).filter(([k]) => d[k] && Number.isFinite(d[k].utilization)).map(([k, name]) => {
+    const resets = Number.isFinite(d[k].resets_at) ? d[k].resets_at : 0;
+    const over = resets > 0 && resets <= now;
+    return { name, used: over ? 0 : Math.max(0, Math.round(d[k].utilization * 100)), resets: over ? 0 : resets };
+  });
+  if (!meters.length || !Number.isFinite(d.at)) return null;
+  return { meters, at: d.at, old: now - d.at > METERS_OLD_S };
+}
+
+// What the menu bar counts: jobs by how they stand, and messages nobody has
+// read. Null while the assistant isn't running, when the files are old.
+function counts(home, now = Date.now() / 1000) {
+  if (!running(home, now)) return null;
+  const state = path.join(home, "state");
+  const { items } = json(path.join(state, "jobs.json"));
+  const { n } = json(path.join(state, "unread.json"));
+  const of = (status) => (Array.isArray(items) ? items : []).filter((j) => j && j.status === status).length;
+  return { working: of("running"), waiting: of("waiting"), paused: of("paused"), unread: Number.isInteger(n) && n > 0 ? n : 0 };
+}
+
+const USUAL = { color: 214, size: 100, clear: 0, speed: 100 };                      // looks.py says what each is
+const LIMITS = { color: [90, 320], size: [80, 160], clear: [0, 70], speed: [25, 250] };
+
+// Any of it, made to fit; what isn't a number is as usual.
+function fit(looks) {
+  return Object.fromEntries(Object.entries(LIMITS).map(([part, [low, high]]) =>
+    [part, Number.isFinite(looks[part]) ? Math.round(Math.max(low, Math.min(high, looks[part]))) : USUAL[part]]));
+}
+
+const looks = (home) => fit(json(path.join(home, "orb", "looks.json")));
+
+module.exports = { look, card, json, setUp, setupLine, running, paper, conversation, pictures, plan, counts, looks, fit, LIMITS, USUAL,
+  NOTHING };

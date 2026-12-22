@@ -75,6 +75,14 @@ def read_screen(line: str | None, given: dict, took_in=None) -> str:
         if said and took_in:
             took_in("something said earlier")
         return said or "The conversation isn't kept for a screen here."
+    if str(given.get("document") or "").strip().lower() == "pictures":
+        said = screen_text.pictures(line)
+        if said and took_in:
+            took_in("titles of pictures")
+        return said or "This line's screen shows no pictures."
+    if str(given.get("document") or "").strip().lower() in ("plan", "looks"):
+        said = {"plan": screen_text.plan, "looks": screen_text.how_it_looks}[str(given["document"]).strip().lower()](line)
+        return said or "That isn't shown here."
     rec, sent = _which(line, given)
     if rec is None and not given.get("document") and screen_text.setup(line):
         return screen_text.setup(line)
@@ -240,8 +248,9 @@ def servers(line: str | None, turn, took_in=None, *, job: bool = False) -> dict:
           "the cards' figures right now. Call it before saying anything about what's on the screen.", {
               "type": "object", "properties": {
                   "document": {"type": "string", "description":
-                               "A saved document's id, setup for what setup's window is asking, or conversation for the "
-                               "last lines said, as the panel shows them; leave out for what's up"},
+                               "A saved document's id, or one of: setup, what setup's window is asking; conversation, the last "
+                               "lines said; pictures, the titles of the last pictures; plan, the plan's meters; looks, how "
+                               "the orb is set to look. Leave it out for the document that's up"},
                   "part": {"type": "string", "description": "One part, by its number or title"}}})
     async def read_tool(given):
         return _reply(await asyncio.to_thread(read_screen, line, given or {}, took_in))

@@ -17,7 +17,7 @@ const list = document.getElementById("jobs");
 const buttons = { stop: document.getElementById("stop"), replay: document.getElementById("replay"),
   mute: document.getElementById("mute") };
 
-let seen = { mood: "idle", words: "", wave: null, jobs: [] };
+let seen = { mood: "idle", words: "", wave: null, jobs: [], looks: { color: 214, clear: 0, speed: 100 } };
 let face = null;
 let waiting = 0;                              // the timer or frame that draws next
 let framed = false;                           // which of the two it is
@@ -39,11 +39,11 @@ function stop() {
 function draw(ms) {
   waiting = 0;
   if (!face || document.hidden || seen.mood === "rest") return;
-  const settled = face.draw(ms, seen.mood, seen.wave);
+  const settled = face.draw(ms, seen.mood, seen.wave, seen.looks);
   here.classList.add("drawn");
   const still = settled && (seen.mood === "idle" || seen.mood === "off");
   framed = false;
-  const wait = still ? SLOW_MS : settled && seen.mood === "alert" ? ALERT_MS : QUICK_MS;
+  const wait = still ? SLOW_MS / Math.max(1, seen.looks.speed / 100) : settled && seen.mood === "alert" ? ALERT_MS : QUICK_MS;
   waiting = setTimeout(() => { framed = true; waiting = requestAnimationFrame(draw); }, wait);
 }
 
@@ -57,6 +57,8 @@ function show(now) {
   const changed = now.mood !== seen.mood;
   seen = now;
   here.dataset.mood = now.mood;
+  here.style.setProperty("--solid", String(1 - now.looks.clear / 100));
+  here.style.setProperty("--turn", `${now.looks.color - 214}deg`);      // for the plain circle; the face turns its own
   if (now.mood === "rest") return;            // whatever was there last stays, unseen
   words.textContent = now.words;
   words.hidden = !now.words;

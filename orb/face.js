@@ -4,7 +4,9 @@
 // The orb's face: a glass ball with a net of light in it, a bright star at its
 // heart, and rings going round it. Its color says what it's doing, and while
 // it speaks the star, the net and the outside ring move with the voice. The
-// drawing is our own, on the noise in noise.js.
+// drawing is our own, on the noise in noise.js. The owner can turn its color
+// and change its speed (looks.py), but thinking is amber and an alert is red
+// whatever they pick.
 //
 // Sizes are in halves of the picture: 1 is from the middle to the edge.
 "use strict";
@@ -24,6 +26,20 @@ const LOOKS = {
   alert: { color: [1.0, 0.17, 0.20], spin: 0.55, stir: 0.06, core: 1.1, rings: 1.3, dots: 0.30 },
   off: { color: [0.42, 0.47, 0.54], spin: 0.0, stir: 0.0, core: 0.12, rings: 0.4, dots: 0.22 },
 };
+
+const PLAIN = ["idle", "listening", "speaking"];      // the ones that take the color that was picked
+const BLUE = 214;                             // where idle's own color is on the wheel: the usual one (state.js, USUAL)
+
+// A color turned round the wheel, as bright and as strong as it was.
+function hued([r, g, b], by) {
+  const top = Math.max(r, g, b);
+  const least = Math.min(r, g, b);
+  const wide = top - least;
+  if (!by || !wide) return [r, g, b];
+  const at = top === r ? (g - b) / wide : top === g ? 2 + (b - r) / wide : 4 + (r - g) / wide;
+  const h = (((at + by / 60) % 6) + 6) % 6;
+  return [5, 3, 1].map((n) => { const k = (n + h) % 6; return top - wide * Math.max(0, Math.min(k, 4 - k, 1)); });
+}
 
 // How each ring is tilted and how it goes round. The solid ones keep close to
 // the glass; the dotted ones are outside, and the last carries the voice.
@@ -271,8 +287,9 @@ class Face {
   }
 
   // A step toward how it should look. True once it's there.
-  glide(mood, wave, seconds) {
-    const to = LOOKS[mood] || LOOKS.idle;
+  glide(mood, wave, seconds, color) {
+    const is = Object.hasOwn(LOOKS, mood) ? mood : "idle";
+    const to = PLAIN.includes(is) ? { ...LOOKS[is], color: hued(LOOKS[is].color, color - BLUE) } : LOOKS[is];
     const step = 1 - Math.exp(-seconds * 5);
     let left = 0;
     const near = (from, want) => { left = Math.max(left, Math.abs(want - from)); return from + (want - from) * step; };
@@ -287,13 +304,13 @@ class Face {
 
   // Draws it as it is at `ms`. True if it has settled, so nothing is lost by
   // drawing the next one later.
-  draw(ms, mood, wave) {
+  draw(ms, mood, wave, { color: picked = BLUE, speed = 100 } = {}) {
     const gl = this.gl;
     const seconds = this.last ? Math.min(0.25, Math.max(0, (ms - this.last) / 1000)) : 0;
     this.last = ms;
-    const settled = this.glide(mood, wave, seconds);
+    const settled = this.glide(mood, wave, seconds, picked);
     const { color, spin, stir, core, rings, dots } = this.now;
-    const pace = this.calm ? 0.15 : 1;
+    const pace = (this.calm ? 0.15 * Math.min(1, speed / 100) : speed / 100);
     const loud = this.loud * (this.calm ? 0.3 : 1);
     this.spun += seconds * spin * pace;
     this.time = (this.time + seconds * (0.15 + spin * 0.5) * pace) % AGAIN;

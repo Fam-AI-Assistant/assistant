@@ -83,11 +83,43 @@ class Meters(Case):
 
     def test_on_the_macs_screen_only_when_switched_on(self):
         with mock.patch.object(signals, "set_plan_use") as shown:
-            meters._show(meters.parse(RAW, NOW))
+            meters.show(meters.parse(RAW, NOW))
             shown.assert_not_called()
             with mock.patch.dict(config.CFG, {"show_usage": True}):
-                meters._show(meters.parse(RAW, NOW))
+                meters.show(meters.parse(RAW, NOW))
             self.assertEqual(shown.call_args_list[0].args[:2], ("five_hour", 0.415))
+            self.assertEqual(shown.call_args_list[0].args[3], NOW)          # and when it was read
+
+    def test_kept_current_for_the_screen(self):
+        asked, now = [], time.time()
+
+        async def ask():
+            asked.append(1)
+            return RAW
+        with mock.patch.object(meters, "_ask", ask), mock.patch.object(meters, "show") as shown:
+            at = meters.keep_shown(180, None, now)
+            self.assertEqual(len(asked), 1)
+            shown.assert_called()
+            shown.reset_mock()
+            self.assertEqual(meters.keep_shown(180, at, now + 60), at)       # new enough, and already there
+            shown.assert_not_called()
+            self.assertEqual(meters.keep_shown(180, None, now + 60), at)     # the program started again: shown, not read
+            self.assertEqual((len(asked), shown.call_count), (1, 1))
+            with mock.patch.object(meters.time, "time", return_value=now + 400):
+                meters.keep_shown(180, at)
+            self.assertEqual(len(asked), 2)
+
+    def test_one_that_cant_be_read_isnt_asked_for_every_half_minute(self):
+        asked, now = [], time.time()
+
+        async def broken():
+            asked.append(1)
+            raise ConnectionError
+        with mock.patch.object(meters, "_ask", broken), mock.patch.object(meters, "show") as shown:
+            for s in range(0, 300, 30):
+                self.assertIsNone(meters.keep_shown(180, None, now + s))
+        self.assertEqual(len(asked), 1)
+        shown.assert_not_called()
 
 
 class Gate(Case):

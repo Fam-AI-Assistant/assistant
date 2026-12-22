@@ -18,6 +18,14 @@ so either can stop without the other (signals.py has the rest of them).
                       "about", "began", "ts"}. Whoever removes one has it: the
                       assistant to act on it, or the orb to say it wasn't sent.
                       An old one is the orb's
+  state/pictures.json the pictures that are up: {"key", "words", "at", "shown":
+                      [{"id", "title", "site", "width", "height"}], "folder"}.
+                      The folder is where they're kept, inside the
+                      assistant's own; the orb shows only these from it
+  state/pictures_drawn.json {"key", "drawn"}: how many of them the orb has on
+                      the screen
+  state/pictures_closed.json {"key"}: somebody closed them there. They can be
+                      brought back until they're a day old
   state/panel.json    {"id", "do", "which", "ts"}: something about a panel said
                       out loud (console.py), for the orb to do
   orb/window/beat.json {"at", "pid", "seen", "panels"}: the orb is up, whether
@@ -53,7 +61,7 @@ import secrets
 import sys
 import time
 
-from assistant import canvas, household, json_state, messages, private_logs, secret_shapes, signals
+from assistant import canvas, config, household, json_state, messages, private_logs, secret_shapes, signals
 from assistant.vlog import log
 
 ASKS = ("stop", "replay", "mute", "unmute")
@@ -65,11 +73,13 @@ SWEEP_EVERY_S = 2
 KEPT_S = 24 * 3600                            # an alert nobody closed leaves the orb; it's still in Messages
 MOST = 20
 TITLE_MAX, TEXT_MAX = 100, 600
-PANELS = ("document", "conversation")
+PANELS = ("document", "conversation", "pictures", "usage", "looks")      # usage: the plan's meters
 PANEL_DOES = ("show", "close", "bigger", "smaller", "move", "back")
 PANELS_EVERY_S = 0.5
 CARDS_EVERY_S = 30                            # how often the figures on a document that's up are looked at again
 DOCUMENT_KEPT_S = 24 * 3600                   # nobody closed it, and it leaves the screen; it's still saved
+PICTURES_KEPT_S = 24 * 3600                   # the same for pictures (state.js has it too)
+PICTURES_WAIT_S = 15                          # for the orb to say they're on the screen: its first panel can be slow to open
 TYPED_MOST, ABOUT_MOST = 4000, 120
 TYPED_KEPT_S = 24 * 3600                      # one no orb came back for
 _TYPED = re.compile(r"[0-9a-z]{1,64}")
@@ -194,9 +204,10 @@ def panels_up() -> list[str]:
 
 
 def may_tell(do: str, which: str = "") -> bool:
-    """Whether the orb would do this just now."""
+    """Whether the orb would do this just now, and has something to show."""
     if do == "show":
-        return can_be_seen()
+        return can_be_seen() and (which != "pictures" or pictures_kept() is not None) and (
+            which != "usage" or bool(config.CFG["show_usage"]) and (signals.folder() / "plan_use.json").exists())
     there = panels_up()
     return which in there if which else bool(there)
 
@@ -335,6 +346,62 @@ async def keep_paper(stop: asyncio.Event, every_s: float = PANELS_EVERY_S) -> No
                 log(f"[orb] the document that's up couldn't be laid out for the orb ({trouble})")
         with contextlib.suppress(asyncio.TimeoutError):
             await asyncio.wait_for(stop.wait(), every_s)
+
+
+# ---- pictures (pictures.py finds them) ----------------------------------------------------------------
+
+def _pictures(name: str = "pictures") -> dict:
+    got = json_state.read(signals.folder() / f"{name}.json", None)
+    return got if isinstance(got, dict) else {}
+
+
+def pictures_kept(now: float | None = None) -> dict | None:
+    """The last pictures that were put up, closed since or not, for a day."""
+    got, now = _pictures(), time.time() if now is None else now
+    shown = got.get("shown")
+    return got if isinstance(got.get("key"), str) and isinstance(shown, list) and shown \
+        and -60 <= now - _number(got.get("at")) <= PICTURES_KEPT_S else None
+
+
+def why_no_pictures() -> str:
+    """Why nobody at the Mac could see pictures just now, or ""."""
+    if can_be_seen():
+        return ""
+    return "the Mac's screen is locked or somebody else is using it" if up() else \
+        "the orb isn't open on the Mac, and that's where they show"
+
+
+_putting_up = asyncio.Lock()                  # two asked for in one breath go up one after the other
+
+
+async def show_pictures(them: list[dict], words: str, line: str = household.MAC, wait_s: float = PICTURES_WAIT_S) -> str:
+    """Puts these up beside the orb, in place of the last ones, and says where
+    they are once the orb says it drew them, and which ones went if any were
+    still up. Raises if it doesn't."""
+    async with _putting_up:
+        was = pictures_kept()
+        there = was is not None and _pictures("pictures_drawn").get("key") == was["key"] != _pictures("pictures_closed").get("key")
+        where = await _put_up(them, words, line, wait_s)
+    return f"{where}, in place of the ones of \"{was.get('words')}\", which aren't on the screen any more" if there else where
+
+
+async def _put_up(them: list[dict], words: str, line: str, wait_s: float) -> str:
+    from assistant import pictures            # here: the watch for dead lines needs none of what it brings
+    key = secrets.token_hex(8)
+    file = private_logs.owner_only(signals.folder()) / "pictures.json"
+    json_state.write(file, {"key": key, "words": words, "at": time.time(),
+                            "folder": str(pictures.folder(line).relative_to(private_logs.HOME)),
+                            "shown": [{k: p[k] for k in ("id", "title", "site", "width", "height")} for p in them]})
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        drawn = _pictures("pictures_drawn")
+        n = drawn.get("drawn")
+        if drawn.get("key") == key and type(n) is int and n > 0:
+            return "up beside the orb" if n >= len(them) else f"found, but only {n} of them came up beside the orb"
+        await asyncio.sleep(0.05)
+    if _pictures().get("key") == key:         # not drawn late, after it's been said they aren't there
+        file.unlink(missing_ok=True)
+    raise TimeoutError("the orb didn't say they were drawn")
 
 
 # ---- alerts on the orb --------------------------------------------------------------------------------

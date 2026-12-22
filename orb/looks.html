@@ -1,0 +1,37 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Project Maintainers
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<!-- How the orb looks: a slider for each thing that can be changed. The orb
+     beside it changes as they move, and it's kept when they're let go. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Assistant</title>
+<link rel="stylesheet" href="panel.css">
+<script src="looks.js" defer></script>
+</head>
+<body>
+<header data-hold="move">
+<h1>How the orb looks</h1>
+<button type="button" data-do="close">Close</button>
+</header>
+<main>
+<label class="look">Color <output id="color-is"></output>
+<input id="color" type="range" min="90" max="320" data-look="color"></label>
+<label class="look">Size <output id="size-is"></output>
+<input id="size" type="range" min="80" max="160" data-look="size"></label>
+<label class="look">See-through <output id="clear-is"></output>
+<input id="clear" type="range" min="0" max="70" data-look="clear"></label>
+<label class="look">Speed <output id="speed-is"></output>
+<input id="speed" type="range" min="25" max="250" data-look="speed"></label>
+<p id="trouble" role="status" hidden></p>
+<p><small>Amber always means it's thinking, and red is always an alert, so those two can't be picked. An alert is never see-through.</small></p>
+</main>
+<footer>
+<button id="back" type="button" data-do="back" disabled>Put it back</button>
+<button id="usual" type="button" data-do="usual" disabled>The usual look</button>
+</footer>
+</body>
+</html>

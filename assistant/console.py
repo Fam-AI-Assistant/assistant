@@ -18,7 +18,13 @@ page, an email or a job's report can set it off:
   show the conversation, hide the conversation, close that, make that bigger
   or smaller, move that to the other screen, put that back beside the orb
                           the orb's panels, at the Mac, while one's there. With
-                          none, it's for the conversation like anything else
+                          none, it's for the conversation like anything else.
+                          "The pictures", "the plan meters" and "the looks" are
+                          panels too, when there's something to show in them
+  make the orb green, make the orb bigger or smaller, more or less see-through,
+  faster or slower, put the orb back to normal, change how you look
+                          how the orb looks (looks.py), at the Mac, while it's
+                          there to be seen. The last opens sliders for it
 
 A model or an effort chosen this way lasts for the day's conversation, never
 longer, and changes no setting: a new day, someone else's line or a restart is
@@ -38,7 +44,7 @@ import asyncio
 import re
 import time
 
-from assistant import config, household, usage_gate, usage_log, usage_meters
+from assistant import config, household, looks, usage_gate, usage_log, usage_meters
 from assistant.vlog import log
 
 EFFORTS = tuple(e for e in config.CHOICES["effort"] if e)
@@ -55,16 +61,30 @@ _PHRASES = {verb: re.compile(p) for verb, p in {
     "replay": r"(?:say|repeat|replay) that again|(?:repeat|replay) that",
     "stop": r"stop talking",
 }.items()}
-_THAT = r"(?P<which>that|this|the (?:document|conversation|chat|panel))"
+_NAMED = {"the conversation": "conversation", "the chat": "conversation", "the pictures": "pictures",
+          "the plan meters": "usage", "the usage meters": "usage", "the looks": "looks"}
+_WHICH = {**_NAMED, "the document": "document"}
+_THAT = rf"(?P<which>that|this|the panel|{'|'.join(_WHICH)})"
 _PANELS = {do: re.compile(p) for do, p in {
-    "show": r"(?:show|open|bring up|pull up)(?: me)? (?P<which>the (?:conversation|chat))",
+    "show": rf"(?:show|open|bring up|pull up)(?: me)? (?P<which>{'|'.join(_NAMED)})",
     "close": rf"(?:close|hide|put away) {_THAT}|(?:put|take) (?P<that>that|this) (?:away|down)",
     "bigger": rf"make {_THAT} (?:bigger|larger)",
     "smaller": rf"make {_THAT} smaller",
     "move": rf"(?:move|put) {_THAT} (?:to|on|onto) the other screen",
     "back": rf"put {_THAT} back(?: (?:beside|by|next to) the orb)?",
 }.items()}
-_WHICH = {"the document": "document", "the conversation": "conversation", "the chat": "conversation"}
+_ORB = r"(?:the orb|yourself)"
+_LOOKS = {do: re.compile(p) for do, p in {
+    "color": rf"(?:make|turn|change) {_ORB} (?:to )?(?P<color>{'|'.join((*looks.COLORS, *looks.ALSO))})",
+    "size:up": rf"make {_ORB} (?:bigger|larger)",
+    "size:down": rf"make {_ORB} smaller",
+    "clear:up": rf"make {_ORB} more (?:see through|transparent)",
+    "clear:down": rf"make {_ORB} (?:less (?:see through|transparent)|more solid)",
+    "speed:up": rf"make {_ORB} (?:(?:move|go|spin) )?faster|speed the orb up",
+    "speed:down": rf"make {_ORB} (?:(?:move|go|spin) )?slower|slow the orb down",
+    "usual": rf"(?:put|change) {_ORB} back to (?:normal|the usual(?: look)?)|make {_ORB} (?:look )?normal(?: again)?",
+}.items()}
+_OPEN_LOOKS = re.compile(r"(?:change|show me|let me change) how (?:you look|the orb looks)")
 _EFFORT = re.compile(rf"set (?:the |your )?effort to ({'|'.join(EFFORTS)}|normal)")
 BUTTONS = ("mute", "unmute", "replay", "stop")    # done by the line itself, as the orb's buttons are
 # Cut off partway, these are dropped. The rest take a moment and are finished first: half
@@ -87,7 +107,8 @@ def match(text: str, name: str = "") -> str | None:
     """Which command this is, or None. Only the phrase by itself counts, with
     at most a hey, a please or the assistant's name around it. "effort:high"
     is a level, "effort:" is back to normal; "panel:close:document" is one of
-    the orb's panels, "panel:close:" the last one used."""
+    the orb's panels, "panel:close:" the last one used; "looks:size:up" is how
+    the orb looks (looks.do)."""
     whole, called = _plain(text), _plain(name)
     around = "hey|okay|ok|please|now" + (f"|{re.escape(called)}" if called else "")
     begun = re.sub(rf"^(?:(?:{around}) )+", "", whole)
@@ -98,6 +119,11 @@ def match(text: str, name: str = "") -> str | None:
         for do, phrase in _PANELS.items():
             if m := phrase.fullmatch(said):
                 return f"panel:{do}:{_WHICH.get(m['which'], '')}"
+        for do, phrase in _LOOKS.items():
+            if m := phrase.fullmatch(said):
+                return f"looks:color:{m['color']}" if do == "color" else f"looks:{do}"
+        if _OPEN_LOOKS.fullmatch(said):
+            return "panel:show:looks"
         if level := _EFFORT.fullmatch(said):
             return f"effort:{'' if level[1] == 'normal' else level[1]}"
     return None
@@ -118,7 +144,10 @@ def about(line: str | None) -> str:
             + (", \"go deep\" (the model for harder work), \"set effort to high\" (or low, medium, max, normal)" if more
                else "")
             + (", and for the panels beside the orb \"show the conversation\", \"close that\", \"make that bigger\" (or "
-               "smaller), \"move that to the other screen\", \"put that back beside the orb\"" if line == household.MAC
+               "smaller), \"move that to the other screen\", \"put that back beside the orb\", \"show the pictures\" (the last "
+               "ones), and for how the orb looks \"make the orb green\" (or another color, bigger, smaller, more "
+               "see-through, faster, slower), \"put the orb back to normal\", \"change how you look\" (sliders for it)"
+               if line == household.MAC
                else "") + ". You can't do any of them yourself: if they ask for one another way, tell them the phrase, "
             "and never say it's done."
             + (" Taking a document off the screen is the exception: take_down does that."

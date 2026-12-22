@@ -101,7 +101,9 @@ asks. Without it, a phishing link is one request away.
 (`web_search.py`, `pictures.py`). Some words aren't searched, the search's
 own filter is at its strictest, adult sites are dropped, and each picture is
 checked by Google before it's shown (the `picture_check` setting; with no
-picture key, no pictures). Searches at the Mac are written down for you.
+picture key, no pictures). The assistant fetches each one, makes a new file of
+it, and gives the orb only those: the orb itself never goes to a website for
+one. Searches at the Mac are written down for you.
 Without it, whatever comes back is shown to whoever's in the room.
 
 **Anything that costs money asks you first** (`spend_gate.py`). Brave's free

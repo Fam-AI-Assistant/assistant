@@ -20,7 +20,10 @@
 //
 // A panel's page (panel.html): it says which button was clicked, that it's
 // being moved or sized, what was typed and when that was begun, what's in the
-// box so far, and which document is drawn.
+// box so far, and which document, or how many of which pictures, are drawn.
+//
+// The page for how the orb looks (looks.html): it says which slider is where,
+// and which button was clicked.
 //
 // main.js looks at where the pointer really is, so nothing here can say. In
 // setup's window and the panels, which a keyboard works too, it looks at
@@ -215,21 +218,49 @@ function theSetup() {
 
 // ---- a panel's page ---------------------------------------------------------------------------
 
+// A panel is moved by its top, and sized by its corner if it has one.
+function heldByTheEdge() {
+  let held = null;                            // {id, what} while it's being moved or sized
+  const end = () => {
+    if (held) ipcRenderer.send("panel-hold", held.what, "end");
+    held = null;
+  };
+  hear(window, "pointerdown", (e) => {
+    const b = button(e, "hold");
+    if (!b || e.button !== 0 || button(e, "do")) return;
+    end();
+    held = { id: e.pointerId, what: b.dataset.hold };
+    b.setPointerCapture(e.pointerId);
+    ipcRenderer.send("panel-hold", held.what, "hold");
+  });
+  hear(window, "pointermove", (e) => {
+    if (!held || e.pointerId !== held.id) return;
+    if (e.buttons & 1) ipcRenderer.send("panel-hold", held.what, "on");
+    else end();
+  });
+  hear(window, "pointerup", end);
+  hear(window, "pointercancel", end);
+}
+
+// How many of the pictures on the page can really be seen: one that couldn't
+// be fetched or isn't a picture doesn't count.
+async function picturesDrawn() {
+  const them = [...document.querySelectorAll("#what img")];
+  const went = await Promise.all(them.map((img) => img.decode().then(() => true, () => false)));
+  return went.filter(Boolean).length;
+}
+
 function thePanel() {
   const box = () => document.getElementById("field");      // looked for each time: this runs before there's a page
   let began = 0;                              // when what's in the box was begun: a question asked since isn't answered by it
-  let held = null;                            // {id, what} while it's being moved or sized
   let waiting = false;                        // for how the last words went
   const send = () => {
     const field = box();
     if (waiting || document.getElementById("send").disabled || !field.value.trim()) return;
     ipcRenderer.send("panel-send", field.value, field.dataset.about || "", began / 1000);
   };
-  const end = () => {
-    if (held) ipcRenderer.send("panel-hold", held.what, "end");
-    held = null;
-  };
-  const seen = (now) => ipcRenderer.send("panel-drawn", now.key, now.go);
+  const seen = (now, n) => ipcRenderer.send("panel-drawn", now.key, now.go, n);
+  const once = (then) => requestAnimationFrame(() => requestAnimationFrame(then));      // the second comes once the first is drawn
   let afresh = false;                         // everything in the box is about to be typed over
   const draft = () => ipcRenderer.send("panel-draft", box().value, box().dataset.about || "", began / 1000);
   hear(window, "beforeinput", () => { afresh = box().selectionStart === 0 && box().selectionEnd === box().value.length; });
@@ -250,26 +281,13 @@ function thePanel() {
     else ipcRenderer.send("panel-do", b.dataset.do,
       b.dataset.do === "copy" ? String(getSelection()) || document.getElementById("what").innerText : "");
   });
-  hear(window, "pointerdown", (e) => {
-    const b = button(e, "hold");
-    if (!b || e.button !== 0 || button(e, "do")) return;
-    end();
-    held = { id: e.pointerId, what: b.dataset.hold };
-    b.setPointerCapture(e.pointerId);
-    ipcRenderer.send("panel-hold", held.what, "hold");
-  });
-  hear(window, "pointermove", (e) => {
-    if (!held || e.pointerId !== held.id) return;
-    if (e.buttons & 1) ipcRenderer.send("panel-hold", held.what, "on");
-    else end();
-  });
-  hear(window, "pointerup", end);
-  hear(window, "pointercancel", end);
+  heldByTheEdge();
   contextBridge.exposeInMainWorld("assistant", {
     hear: (show, went, back) => {
       ipcRenderer.on("panel", (_e, now) => {
         show(now);                            // one it can't draw stops here, and isn't said to be
-        if (now.key) requestAnimationFrame(() => requestAnimationFrame(() => seen(now)));
+        if (now.which === "pictures") picturesDrawn().then((n) => once(() => seen(now, n)));
+        else if (now.key) once(() => seen(now));
       });
       ipcRenderer.on("panel-went", (_e, how) => {
         waiting = how === "sending";
@@ -286,7 +304,37 @@ function thePanel() {
   });
 }
 
+// ---- the page for how the orb looks ---------------------------------------------------------------
+
+function theLooks() {
+  let moving = null;                          // the slider that's being moved
+  const send = (slider, done) => ipcRenderer.send("looks-set", slider.dataset.look, Number(slider.value), done);
+  const end = () => {
+    const it = moving;
+    moving = null;                            // first, so what comes back is shown
+    if (it) send(it, true);
+  };
+  hear(window, "input", (e) => {
+    const slider = button(e, "look");
+    if (!slider) return;
+    if (moving && moving !== slider) end();
+    moving = slider;
+    send(slider, false);
+  });
+  // Any of these is the end of it: let go where it began, a slider says nothing.
+  for (const over of ["change", "pointerup", "pointercancel"]) hear(window, over, end);
+  hear(window, "click", (e) => {
+    const b = button(e, "do");
+    if (b && !b.disabled) ipcRenderer.send("panel-do", b.dataset.do, "");
+  });
+  heldByTheEdge();
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show) => { ipcRenderer.on("panel", (_e, now) => { if (!moving) show(now); }); },
+  });
+}
+
 if (location.pathname === "/alert.html") theAlerts();
+else if (location.pathname === "/looks.html") theLooks();
 else if (location.pathname === "/panel.html") thePanel();
 else if (location.pathname === "/setup.html") theSetup();
 else if (location.pathname === "/installer.html") theInstall();

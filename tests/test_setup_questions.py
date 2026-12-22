@@ -455,7 +455,7 @@ class HowItTalks(Flow):
                 q = s.question
                 seen.setdefault(s.step.name, set()).add(q.say_it)
                 s.answer("" if q.kind == engine.HIDDEN else next(answers))
-        self.assertEqual({step for step, said in seen.items() if True in said}, {"name", "personality", "voice"})
+        self.assertEqual({step for step, said in seen.items() if True in said}, {"name", "personality", "voice", "looks"})
 
 
 class ASample(unittest.TestCase):
