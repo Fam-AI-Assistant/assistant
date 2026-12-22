@@ -268,7 +268,7 @@ class Searching(Web):
             self.assertEqual(len(self.sent), 1)
             rid = spend_gate.ask("more searches", 0.005, web_search.SERVICE, OWNER)["id"]
             self.assertEqual(web_search.search("trees", OWNER).broken, web_search.SPENT)
-            spend_gate.heard(OWNER, "yes", rid)
+            spend_gate.answered(OWNER, rid, "yes")
             self.assertEqual(web_search.search("trees", "mac").broken, web_search.SPENT)
             self.assertFalse(web_search.search("trees", OWNER).broken)
             self.assertEqual(web_search.search("trees", OWNER).broken, web_search.SPENT)
@@ -279,7 +279,7 @@ class Searching(Web):
         self.assertEqual(web_search.search("trees", OWNER).broken, web_search.SPENT)
         self.assertEqual(self.sent, [])
         rid = spend_gate.ask("more", 0.01, web_search.SERVICE, OWNER, 2)["id"]
-        spend_gate.heard(OWNER, "yes", rid)
+        spend_gate.answered(OWNER, rid, "yes")
         self.assertFalse(web_search.search("trees", OWNER).broken)            # a damaged count doesn't waste the yes
         self.assertEqual(spend_gate.get(rid)["used"], 1)
         with mock.patch.object(web_search.time, "strftime", return_value="2099-01"):
@@ -288,7 +288,7 @@ class Searching(Web):
     def test_a_count_that_cant_be_kept_pays_for_nothing(self):
         json_state.write(private_logs.HOME / "web" / "searches.json", {"month": time.strftime("%Y-%m"), "count": 5000})
         rid = spend_gate.ask("more", 0.01, web_search.SERVICE, OWNER, 2)["id"]
-        spend_gate.heard(OWNER, "yes", rid)
+        spend_gate.answered(OWNER, rid, "yes")
         with mock.patch.object(web_search.json_state, "write", side_effect=OSError):
             self.assertTrue(web_search.search("trees", OWNER).broken)
         self.assertEqual((spend_gate.get(rid)["used"], self.sent), (0, []))
@@ -296,7 +296,7 @@ class Searching(Web):
     def test_a_yes_with_nothing_left_doesnt_hide_the_next_one(self):
         json_state.write(private_logs.HOME / "web" / "searches.json", {"month": time.strftime("%Y-%m"), "count": 5000})
         for uses in (10, 1):                      # the first runs out of money long before it runs out of uses
-            spend_gate.heard(OWNER, "yes", spend_gate.ask("more", 0.01, web_search.SERVICE, OWNER, uses)["id"])
+            spend_gate.answered(OWNER, spend_gate.ask("more", 0.01, web_search.SERVICE, OWNER, uses)["id"], "yes")
         self.assertEqual([bool(web_search.search("trees", OWNER).broken) for _ in range(4)], [False, False, False, True])
 
     def test_a_new_month(self):

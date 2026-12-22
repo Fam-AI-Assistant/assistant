@@ -553,15 +553,20 @@ class Tools(ScreenCase):
         given = copy.deepcopy(LIST)
         self.assertEqual(screen_tools.show_document(OWNER, self.turn(""), given), screen_tools.NOBODY_ASKED)
         said = screen_tools.show_document(OWNER, self.turn(outside="a web search"), given)
-        self.assertIn("sent to their screen", said)
-        self.assertIn("not that they're looking at it", said)
+        self.assertIn("can't show documents yet", said)           # a phone's: it says so rather than "on its way"
+        with mock.patch.object(lockdown, "refused", return_value=""):
+            at_mac = screen_tools.show_document("mac", self.turn(), given)
+        self.assertIn("sent to their screen", at_mac)
+        self.assertIn("not that they're looking at it", at_mac)
         rec, sent = canvas.on_screen(OWNER)
         self.assertEqual((rec["outside"], sent["version"]), ("a web search", 1))
         self.assertIn("Not saved: there's no video", screen_tools.show_document(
             OWNER, self.turn(), {"title": "x", "blocks": [{"type": "video"}]}))
         canvas.take_down(OWNER)
         self.assertIsNone(canvas.on_screen(OWNER))
-        self.assertIn("Sent version 1", screen_tools.put_up(OWNER, self.turn(), {"document": rec["id"]}))
+        self.assertEqual(screen_tools.put_up(OWNER, self.turn(), {"document": rec["id"]}), screen_tools.NOT_ON_A_PHONE)
+        with mock.patch.object(lockdown, "refused", return_value=""):
+            self.assertIn("Sent version 1", screen_tools.put_up("mac", self.turn(), {"document": canvas.on_screen("mac")[0]["id"]}))
 
     def test_taking_it_down_needs_their_words_too(self):
         screen_tools.show_document(OWNER, self.turn(), copy.deepcopy(LIST))

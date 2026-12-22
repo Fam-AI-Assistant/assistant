@@ -14,7 +14,9 @@ page, an email or a job's report can set it off:
                           back to what the settings say
   usage report            how much of the Claude plan is used
   mute yourself, unmute yourself, say that again, stop talking
-                          the same as the orb's buttons (main.MacLine)
+                          the same as the orb's buttons (main.MacLine). On a
+                          phone (phone_turns.PhoneLine) muted means its answers
+                          come as words only
   show the conversation, hide the conversation, close that, make that bigger
   or smaller, move that to the other screen, put that back beside the orb
                           the orb's panels, at the Mac, while one's there. With
@@ -103,12 +105,13 @@ def _plain(text) -> str:
     return " ".join(re.sub(r"[^a-z0-9' ]+", " ", str(text or "").lower().replace("\u2019", "'")).split())
 
 
-def match(text: str, name: str = "") -> str | None:
+def match(text: str, name: str = "", line: str = household.MAC) -> str | None:
     """Which command this is, or None. Only the phrase by itself counts, with
     at most a hey, a please or the assistant's name around it. "effort:high"
     is a level, "effort:" is back to normal; "panel:close:document" is one of
     the orb's panels, "panel:close:" the last one used; "looks:size:up" is how
-    the orb looks (looks.do)."""
+    the orb looks (looks.do). The panels and the looks are the Mac's alone: on a
+    phone's `line` those words are for the conversation."""
     whole, called = _plain(text), _plain(name)
     around = "hey|okay|ok|please|now" + (f"|{re.escape(called)}" if called else "")
     begun = re.sub(rf"^(?:(?:{around}) )+", "", whole)
@@ -116,6 +119,10 @@ def match(text: str, name: str = "") -> str | None:
         for verb, phrase in _PHRASES.items():
             if phrase.fullmatch(said):
                 return verb
+        if level := _EFFORT.fullmatch(said):
+            return f"effort:{'' if level[1] == 'normal' else level[1]}"
+        if line != household.MAC:
+            continue
         for do, phrase in _PANELS.items():
             if m := phrase.fullmatch(said):
                 return f"panel:{do}:{_WHICH.get(m['which'], '')}"
@@ -124,8 +131,6 @@ def match(text: str, name: str = "") -> str | None:
                 return f"looks:color:{m['color']}" if do == "color" else f"looks:{do}"
         if _OPEN_LOOKS.fullmatch(said):
             return "panel:show:looks"
-        if level := _EFFORT.fullmatch(said):
-            return f"effort:{'' if level[1] == 'normal' else level[1]}"
     return None
 
 

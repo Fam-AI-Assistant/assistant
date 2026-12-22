@@ -272,6 +272,8 @@ class TurnGuard:
                     "them, and if they still want it, close the page first.")
         if kind != "press" and not choices.is_on("fresh_words"):
             return ""                         # the owner's choice: outside text doesn't hold anything back
+        if tool == "mcp__spend__ask_to_spend" and self.line != household.MAC:
+            return ""                         # on a phone it only puts a question to them, and only their answer to it counts
         via = self.outside or self.mark
         if not via and kind != "press" or asked_for(kind, self.words, tool):
             return ""

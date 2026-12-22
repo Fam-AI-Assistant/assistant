@@ -136,6 +136,9 @@ def list_documents(line: str | None) -> str:
     return "\n".join(rows) + (f"\nand {more} more" if more > 0 else "")
 
 
+NOT_ON_A_PHONE = "Their phone can't show documents yet, so it isn't up anywhere. Say so, and tell them what matters in it."
+
+
 def show_document(line: str | None, turn, given: dict) -> str:
     if lockdown.refused(line, "mcp__documents__show_document"):
         return "Documents aren't on this line."
@@ -152,6 +155,8 @@ def show_document(line: str | None, turn, given: dict) -> str:
     except OSError as e:
         return f"Not saved: their screen's records can't be written right now ({type(e).__name__})."
     canvas.put_up(line, rec["id"], rec["version"])
+    if line != household.MAC:
+        return f"Saved as version {rec['version']} (id {rec['id'][:8]}). {NOT_ON_A_PHONE}"
     return (f"Saved as version {rec['version']} (id {rec['id'][:8]}) and sent to their screen. It's up once the screen "
             "draws it, so say it's on its way, not that they're looking at it. read_screen reads it back.")
 
@@ -165,6 +170,8 @@ def put_up(line: str | None, turn, given: dict) -> str:
     if rec is None:
         return "None of their documents has that id. list_documents names them."
     canvas.put_up(line, rec["id"], rec["version"])
+    if line != household.MAC:
+        return NOT_ON_A_PHONE
     return f"Sent version {rec['version']} of it to their screen. It's up once the screen draws it."
 
 

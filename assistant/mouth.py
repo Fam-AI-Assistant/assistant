@@ -25,7 +25,8 @@
 # muted. The voice's files are checked, and read from this Mac.
 # Changed 2026-12-22: it can say something in another of its voices, for setup,
 # and in one of ElevenLabs's before that's switched on. ffmpeg is the one setup
-# brought, never whichever is found on this Mac.
+# brought, never whichever is found on this Mac. It makes the sound for a
+# phone's answers too, a piece at a time, after whoever is at the Mac.
 """The mouth: turns text into speech a sentence at a time and plays it.
 
 The voice is Kokoro, on this Mac. With an ElevenLabs account switched on it's
@@ -129,11 +130,17 @@ def warm(voice: str = ""):
         return _pipes[voice[0]]
 
 
-def stream_kokoro(text: str, voice: str = ""):
-    """`voice`: another one than the settings name."""
+def stream_kokoro(text: str, voice: str = "", phone: bool = False):
+    """`voice`: another one than the settings name. Each piece takes its turn
+    with the model, the Mac's before a `phone`'s."""
     voice = voice or CFG["voice"]
-    for _, _, audio in warm(voice)(text, voice=models.voice(voice, say=log), speed=CFG["speed"]):
-        a = np.asarray(audio, dtype=np.float32)
+    pieces = iter(warm(voice)(text, voice=models.voice(voice, say=log), speed=CFG["speed"]))
+    while True:
+        with models.SPEAKING_TURNS.one(phone):
+            piece = next(pieces, None)
+        if piece is None:
+            return
+        a = np.asarray(piece[2], dtype=np.float32)
         if a.size:
             yield (np.clip(a, -1.0, 1.0) * 32767).astype(np.int16)
 
@@ -212,10 +219,11 @@ def stream_elevenlabs(text: str, key: str, stopped, voice_id: str = ""):
         log(f"[mouth] ElevenLabs stopped part way through ({type(failed[0]).__name__})")
 
 
-def synth_stream(text: str, stopped=lambda: False):
+def synth_stream(text: str, stopped=lambda: False, phone: bool = False):
     """(sample rate, sound) pieces for one stretch of text, as they're made. All
     at one rate: Kokoro takes over only if ElevenLabs sent nothing at all. Once
-    `stopped()` says so, nobody is waiting for it any more."""
+    `stopped()` says so, nobody is waiting for it any more. Nothing is played
+    here: a `phone`'s is sent to it (phone_turns.py)."""
     global _el_resting_until
     text = for_speech(text)
     if not re.search(r"\w", text):
@@ -229,7 +237,7 @@ def synth_stream(text: str, stopped=lambda: False):
         except Exception as e:
             _el_resting_until = time.monotonic() + EL_REST_S
             log(f"[mouth] ElevenLabs failed ({type(e).__name__}), so it's the voice on this Mac for a while")
-    for pcm in stream_kokoro(text):
+    for pcm in stream_kokoro(text, phone=phone):
         yield KOKORO_RATE, pcm
 
 

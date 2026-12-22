@@ -19,9 +19,9 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_walls import OWNER, Case
 
 from assistant import (
-    alerts, brain as brain_mod, canvas, compaction, config, console, dashboards, deferred, flight_recorder, heartbeat,
+    brain as brain_mod, canvas, compaction, config, console, dashboards, deferred, flight_recorder, heartbeat,
     household as hh, json_state, line_watchdog, looks, main, messages, morning_recap, orb_build, orb_controls, reminders, signals, spend_gate,
-    transcript, upkeep, warmup)
+    talk_line, transcript, upkeep, warmup)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -134,26 +134,12 @@ class Tools(Case):
         self.assertEqual(set(own._servers), {"search", "usage", "spend"})  # and pictures show beside the orb only
 
     def test_a_job_gets_the_search_and_saving_a_document_only(self):
-        self.assertEqual(set(main.job_tools(OWNER)), {"search", "drafts"})
+        self.assertEqual(set(main.job_tools(OWNER)), {"search", "drafts", "notes"})
         job = brain_mod.Brain(OWNER, servers=main.job_tools(OWNER), job=True)
         self.assertNotIn("desk", job._servers)
         self.assertEqual(set(main.job_tools(hh.MAC)) - {"search"}, {"notes"})   # no documents on the shared Mac
-        self.assertNotIn("notes", main.job_tools(OWNER))                    # the owner's line has its own file tools
         job = brain_mod.Brain(hh.MAC, servers=main.job_tools(hh.MAC), job=True)
         self.assertEqual(set(job._servers), {"search"})                     # notes only once the owner opens them
-
-
-class AskingToSpend(Case, unittest.IsolatedAsyncioTestCase):
-    async def test_the_shared_screen_never_says_what_for(self):
-        r = {"id": "abc123", "most": 5.0, "service": "brave-search", "uses": 1, "what": "Robin's surprise party"}
-        with mock.patch.object(alerts, "owner", return_value={"mac": True, "phone": None, "email": None}) as owner:
-            self.assertTrue(await main.ask_owner_to_spend(r))
-        args, kw = owner.call_args
-        self.assertIn("surprise party", args[1])                           # the owner's own channels say it
-        self.assertNotIn("party", kw["on_screen"])
-        self.assertEqual(kw["packet"]["origin"], "outside")                # the model wrote what it's for
-        with mock.patch.object(alerts, "owner", return_value={"mac": False, "phone": None, "email": False}):
-            self.assertFalse(await main.ask_owner_to_spend(r))
 
 
 # ---- a turn at the Mac ------------------------------------------------------------------------------
@@ -229,7 +215,7 @@ class Turns(LineCase):
         self.line.desk.brain.error = {"kind": "limit", "text": "x"}
         await self.line.heard("hello")
         await self.settle()
-        self.assertEqual(self.mouth.said, [("chunk", main._NO_ANSWER["limit"])])
+        self.assertEqual(self.mouth.said, [("chunk", talk_line.NO_ANSWER["limit"])])
         self.line.desk.brain.error = None
         await self.line.heard("hello again")
         await self.settle()
@@ -367,7 +353,7 @@ class Questions(LineCase):
 
     async def test_talk_begun_before_the_question_is_a_new_turn(self):
         began = time.monotonic() - 10
-        p = mock.patch.object(main, "ANSWER_WAIT_S", 0.3)     # the new turn asks again; nobody answers it
+        p = mock.patch.object(talk_line, "ANSWER_WAIT_S", 0.3)     # the new turn asks again; nobody answers it
         p.start()
         self.addCleanup(p.stop)
         got = await self.asking()
@@ -379,7 +365,7 @@ class Questions(LineCase):
         self.assertIsNot(self.line.task, first)
 
     async def test_no_answer_in_time_is_a_no(self):
-        with mock.patch.object(main, "ANSWER_WAIT_S", 0.05):
+        with mock.patch.object(talk_line, "ANSWER_WAIT_S", 0.05):
             got = await self.asking()
             await self.settle()
         self.assertEqual(got["answer"], "")
@@ -497,7 +483,7 @@ class Buttons(LineCase):
         self.assertTrue(await self.line.tell_finished())
 
     async def test_without_a_voice_there_is_nothing_to_mute(self):
-        line = main.MacLine(main.Silent())
+        line = main.MacLine(talk_line.Silent())
         self.assertEqual(line.controls(), {"voice": False, "muted": False, "stop": False, "asking": False, "replay": False})
         line.replay()
 
@@ -505,7 +491,7 @@ class Buttons(LineCase):
 class WithoutAVoice(Case, unittest.IsolatedAsyncioTestCase):
     async def test_the_screen_goes_back_to_idle_after_a_typed_turn(self):
         from assistant import signals
-        line = main.MacLine(main.Silent())
+        line = main.MacLine(talk_line.Silent())
         line.desk = Desk(hh.MAC)
         await line.heard("hello", typed=True)
         await asyncio.wait({line.task}, timeout=5)

@@ -57,7 +57,8 @@ class EachItemOpensItsOwn(Case):
             self.assertTrue(lockdown.refused("mac", tool), tool)
         for what in ("usage", "settings", "browser"):
             self.assertFalse(hh.may("mac", what), what)
-        self.assertFalse(spend_gate.heard("mac", "yes", about="x"))
+        self.assertFalse(spend_gate.heard("mac", "yes, spend it"))
+        self.assertFalse(spend_gate.answered("mac", "x", "yes"))
         self.assertFalse(deferred.says_run_now("mac", "run it now"))      # the limits stay: no run it now
         said = lockdown.about("mac")
         self.assertIn("Nobody here is the owner", said)
@@ -197,7 +198,8 @@ class TheNotesTool(Case):
         self.assertIn("aren't open", notes_tool.write_note("mac", {"note": "x.md", "text": "y"}))
         answer()
         self.assertIn("aren't open", notes_tool.read_note("mac", {"note": "Lists/Groceries.md"}))
-        self.assertEqual(notes_tool.servers(OWNER), {})                     # the owner's line has its own file tools
+        self.assertIn("notes", notes_tool.servers(OWNER))                   # the owner's phone has them whatever the Mac may
+        self.assertEqual(notes_tool.servers("jo-phone"), {})
         self.assertIn("notes", notes_tool.servers("mac"))
 
     def test_a_job_writes_notes_without_a_yes(self):
@@ -369,16 +371,35 @@ class SpendingSaidAtTheMac(Case, unittest.IsolatedAsyncioTestCase):
         phone = spend_gate.ask("searches for Sam", 1, "brave-search", OWNER)
         mac = spend_gate.ask("searches at the Mac", 1, "brave-search", "mac")
         self.assertIsNone(spend_gate.heard("mac", "yes"))                    # a bare yes is never one here
-        self.assertIsNone(spend_gate.heard("mac", "yes", about=mac["id"]))
+        self.assertIsNone(spend_gate.answered("mac", mac["id"], "yes"))      # nor an answer to its id, as on a phone
         got = spend_gate.heard("mac", "yes, spend it")
         self.assertEqual(got["id"], mac["id"])
         self.assertEqual(spend_gate.get(phone["id"])["state"], spend_gate.WAITING)   # the owner's own stays theirs
         self.assertEqual(spend_gate.approved("brave-search", "mac", 0.01), mac["id"])
         self.assertEqual(spend_gate.approved("brave-search", OWNER, 0.01), "")
 
-    async def test_the_tool_says_to_ask_out_loud_and_never_pushes(self):
+    def test_which_words_said_there_answer(self):
         answer(paid="on")
-        told = mock.AsyncMock(return_value=True)
+        for words, want in (("yes, spend it", "yes"), ("go ahead and pay for it", "yes"), ("spend it", "yes"),
+                            ("no, don't spend it", "no"), ("don't pay for that", "no"), ("go ahead", "waiting"),
+                            ("how much would it cost to pay for that?", "waiting"),
+                            ("I had to pay for parking", "waiting"), ("should I spend it?", "waiting"), ("", "waiting")):
+            with self.subTest(words):
+                one = spend_gate.ask("more searches", 1, "brave-search", "mac")["id"]
+                spend_gate.heard("mac", words)
+                self.assertEqual(spend_gate.get(one)["state"], want)
+                with spend_gate._records() as all_:
+                    all_.clear()
+        spend_gate.ask("one", 1, "brave-search", "mac")
+        spend_gate.ask("another", 1, "brave-search", "mac")
+        self.assertIsNone(spend_gate.heard("mac", "yes, spend it"))          # it could be either
+        with mock.patch.object(spend_gate.time, "time", return_value=time.time() + 2000):
+            spend_gate.ask("a third", 1, "brave-search", "mac")
+            self.assertEqual(spend_gate.heard("mac", "yes, spend it")["what"], "a third")
+
+    async def test_the_tool_says_to_ask_out_loud_and_puts_no_question(self):
+        answer(paid="on")
+        told = mock.AsyncMock(return_value="yes")
         with mock.patch("claude_agent_sdk.create_sdk_mcp_server", side_effect=lambda **kw: kw["tools"]):
             tools = {t.name: t for t in spend_gate.server("mac", told)}
         said = await tools["ask_to_spend"].handler({"what": "more searches", "most_dollars": 1,

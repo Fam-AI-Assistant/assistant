@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The owner's notes at the Mac: a notes-only tool, when the owner opened their notes there.
+"""The owner's notes, on their phone and at the Mac: a notes-only tool.
 
-The Mac's line has no file tools of Claude Code's own. When the owner opens
-their notes at the Mac (household.MAC_ITEMS "notes"), this is what reaches
-them, and nothing else does:
+Neither line has file tools of Claude Code's own for them. With notes switched
+on for the owner's phone (household.PHONE_ITEMS), or opened by the owner at
+the Mac (household.MAC_ITEMS "notes"), this is what reaches them, and nothing
+else does:
 
   reading   list_notes, read_note, search_notes
-  writing   write_note, add_to_note, change_note (with writing opened)
+  writing   write_note, add_to_note, change_note (at the Mac, with writing opened)
 
 Inside the notes folder only, and never:
   * the folder's CLAUDE.md (the conversation takes it as instructions) or
@@ -280,10 +281,11 @@ def change_note(line: str | None, given: dict) -> str:
 
 
 def servers(line: str | None) -> dict:
-    """The notes tool, by its name in lockdown.SERVERS, on the Mac's line only
-    (the owner's own line has Claude Code's own file tools). The conversation
-    keeps it only while the owner has their notes open there."""
-    if line != household.MAC:
+    """The notes tool, by its name in lockdown.SERVERS, on the Mac's line and on
+    a person's own while their notes are switched on there. Each call is
+    checked again as it's made. The conversation at the Mac keeps it only
+    while the owner has their notes open there."""
+    if line != household.MAC and not household.may(line, "notes"):
         return {}
     from claude_agent_sdk import create_sdk_mcp_server, tool
 

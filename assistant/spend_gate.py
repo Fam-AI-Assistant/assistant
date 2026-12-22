@@ -4,11 +4,17 @@
 
   1. Something paid is wanted, so a request is written down: what for, which
      service, how many uses and the most it can come to.
-  2. The owner answers, in their own words on their own line. The program
-     hears those words itself, before the model does, and writes down the yes
-     or no. The model can ask; it has no way to answer.
+  2. The owner answers, in their own words. The program hears those words
+     itself, before the model does, and writes down the yes or no. The model
+     can ask; it has no way to answer.
   3. The paid tool uses the request up, one use at a time, never past the
      number or the amount. A yes is good for a day.
+
+On the owner's phone the question is put to them by itself, with its own id
+(phone_turns.py), and only an answer sent to that question, from the phone it
+was put to and within a few minutes, counts. Anything but a plain yes is a
+no, and so is moving on to something else. A "yes, spend it" said in a message
+answers nothing there. ("Mute yourself" and "say that again" aren't moving on.)
 
 At the shared Mac nobody can answer, since anybody could be talking there,
 unless the owner chose to let a yes be said there (household.MAC_ITEMS
@@ -16,6 +22,9 @@ unless the owner chose to let a yes be said there (household.MAC_ITEMS
 words said at the Mac that name spending ("yes, spend it") answer, and only a
 request the Mac's own line made. Whoever is at the Mac, a child included, can
 say it: that's the owner's choice, warned about at setup.
+
+Either way a request is answered only on the line that made it, and it's good
+only while that line is still the same person's and still has "paid" on.
 
 If the records can't be read, nothing is spent.
 """
@@ -30,10 +39,12 @@ import secrets
 import time
 
 from assistant import household, json_state, lockdown, private_logs, secret_shapes, yes_words
+from assistant.vlog import log
 
 SERVICES = {"brave-search": "Brave web searches past the free ones"}
 GOOD_FOR_S = 24 * 3600                        # a question nobody answered, and a yes nobody used
-JUST_ASKED_S = 1800                           # how long "yes, spend it" can still mean that one
+JUST_ASKED_S = 1800                           # how long "yes, spend it" at the Mac can still mean that one
+PHONE_WAIT_S = 330                            # how long after it was asked a phone's answer to it still counts
 MOST_USES = 100
 MOST_DOLLARS = 100
 KEPT_S = 90 * 24 * 3600
@@ -69,7 +80,7 @@ def _records():
 
 
 def ask(what: str, dollars: float, service: str, line: str, uses: int = 1) -> dict:
-    """Writes a request down. Telling the owner about it is the caller's."""
+    """Writes a request down. Putting it to the owner is the caller's."""
     what = secret_shapes.cut(" ".join(str(what or "").split()), 300)
     if not household.may(line, "paid"):
         raise Refused("this line doesn't have anything that costs money")
@@ -84,7 +95,7 @@ def ask(what: str, dollars: float, service: str, line: str, uses: int = 1) -> di
     if not 0 < dollars <= MOST_DOLLARS or not 1 <= uses <= MOST_USES:
         raise Refused(f"a request is for up to {MOST_DOLLARS} dollars and {MOST_USES} uses")
     r = {"id": secrets.token_hex(4), "what": what, "most": dollars, "service": service, "uses": uses, "used": 0,
-         "spent": 0.0, "line": line, "asked": time.time(), "state": WAITING, "answered": None}
+         "spent": 0.0, "line": line, "who": household.binding(line), "asked": time.time(), "state": WAITING, "answered": None}
     with _records() as all_:
         all_.append(r)
     return dict(r)
@@ -125,28 +136,47 @@ def _may_answer(line: str) -> bool:
     return household.tier(line) == household.OWNER and not household.shared(line)
 
 
-def heard(line: str, words: str, about: str = "") -> dict | None:
-    """The owner's words, handed over by their own line before the model sees
-    them, or words said at the Mac when the owner chose to let a yes be said
-    there (then only about the Mac's own requests, and only words that name
-    spending). `about` is the request they're replying to, if they are.
-    Returns the request they answered, or None if this wasn't an answer."""
-    if not _may_answer(line):
+def _still_theirs(r: dict) -> bool:
+    """Whoever has the line now is who had it when this was asked, and it may still spend."""
+    return _may_answer(r["line"]) and household.may(r["line"], "paid") and r.get("who") == household.binding(r["line"])
+
+
+def heard(line: str, words: str) -> dict | None:
+    """Words said at the Mac, handed over before the model sees them, when the
+    owner chose to let a yes be said there: only about the Mac's own requests,
+    and only words that name spending, never a bare yes. The request they
+    answered, or None if this wasn't an answer. What's said in a message on
+    any other line never is (`answered`)."""
+    if line != household.MAC or not _may_answer(line):
         return None
-    if line == household.MAC:
-        about = ""                            # a bare yes at the Mac never counts
-    yes = _answer(str(words or ""), plain=bool(about))
+    yes = _answer(str(words or ""), plain=False)
     if yes is None:
         return None
     with _records() as all_:
         now = time.time()
-        meant = [r for r in all_ if r["state"] == WAITING
-                 and (r["id"] == about if about else now - r["asked"] <= JUST_ASKED_S)
-                 and (line != household.MAC or r["line"] == household.MAC)]
+        meant = [r for r in all_ if r["state"] == WAITING and r["line"] == line and _still_theirs(r)
+                 and now - r["asked"] <= JUST_ASKED_S]
         if len(meant) != 1:                   # with two waiting, "yes, spend it" could mean either
             return None
         meant[0].update(state=YES if yes else NO, answered=now)
         return dict(meant[0])
+
+
+def answered(line: str, request: str, words: str) -> dict | None:
+    """What the owner said to this very question, put to them on their own
+    phone. Anything but a plain yes is a no. The request as it stands now, or
+    None if it isn't this line's to answer, or isn't waiting any more."""
+    if line == household.MAC or not _may_answer(line):
+        return None
+    yes = _answer(str(words or ""), plain=True) is True
+    with _records() as all_:
+        now = time.time()
+        r = next((r for r in all_ if (r["id"], r["line"], r["state"]) == (request, line, WAITING)
+                  and _still_theirs(r) and 0 <= now - r["asked"] <= PHONE_WAIT_S), None)
+        if r is None:
+            return None
+        r.update(state=YES if yes else NO, answered=now)
+        return dict(r)
 
 
 # ---- using it up ----------------------------------------------------------------------------
@@ -160,7 +190,7 @@ def use(request: str, service: str, dollars: float) -> None:
     this service and there's enough of that yes left."""
     with _records() as all_:
         r = next((r for r in all_ if r["id"] == request), None)
-        if r is None or r["service"] != service:
+        if r is None or r["service"] != service or not _still_theirs(r):
             raise Refused("there's no request for that")
         if r["state"] != YES:
             raise Refused(_NOT_YES.get(r["state"], "the owner hasn't said yes"))
@@ -175,22 +205,22 @@ def use(request: str, service: str, dollars: float) -> None:
 def approved(service: str, line: str, dollars: float) -> str:
     """A request of this line's for this service with this much yes left, or ""."""
     with _records() as all_:
-        return next((r["id"] for r in all_ if (r["service"], r["line"], r["state"]) == (service, line, YES)
+        return next((r["id"] for r in all_ if (r["service"], r["line"], r["state"]) == (service, line, YES) and _still_theirs(r)
                      and r["spent"] + dollars <= r["most"] + 1e-9), "")
 
 
 # ---- the model's side: asking, and looking -------------------------------------------------------
 
-def server(line: str, tell_owner):
-    """The tools for one line. `tell_owner(request)` gets the question to the
-    owner, and says whether it got there."""
+def server(line: str, put=None):
+    """The tools for one line. On a phone, `put(question)` puts it to the person
+    holding it and gives back what they said to it, "" for no answer."""
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     def reply(text: str) -> dict:
         return {"content": [{"type": "text", "text": text}]}
 
     @tool("ask_to_spend", "Ask the owner before anything that costs money. It only asks: nothing is spent until they "
-          "answer, and only their own words count.", {
+          "say yes, and only their own words count.", {
               "type": "object", "required": ["what", "most_dollars", "service"], "properties": {
                   "what": {"type": "string", "description": "What it's for, in plain words."},
                   "most_dollars": {"type": "number", "description": "The most it can come to."},
@@ -207,10 +237,21 @@ def server(line: str, tell_owner):
             return reply(f"Request {r['id']}: {describe(r)}. Ask out loud now what it's for and the most it can "
                          "cost, then stop: it's answered only by someone at the Mac saying yes to spend it, in "
                          "those words. Nothing is spent until then.")
-        told = await tell_owner(r)
-        return reply(f"Request {r['id']}: {describe(r)}. " + ("The owner has been asked." if told else
-                     "The question did NOT reach the owner, so say it to them now, if this is them.")
-                     + " Nothing is spent until they say yes.")
+        said = ""
+        try:
+            said = str(await put(f"Can I spend {describe(r)}?") or "") if put else ""
+        except Exception as e:                # the question couldn't be put: nobody said yes
+            log(f"[spend] the question wasn't put to them ({type(e).__name__})")
+        finally:                              # cut off in the middle counts as a no too
+            try:
+                now = answered(line, r["id"], said)
+            except Refused as e:
+                now, said = None, ""
+                log(f"[spend] the answer wasn't kept: {e}")
+        if now and now["state"] == YES:
+            return reply(f"Request {r['id']}: {describe(r)}. They said yes. It's good for a day.")
+        return reply(f"Request {r['id']}: {describe(r)}. " + ("They didn't say yes" if said.strip() else "They didn't answer")
+                     + ", so nothing is spent. Don't ask again unless they bring it up.")
 
     @tool("check_spending", "Whether the owner has answered a request to spend.", {
         "type": "object", "required": ["request"], "properties": {"request": {"type": "string"}}})

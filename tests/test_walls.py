@@ -512,9 +512,12 @@ class Spending(Case):
         self.refuses(rid)
         for line in OTHERS:
             self.assertIsNone(spend_gate.heard(line, "yes, spend it"))
-            self.assertIsNone(spend_gate.heard(line, "yes", rid))
+            self.assertIsNone(spend_gate.answered(line, rid, "yes"))
         self.refuses(rid)
-        self.assertEqual(spend_gate.heard(OWNER, "Yes, spend it.")["id"], rid)
+        self.assertIsNone(spend_gate.heard(OWNER, "Yes, spend it."))         # a message on a phone answers nothing
+        self.refuses(rid)
+        self.assertIsNone(spend_gate.answered(OWNER, "0" * 8, "yes"))
+        self.assertEqual(spend_gate.answered(OWNER, rid, "Yes.")["id"], rid)
         self.refuses(rid, service="something-else")
         spend_gate.use(rid, "brave-search", 0.005)
         spend_gate.use(rid, "brave-search", 0.005)
@@ -523,7 +526,7 @@ class Spending(Case):
 
     def test_never_past_the_amount(self):
         rid = self.request(uses=50, dollars=0.01)
-        spend_gate.heard(OWNER, "yes", rid)
+        spend_gate.answered(OWNER, rid, "yes")
         self.refuses(rid, 0.02)
         self.refuses(rid, -1)
         self.refuses(rid, float("nan"))
@@ -531,31 +534,25 @@ class Spending(Case):
         self.refuses(rid, 0.001)
 
     def test_what_counts_as_an_answer(self):
-        for words, about, want in (
-                ("yes, spend it", False, "yes"), ("go ahead and pay for it", False, "yes"), ("spend it", False, "yes"),
-                ("yes", False, "waiting"), ("yes", True, "yes"), ("go ahead", True, "yes"),
-                ("no, don't spend it", False, "no"), ("don't pay for that", False, "no"), ("no", True, "no"),
-                ("how much would it cost to pay for that?", False, "waiting"), ("yes, how much?", True, "waiting"),
-                ("I had to pay for parking", False, "waiting"), ("yes but not now", True, "waiting"),
-                ("should I spend it?", True, "waiting"), ("", True, "waiting")):
+        for words, want in (("yes", "yes"), ("go ahead", "yes"), ("yes, spend it", "yes"), ("spend it", "yes"),
+                            ("no", "no"), ("no, don't spend it", "no"), ("yes, how much?", "no"),
+                            ("yes but not now", "no"), ("should I spend it?", "no"), ("what's the weather", "no"), ("", "no")):
             rid = self.request()
-            spend_gate.heard(OWNER, words, rid if about else "")
+            spend_gate.answered(OWNER, rid, words)
             self.assertEqual(self.state(rid), want, words)
-            if want == "waiting":
-                spend_gate.heard(OWNER, "no", rid)
 
-    def test_two_waiting_is_nobody_in_particular(self):
+    def test_an_answer_is_to_its_own_question(self):
         a, b = self.request(), self.request()
-        self.assertIsNone(spend_gate.heard(OWNER, "yes, spend it"))
-        spend_gate.heard(OWNER, "yes", a)
+        spend_gate.answered(OWNER, a, "yes")
         self.assertEqual((self.state(a), self.state(b)), ("yes", "waiting"))
-        self.assertIsNone(spend_gate.heard(OWNER, "no", a))       # already answered
+        self.assertIsNone(spend_gate.answered(OWNER, a, "no"))    # already answered
 
     def test_it_runs_out(self):
         rid, now = self.request(), time.time()
-        with mock.patch.object(spend_gate.time, "time", return_value=now + 2000):
-            self.assertIsNone(spend_gate.heard(OWNER, "yes, spend it"))
-        spend_gate.heard(OWNER, "yes", rid)
+        for later in (400, -400):
+            with mock.patch.object(spend_gate.time, "time", return_value=now + later):
+                self.assertIsNone(spend_gate.answered(OWNER, rid, "yes"))
+        spend_gate.answered(OWNER, rid, "yes")
         with mock.patch.object(spend_gate.time, "time", return_value=now + 90000):
             self.refuses(rid)
             self.assertEqual(self.state(rid), "lapsed")
@@ -573,7 +570,7 @@ class Spending(Case):
 
     def test_records_that_cant_be_read_spend_nothing(self):
         rid = self.request()
-        spend_gate.heard(OWNER, "yes", rid)
+        spend_gate.answered(OWNER, rid, "yes")
         f = private_logs.HOME / "spend" / "requests.json"
         f.write_text("{oops")
         (f.parent / "keep" / "requests.json" / "last-good").write_text("{oops")

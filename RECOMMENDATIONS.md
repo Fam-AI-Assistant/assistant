@@ -108,7 +108,9 @@ Without it, whatever comes back is shown to whoever's in the room.
 
 **Anything that costs money asks you first** (`spend_gate.py`). Brave's free
 searches are counted, and past them nothing paid runs until you say yes; at
-the Mac only if you opened spending there. Without it, it can run up a bill.
+the Mac only if you opened spending there. On your phone it's off until you
+switch it on, and then each request is a question of its own. A yes is good for
+a day, and only while that phone is still yours. Without it, it can run up a bill.
 
 **Background jobs do a short list on their own** (`deferred.py`,
 `hooks.py`). Read, search the web, run commands that only look, and write
@@ -177,6 +179,17 @@ could reach you away from the Mac. Without it, one stolen password would be
 every phone. For a lost phone, take it off here and then remove it on
 Tailscale's admin page too. Backups leave the phones out, so after getting a
 Mac back from one you add them again.
+
+**A question on your phone is answered on your phone** (`phone_turns.py`).
+When it asks before doing something, only your answer to that question counts,
+from the phone it asked, within five minutes. Saying something else instead
+means no. Without it, a "yes" about one thing could go to another.
+
+**What the phone hears is kept a day** (`phone_replies.py`). Each answer to
+your phone, its sound too, stays on this Mac for a day, so a phone that loses
+its signal gets the rest and nothing is done twice. It's in a folder no
+conversation can open and backups leave out. Without it, a dropped call could
+mean the same email sent again.
 
 **The weather gets a town, never an address** (`place_lookup.py`,
 `weather_here.py`). Setup turns a street address down, and what's kept and sent

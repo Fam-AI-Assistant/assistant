@@ -12,7 +12,9 @@ that wants to restart it (an update, say). It's busy while:
     is really running it, and the restart is what sorts it out;
   * anyone said something, or the assistant answered, in the last three
     minutes on any line. An answer counts until it's had time to be said
-    aloud, so a long one still playing is never cut off.
+    aloud, so a long one still playing is never cut off;
+  * a phone's message is still being answered, or its answer spoken, however
+    long that has been going on (phone_replies.py).
 
 A job that's waiting, held or paused isn't: it's kept on disk and starts
 after the restart just the same.
@@ -24,7 +26,7 @@ from __future__ import annotations
 import sys
 import time
 
-from assistant import deferred, heartbeat, household, job_names, transcript
+from assistant import deferred, heartbeat, household, job_names, phone_replies, transcript
 
 QUIET_S = 180
 CHARS_PER_S = 13.0                            # a little slower than the voice really talks
@@ -74,6 +76,13 @@ def busy_reasons(now: float | None = None, quiet_s: float = QUIET_S) -> list[str
             talking.append((ln.device or "a line", max(0, int(now - end))))
     if running:
         out.append(f"{len(running)} background job{'s' if len(running) != 1 else ''} running: {_named(running)}")
+    try:
+        answering = phone_replies.working(now)
+    except OSError as e:
+        answering = 0
+        out.append(f"the phone's messages couldn't be looked at ({type(e).__name__})")
+    if answering:
+        out.append(f"{answering} phone message{'s are' if answering != 1 else ' is'} being answered")
     for device, ago in talking:
         out.append(f"{device} was in use {ago} seconds ago (it needs {int(quiet_s)} seconds quiet)")
     return out

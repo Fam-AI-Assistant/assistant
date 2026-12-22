@@ -11,7 +11,8 @@ long job never holds up the person talking.
 
 What a job may do on its own is a short fixed list (hooks.job_allows): read,
 search the web, run commands that only look, and write or change notes in the
-notes folder. Everything else would need somebody's yes, and nobody is there
+notes folder; one from a phone has no commands or files, and reaches the notes
+through the notes tools. Everything else would need somebody's yes, and nobody is there
 to give one, so it's refused and the job says what it would have done.
 
 Only the person's own words count as asking. The brief is the desk's text,
@@ -367,9 +368,14 @@ def prompt(job: dict) -> str:
         "that still needs them. If something truly stops you, say what in one sentence. Say nothing between "
         "steps; only your last message reaches them, so make it the outcome, as short as that honestly takes, with "
         "no lists and no file paths.",
-        "What a background job may do by itself: read, search the web, run commands that only look, and write or "
-        "change notes (text files ending .md, .txt, .csv or .canvas) in the notes folder, outside hidden folders. "
-        "Anything else is refused. When something is, say what you would have done, and the person decides.",
+        ("What a background job may do by itself: read, search the web, run commands that only look, and write or "
+         "change notes (text files ending .md, .txt, .csv or .canvas) in the notes folder, outside hidden folders. "
+         if job.get("line") == household.MAC else
+         "This job was asked for from their phone. What it may do by itself: search the web, read what's switched on for "
+         "the phone, and find, read, write and change their notes with the notes tools (search_notes, list_notes, "
+         "read_note, write_note, add_to_note, change_note), if you have them. It has no shell and can't open this Mac's "
+         "other files. ")
+        + "Anything else is refused. When something is, say what you would have done, and the person decides.",
     ]
     if job.get("line") == household.MAC:
         parts.append(

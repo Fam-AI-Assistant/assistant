@@ -21,6 +21,8 @@
 # Changed 2026-12-19: Apple silicon Macs only, on one engine; silence and
 # runaway repeats are caught; a held key can be held for five minutes.
 # Changed 2026-12-21: Whisper's files are checked, and read from this Mac.
+# Changed 2026-12-22: it makes out what a phone recorded too, after whoever is
+# at the Mac.
 """The ears: the microphone, and Whisper turning what it hears into words, all
 on this Mac.
 
@@ -204,17 +206,20 @@ def is_speech(text: str, no_speech: float) -> bool:
     return no_speech < MAYBE_NOT or not MADE_UP.fullmatch(re.sub(r"[\W_]+", "", text.lower()))
 
 
-def transcribe(pcm: np.ndarray) -> str:
+def transcribe(pcm: np.ndarray, phone: bool = False) -> str:
     """The words in a recording (whole numbers, one channel, 16 kHz), or "" for
-    silence. The log gets counts, never the words."""
+    silence. The log gets counts, never the words. A `phone`'s waits while
+    there's one from the Mac to do."""
     seconds = len(pcm) / RATE
     if is_flat(pcm):
         log(f"[ears] {seconds:.1f} s with no sound in it")
         return ""
     import mlx_whisper
-    heard = mlx_whisper.transcribe(
-        pcm.astype(np.float32) / 32768.0, path_or_hf_repo=warm(), verbose=None,
-        language="en" if CFG["stt_model"].endswith(".en") else None, **DECODE)
+    model = warm()
+    with models.LISTENING_TURNS.one(phone):
+        heard = mlx_whisper.transcribe(
+            pcm.astype(np.float32) / 32768.0, path_or_hf_repo=model, verbose=None,
+            language="en" if CFG["stt_model"].endswith(".en") else None, **DECODE)
     pieces = [(_NOISES.sub("", s.get("text", "")), float(s.get("no_speech_prob") or 0.0)) for s in heard.get("segments") or []]
     kept = [t for t, score in pieces if is_speech(t, score)]
     if len(kept) < len(pieces):

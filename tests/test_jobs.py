@@ -602,7 +602,7 @@ class JobsAndTheDeskInTheConversation(Conversation):
         for tool in lockdown.FILES:
             self.assertNotIn(tool, opts.tools)
             self.assertIn(tool, opts.disallowed_tools)
-            self.assertEqual(await self.call(b, tool, command="ls", file_path="x"), lockdown.DESK)
+            self.assertEqual(await self.call(b, tool, command="ls", file_path="x"), lockdown.DESK_ON_A_PHONE)
         self.assertIn("WebSearch", opts.tools)
         self.assertIn("desk", opts.mcp_servers)
         self.assertEqual(await self.call(b, "mcp__desk__dispatch", brief="x"), "")
@@ -614,7 +614,7 @@ class JobsAndTheDeskInTheConversation(Conversation):
             free = await self.brain(desk=True)
             self.assertEqual(Claude.made[-1].options.permission_mode, "bypassPermissions")
             self.assertNotIn("Bash", Claude.made[-1].options.tools)
-            self.assertEqual(await self.call(free, "Bash", command="ls"), lockdown.DESK)
+            self.assertEqual(await self.call(free, "Bash", command="ls"), lockdown.DESK_ON_A_PHONE)
 
 
 class DeskCase(Conversation):

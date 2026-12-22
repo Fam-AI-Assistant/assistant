@@ -603,7 +603,7 @@ class Voices(unittest.TestCase):
         with mock.patch.dict(config.CFG, elevenlabs=el), mock.patch.object(mouth, "stream_kokoro") as here, \
                 mock.patch.object(mouth, "stream_elevenlabs", side_effect=theirs) as there, \
                 mock.patch.object(mouth.models, "ffmpeg", return_value=Path("/usr/bin/true" if ffmpeg else "/none")):
-            here.side_effect = lambda t: iter([np.ones(1, np.int16)])
+            here.side_effect = lambda t, phone=False: iter([np.ones(1, np.int16)])
             return [r for r, _ in mouth.synth_stream(text)], there.call_count
 
     def test_which_one_speaks(self):

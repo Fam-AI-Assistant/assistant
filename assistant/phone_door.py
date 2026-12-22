@@ -35,7 +35,8 @@ afterwards: no key ever crosses. They could also keep the door busy, so the
 phone can't get in.
 
 The door has threads of its own, so a slow phone never holds up the Mac's
-voice. Keeper runs beside the program's other loops: it opens and closes the
+voice. What the phone asks for beyond itself (phone_turns.py) is handed in by
+the program (`Keeper(routes=...)`). Keeper runs beside the program's other loops: it opens and closes the
 door as the setting says, puts `serve` in front, looks at both every minute,
 and beats while the door is switched on (heartbeat.py). If something else has
 the port, our address is taken down, so the phone's traffic doesn't go there,
@@ -556,8 +557,8 @@ def state() -> dict:
 class Keeper:
     """Keeps the door as the setting says, for as long as the program runs."""
 
-    def __init__(self, every_s: float = LOOK_S):
-        self.every_s = every_s
+    def __init__(self, every_s: float = LOOK_S, routes=ROUTES):
+        self.every_s, self.routes = every_s, routes
         self.server: Server | None = None
         self.why = ""
         self._asked_at = self._good_at = float("-inf")
@@ -643,7 +644,7 @@ class Keeper:
                            "reach it, so the assistant shut the door. Switch Funnel off for it, and it opens again by itself.")
                 return
             if self.server is None:
-                self.server = open_door(port, me)
+                self.server = open_door(port, me, self.routes)
             self.server.me = me
             if had and to != port:            # the door has moved: nothing may be carried to where it was
                 tailnet.take_down(had, to)

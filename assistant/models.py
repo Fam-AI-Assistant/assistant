@@ -11,6 +11,10 @@ unless the settings name one that isn't here.
 Moving one to a newer version is a release step: the new version's id and
 checksums here, then hear it talk and talk to it.
 
+There's one copy of each in memory, and somebody at the Mac and somebody on a
+phone can want it at the same moment. So each does one piece of work at a
+time, the Mac's first (`Turns`).
+
 With an ElevenLabs voice switched on there's one thing more: ffmpeg, the
 program that turns what they send into sound. It isn't part of the assistant or
 packed with it. It comes ready-made from the imageio project's own package,
@@ -20,9 +24,11 @@ checked the same way, and only once the owner has said yes to that voice.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import sys
+import threading
 import zipfile
 from pathlib import Path
 
@@ -96,6 +102,33 @@ FFMPEG_FROM = ("https://files.pythonhosted.org/packages/dc/4d/6dd3d55215c69761ff
 FFMPEG_PACKAGE = "113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3"
 FFMPEG_INSIDE = "imageio_ffmpeg/binaries/ffmpeg-macos-aarch64-v9.0"
 FFMPEG_SHA256 = "591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e"
+
+
+class Turns:
+    """One at a time, and whoever is at the Mac before a phone."""
+
+    def __init__(self):
+        self._changed = threading.Condition()
+        self._busy, self._mac_waits = False, 0
+
+    @contextlib.contextmanager
+    def one(self, phone: bool = False):
+        with self._changed:
+            self._mac_waits += not phone
+            try:
+                self._changed.wait_for(lambda: not self._busy and not (phone and self._mac_waits))
+                self._busy = True
+            finally:
+                self._mac_waits -= not phone
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._busy = False
+                self._changed.notify_all()
+
+
+LISTENING_TURNS, SPEAKING_TURNS = Turns(), Turns()
 
 
 def _files(repo: str, version: str, files: dict[str, str], folder: Path, check: bool, say) -> Path:

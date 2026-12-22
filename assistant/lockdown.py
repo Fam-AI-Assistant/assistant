@@ -17,7 +17,8 @@ and at the Mac they follow the owner's own answer (household.mac_level):
 reading only or reading and changing, as they chose.
 
 Claude Code's own file and shell tools are never a phone's, its background
-jobs' included.
+jobs' included. The owner's notes reach their phone through the notes-only
+tool, as they do at the Mac.
 
 What each item the owner opens at the Mac gives that line (the line itself
 stays nobody's):
@@ -87,7 +88,7 @@ SERVERS = {
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),
-    # notes_tool.py, the Mac's line only. Every note counts as somebody else's words when it's read: a job, or
+    # notes_tool.py, at the Mac and on the owner's phone. Every note counts as somebody else's words when it's read: a job, or
     # anyone at the Mac, may have written it.
     "notes": Server("notes", outside=True, acts="notes", looks=re.compile(r"list_notes|read_note|search_notes")),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
@@ -185,6 +186,8 @@ def denied(line: str | None, desk: bool = False, job: bool = False, then: str | 
 
 DESK = ("The front desk doesn't do that itself. If it's for the owner's line, hand it to a background job with "
         "dispatch; otherwise say it can't be done here.")
+DESK_ON_A_PHONE = ("Neither the front desk nor a background job has that on a phone. The notes tools reach their notes, if "
+                   "they're here; for anything else, say it takes the Mac itself.")
 
 
 SMART_HOME = "The smart home isn't connected to the assistant yet. Say so plainly and don't look for another way to it."
@@ -195,7 +198,7 @@ def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, 
     are a background job's, and what was open at the Mac when it was asked
     for."""
     if desk and tool in FILES:
-        return DESK
+        return DESK if line == household.MAC else DESK_ON_A_PHONE
     server = server_for(tool)
     if server is None:
         ok = tool in builtins(line, desk, job, then)

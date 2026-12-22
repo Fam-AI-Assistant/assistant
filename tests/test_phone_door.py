@@ -670,7 +670,7 @@ class Keeping(Case):
             theirs.bind(("", self.port))                                   # everywhere, where macOS would let us sit over it
             theirs.listen()
             real = phone_door.open_door
-            with mock.patch.object(phone_door, "open_door", lambda p, me: real(p, me, sleep=lambda s: None)):
+            with mock.patch.object(phone_door, "open_door", lambda p, me, routes: real(p, me, routes, sleep=lambda s: None)):
                 self.keeper.look(61)
                 self.keeper.look(122)
         self.assertIsNone(self.keeper.server)

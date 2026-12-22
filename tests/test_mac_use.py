@@ -150,7 +150,7 @@ class WhatEachAnswerOpens(Case):
 
     def test_owner_line_checks_elsewhere_still_say_no_for_the_mac(self):
         answer(mail="change", calendar="change")
-        self.assertIsNone(spend_gate.heard("mac", "yes, spend it", about="x"))
+        self.assertIsNone(spend_gate.heard("mac", "yes, spend it"))
         self.assertFalse(deferred.says_run_now("mac", "run it now"))
         self.assertTrue(deferred.says_run_now(OWNER, "run it now"))
         with mock.patch.object(flight_recorder.json_state, "read_log", return_value=[]) as read:
