@@ -4,8 +4,9 @@ Copyright (C) 2026 Project Maintainers
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 <!-- The orb's page. The plain lit circle shows until the face is drawn, and
-     whenever it can't be. Under it: what the assistant is doing, and the
-     background jobs it has open. Nothing shows there when there's nothing. -->
+     whenever it can't be. The buttons show while the pointer is about. Under
+     it: what the assistant is doing, and the background jobs it has open.
+     Nothing shows there when there's nothing. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -19,6 +20,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 <div id="stage">
 <canvas id="face" aria-hidden="true"></canvas>
 <div id="orb" role="img" aria-label="The assistant"></div>
+<div id="buttons">
+<button id="stop" type="button" data-ask="stop" disabled>Stop</button>
+<button id="replay" type="button" data-ask="replay" disabled>Replay</button>
+<button id="mute" type="button" data-ask="mute" disabled>Mute</button>
+</div>
 </div>
 <p id="words" hidden></p>
 <ul id="jobs" aria-label="Background jobs" hidden></ul>

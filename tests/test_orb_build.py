@@ -149,17 +149,18 @@ class TheWindow(unittest.TestCase):
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 4)
+        self.assertEqual(len(heard), 7)
         for one in heard:
-            self.assertIn("fromTheOrb(e)", one)
+            self.assertTrue("fromTheOrb(e)" in one or "from(e, cards, CARDS_PAGE)" in one, one[:80])
         preload = (ORB / "preload.js").read_text()
         said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
-        # The page is given one thing: a way to hear what to show. It can't say anything.
-        given = preload[preload.index("contextBridge.exposeInMainWorld"):]
-        self.assertEqual(re.findall(r"^  (\w+):", given, re.M), ["hear"])
-        self.assertNotIn(".send(", given)
-        self.assertEqual(preload.count("exposeInMainWorld"), 1)
+        # Each page is given one thing: a way to hear what to show. It can't say anything.
+        given = [g[:g.index("\n  });")] for g in preload.split("contextBridge.exposeInMainWorld")[1:]]
+        self.assertEqual(len(given), 2)
+        for one in given:
+            self.assertEqual(re.findall(r"^    (\w+):", one, re.M), ["hear"])
+            self.assertNotIn(".send(", one)
 
     def test_only_a_real_pointer_counts(self):
         """A page can send itself made-up clicks."""

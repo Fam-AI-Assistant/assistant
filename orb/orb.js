@@ -8,11 +8,14 @@
 
 const SLOW_MS = 110;                          // between drawings while it waits
 const QUICK_MS = 20;                          // and while something is going on
+const ALERT_MS = 60;                          // and for an alert, which may stay up all night
 
 const here = document.documentElement;
 const canvas = document.getElementById("face");
 const words = document.getElementById("words");
 const list = document.getElementById("jobs");
+const buttons = { stop: document.getElementById("stop"), replay: document.getElementById("replay"),
+  mute: document.getElementById("mute") };
 
 let seen = { mood: "idle", words: "", wave: null, jobs: [] };
 let face = null;
@@ -40,7 +43,8 @@ function draw(ms) {
   here.classList.add("drawn");
   const still = settled && (seen.mood === "idle" || seen.mood === "off");
   framed = false;
-  waiting = setTimeout(() => { framed = true; waiting = requestAnimationFrame(draw); }, still ? SLOW_MS : QUICK_MS);
+  const wait = still ? SLOW_MS : settled && seen.mood === "alert" ? ALERT_MS : QUICK_MS;
+  waiting = setTimeout(() => { framed = true; waiting = requestAnimationFrame(draw); }, wait);
 }
 
 function drawNow() {
@@ -64,6 +68,10 @@ function show(now) {
     return line;
   }));
   list.hidden = !now.jobs.length;
+  for (const [what, button] of Object.entries(buttons)) button.disabled = !now.can[what];
+  buttons.mute.dataset.ask = now.can.muted ? "unmute" : "mute";
+  buttons.mute.textContent = now.can.muted ? "Unmute" : "Mute";
+  buttons.mute.classList.toggle("on", now.can.muted);
   if (changed) drawNow();
 }
 

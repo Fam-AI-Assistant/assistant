@@ -471,6 +471,81 @@ class Speaking(unittest.TestCase):
         self.assertTrue(self.m.wait_done(5))
 
 
+class SayingItAgain(Speaking):
+    """Replay and mute, with the same made-up voice and speaker."""
+
+    def finished(self):
+        self.assertTrue(self.m.wait_done(5))
+        until(lambda: not self.m.speaking)
+
+    def test_the_last_thing_said_is_kept_and_only_that(self):
+        self.assertFalse(self.m.can_replay)
+        self.assertFalse(self.m.replay())
+        self.m.say("One.")
+        self.finished()
+        self.m.say_chunk("Three!", {"mood": "x"})
+        self.m.say_chunk("Fifth.")
+        self.m.end_reply()
+        self.finished()
+        before = len(self.heard())
+        self.assertTrue(self.m.replay())
+        self.finished()
+        self.assertEqual(list(dict.fromkeys(self.heard()[before:])), [6])
+        self.assertNotIn(4, self.heard()[before:])
+        self.assertEqual(self.events.count({"mood": "x"}), 1)     # the screen isn't asked twice
+        self.assertTrue(self.m.replay())      # and again
+        self.finished()
+
+    def test_one_that_was_stopped_can_be_heard_from_its_start(self):
+        self.hold.clear()
+        self.m.say_chunk("One.")
+        self.m.say_chunk("Three!")
+        until(self.heard)
+        self.m.shut_up()
+        self.hold.set()
+        self.finished()
+        before = len(self.heard())
+        self.assertTrue(self.m.replay())
+        self.finished()
+        self.assertEqual(list(dict.fromkeys(self.heard()[before:])), [4, 6])
+
+    def test_muted_makes_no_sound_and_asks_nobody_for_any(self):
+        self.m.mute(True)
+        asked = []
+        with mock.patch.object(mouth, "synth_stream", side_effect=lambda *a: asked.append(a)):
+            self.m.say_chunk("One.", {"mood": "x"})
+            self.m.end_reply()
+            self.finished()
+        self.assertEqual((asked, self.streams, self.heard()), ([], [], []))
+        self.assertIn({"mood": "x"}, self.events)                 # the screen still does its part
+        self.assertNotIn("speaking", self.events)
+        self.assertEqual(self.events[-1], "idle")
+        self.assertFalse(self.m.can_replay)
+        self.assertFalse(self.m.replay())
+        self.m.mute(False)
+        self.assertTrue(self.m.replay())      # it was kept, to be heard now
+        self.finished()
+        self.assertIn(4, self.heard())
+
+    def test_muted_partway(self):
+        self.hold.clear()
+        self.m.say("One. Three!")
+        until(self.heard)
+        self.m.mute(True)
+        self.hold.set()
+        self.finished()
+        self.assertNotIn(6, self.heard())
+        self.assertEqual(self.events[-1], "idle")
+
+    def test_nothing_that_was_said_is_logged(self):
+        with mock.patch.object(mouth, "log") as log:
+            self.m.say("One. broken")
+            self.finished()
+            self.m.replay()
+            self.finished()
+        self.assertNotIn("broken", str(log.call_args_list))
+
+
 class Voices(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(mouth, "_el_resting_until", 0.0)
@@ -712,6 +787,7 @@ class Screen(unittest.TestCase):
         return json_state.read(signals.folder() / name, None)
 
     def test_what_it_leaves(self):
+        signals._last_wave = 0                # a voice in another test may only just have stopped
         signals.feed_waveform(np.arange(2205, dtype=np.int16))
         self.assertEqual(len(self.read("waveform.json")["samples"]), 64)
         self.assertEqual((signals.folder() / "voice_state").read_text(), "speaking")
@@ -727,6 +803,14 @@ class Screen(unittest.TestCase):
         signals.clear()
         self.assertEqual([p.name for p in signals.folder().iterdir()], ["voice_state"])
         self.assertEqual((signals.recent_said(), (signals.folder() / "voice_state").read_text()), ([], "idle"))
+
+    def test_the_orbs_buttons(self):
+        self.assertTrue(signals.set_controls({"voice": True, "muted": 0, "stop": 1, "other": "x"}))
+        self.assertEqual(json.loads((signals.folder() / "controls.json").read_text()),
+                         {"voice": True, "muted": False, "stop": True, "replay": False, "asking": False})
+        (signals.folder() / "ask.json").write_text("{}")
+        signals.clear()                       # neither outlives the program
+        self.assertEqual([f for f in ("controls.json", "ask.json") if (signals.folder() / f).exists()], [])
 
     def test_it_never_raises(self):
         with mock.patch("os.replace", side_effect=OSError), mock.patch("os.open", side_effect=OSError):

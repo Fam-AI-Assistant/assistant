@@ -21,6 +21,8 @@
 # Changed 2026-12-19: Mac only, with the voice's own pronouncing library; a
 # reply can be paused; an interruption can't be undone by a sentence already on
 # its way; and it looks for new speakers before each reply.
+# Changed 2026-12-21: it keeps the last thing it said, to say again, and can be
+# muted.
 """The mouth: turns text into speech a sentence at a time and plays it.
 
 The voice is Kokoro, on this Mac. With an ElevenLabs account switched on it's
@@ -29,6 +31,11 @@ never goes silent.
 
 A sentence plays while the next is still being made, and can be cut off in the
 middle of a word, within about a tenth of a second.
+
+The words of the last thing it said are kept, in memory only, so they can be
+said again. Muted, it goes through a reply without making a sound, or asking
+anybody else's service to: the words are kept, so once it isn't muted they can
+still be heard.
 
 HARD-WON AUDIO LAW #1: one output stream, kept open and used for every
 sentence. A new one each time gives a click or a beat of silence on plenty of
@@ -236,6 +243,10 @@ class Mouth:
         self._out: sd.OutputStream | None = None       # only the worker touches it (audio law #1)
         self._out_rate = self._out_start = 0
         self._lost = False                    # the speaker went; look for another
+        self._aloud = False                   # this reply has been heard; only the worker touches it
+        self._muted = False
+        self._kept: list[str] = []            # the last thing said, or the one being said
+        self._kept_whole = True               # it's all there, so the next words begin another
         self.ducker = Ducker()                # public: the music dips for the person talking too
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -246,6 +257,33 @@ class Mouth:
     @property
     def paused(self) -> bool:
         return self._paused.is_set()
+
+    @property
+    def muted(self) -> bool:
+        return self._muted
+
+    def mute(self, on: bool):
+        """Silent from now, within about a tenth of a second. Switched back
+        partway through a reply, it's heard from the next stretch on."""
+        self._muted = bool(on)
+
+    @property
+    def can_replay(self) -> bool:
+        return bool(self._kept) and not self._muted
+
+    def replay(self) -> bool:
+        """Says the last thing again, from its start, instead of whatever's
+        being said now. False if there's nothing to say or it's muted. The
+        screen isn't asked to do anything a second time."""
+        with self._lock:
+            again = list(self._kept)
+        if not again or self._muted:
+            return False
+        self.shut_up()
+        for text in again:
+            self.say_chunk(text)
+        self.end_reply()
+        return True
 
     def _queue(self, text, directions=None):
         self._waiting += 1
@@ -263,10 +301,14 @@ class Mouth:
         text = text.strip()
         if text:
             with self._lock:
+                if self._kept_whole:
+                    self._kept, self._kept_whole = [], False
+                self._kept.append(text)
                 self._queue(text, directions)
 
     def end_reply(self):
         with self._lock:
+            self._kept_whole = True
             self._queue(None)
 
     def pause(self) -> bool:
@@ -290,6 +332,7 @@ class Mouth:
             self._cuts += 1
             self._stop.set()
             self._paused.clear()
+            self._kept_whole = True
             self._queue(None)                 # so the reply ends even in a gap
 
     def shutdown(self):
@@ -314,8 +357,12 @@ class Mouth:
                 if text is None:
                     self._finish(cuts)
                 elif self._clear_the_way(cuts):
-                    self._start(cuts)
-                    self._play(text, directions)
+                    if self._start(cuts):
+                        self._play(text, directions)
+                        if self._muted and not self._stop.is_set():
+                            self._hush()
+                    elif not self._stop.is_set():
+                        signals.direction(directions)      # muted: the screen still does its part
             except Exception as e:            # its words could quote the reply, so only its kind
                 log(f"[mouth] couldn't say that ({type(e).__name__})")
                 self._drop_out()
@@ -331,30 +378,47 @@ class Mouth:
             self._stop.clear()
             return True
 
-    def _start(self, cuts: int):
-        """The speakers may have changed since the last reply, so it looks, once
-        a reply and not once a sentence."""
-        if self._lost or not self._speaking.is_set():
+    def _start(self, cuts: int) -> bool:
+        """Whether it's to be heard. The speakers may have changed since the
+        last reply, so it looks, once a reply and not once a sentence."""
+        muted = self._muted
+        if not muted and (self._lost or not self._aloud):
             audio_guard.restart(wait_s=1.0 if self._lost else 0.0)
             self._lost = False
         with self._lock:
             if cuts != self._cuts:            # that took a moment
-                return
+                return False
             self._speaking.set()
-        self.ducker.speech_start()
         signals.static_stop()
+        if muted:
+            self._hush()
+            return False
+        self._aloud = True
+        self.ducker.speech_start()
         signals.set_state("speaking")
+        return True
+
+    def _hush(self):
+        """It was muted partway through a reply that isn't over: the music
+        comes back, and the screen stops saying it's speaking."""
+        if self._aloud:
+            self._aloud = False
+            self.ducker.speech_end()
+            signals.set_state("thinking")
 
     def _finish(self, cuts: int):
         with self._lock:
             if not self._speaking.is_set() or cuts != self._cuts:
                 return
-            interrupted = self._stop.is_set()
+            interrupted, aloud = self._stop.is_set(), self._aloud
             self._speaking.clear()
             self._paused.clear()
+            self._aloud = False
         if not interrupted:
             signals.reply_done()
             signals.set_state("idle")
+        if not aloud:
+            return
         self.ducker.speech_end()
         if self._alive() and not interrupted:     # pushes the last word out of the speaker's own buffer
             self._write(self._out, np.zeros(self._out_rate // 4, dtype=np.int16))
@@ -401,26 +465,33 @@ class Mouth:
                 self._write(out, np.zeros(block, dtype=np.int16))
         return not self._stop.is_set()
 
+    def _quiet(self) -> bool:
+        return self._stop.is_set() or self._muted
+
     def _play(self, text: str, directions, block: int = 2205, ready_s: float = 0.75):
-        sound = synth_stream(text, self._stop.is_set)
+        sound = synth_stream(text, self._quiet)
         ahead, banked, rate = [], 0, 0
         for rate, pcm in sound:
             ahead.append(pcm)
             banked += len(pcm)
-            if banked >= rate * ready_s or self._stop.is_set():    # audio law #2
+            if banked >= rate * ready_s or self._quiet():    # audio law #2
                 break
-        if not ahead or self._stop.is_set():
+        muted = self._muted                   # just now, so nobody hears it start
+        if self._stop.is_set() or not (ahead or muted):
             return
-        out = self._get_out(rate)
+        if not muted:
+            out = self._get_out(rate)
         signals.direction(directions)
+        if muted:
+            return
         for pcm in itertools.chain(ahead, (p for _, p in sound)):
             for i in range(0, len(pcm), block):
                 if not self._held(out, block):
                     break
                 self._write(out, pcm[i:i + block])
-                if self._stop.is_set():       # it may have come during that
+                if self._quiet():             # it may have come during that
                     break
                 signals.feed_waveform(pcm[i:i + block])
-            if self._stop.is_set():           # a beat of silence, and the stream stays open
+            if self._quiet():                 # a beat of silence, and the stream stays open
                 self._write(out, np.zeros(3 * block, dtype=np.int16))
                 return

@@ -1,13 +1,18 @@
 // Copyright (C) 2026 Project Maintainers
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The narrow way between the orb's page and its window (main.js). The page
-// itself is only told what to show, and can say nothing. This watches the
-// pointer for it, and says only that it's over the orb, that the orb is being
-// moved or held to talk, or that its menu was asked for. main.js looks at where
-// the pointer really is, so nothing here can say.
+// The narrow way between a page and its window (main.js). A page itself is
+// only told what to show, and can say nothing. This watches the pointer for it.
 //
-// A press that moves is a move; one that stays put is a hold to talk.
+// The orb's page: it says only that the pointer is over the orb or a button,
+// that the orb is being moved or held to talk, that one of its buttons was
+// clicked, or that its menu was asked for. A press that moves is a move; one
+// that stays put is a hold to talk.
+//
+// The alerts' page (alert.html): it says which alerts are drawn, how high they
+// are together, and which were closed.
+//
+// main.js looks at where the pointer really is, so nothing here can say.
 "use strict";
 
 const { contextBridge, ipcRenderer } = require("electron");
@@ -15,8 +20,11 @@ const { contextBridge, ipcRenderer } = require("electron");
 const MOVE_PX = 6;                            // less than this and a press is a press, not a move
 const HOLD_MS = 200;                          // held still this long, it's to talk
 const RENEW_MS = 400;                         // while it's held; click_talk.py gives up after 1.5 seconds without
+const IN_SIGHT_PX = 380;                      // a card further down than this has to be scrolled to (main.js, CARDS_HEIGHT)
+const NEAR_MS = 4000;                         // how long the buttons stay after the pointer was last seen moving
 
 let over = false;
+let near = 0;                                 // the timer that hides the buttons again
 let press = null;                             // {id, x, y, moving, talking, timer} while the button is down on the orb
 
 function onTheOrb(e) {
@@ -24,6 +32,18 @@ function onTheOrb(e) {
   if (!orb) return false;
   const r = orb.getBoundingClientRect();      // it's round: a corner of its box is empty screen
   return Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)) <= r.width / 2;
+}
+
+function button(e, what) {
+  return e.target && e.target.closest ? e.target.closest(`[data-${what}]`) : null;
+}
+
+// The buttons show while the pointer is about, and stay as long as it rests on
+// them. Clicks elsewhere in the window still go to whatever is behind it.
+function setNear(now, onThem = false) {
+  clearTimeout(near);
+  document.documentElement.classList.toggle("near", now);
+  if (now && !onThem) near = setTimeout(() => setNear(false), NEAR_MS);
 }
 
 function setOver(now) {
@@ -51,37 +71,73 @@ function hear(where, what, then) {
   where.addEventListener(what, (e) => { if (e.isTrusted) then(e); });
 }
 
-hear(window, "pointermove", (e) => {
-  if (!press) {
-    setOver(onTheOrb(e));
-  } else if (e.pointerId === press.id) {
-    if (!(e.buttons & 1)) {                   // let go somewhere it couldn't be seen
-      letGo();
-    } else if (!press.talking) {
-      if (!press.moving && Math.hypot(e.screenX - press.x, e.screenY - press.y) >= MOVE_PX) {
-        press.moving = true;
-        clearTimeout(press.timer);
+function theOrb() {
+  hear(window, "pointermove", (e) => {
+    if (!press) {
+      const onThem = Boolean(e.target && e.target.closest && e.target.closest("#buttons"));
+      setNear(true, onThem);
+      setOver(onTheOrb(e) || onThem);
+    } else if (e.pointerId === press.id) {
+      if (!(e.buttons & 1)) {                   // let go somewhere it couldn't be seen
+        letGo();
+      } else if (!press.talking) {
+        if (!press.moving && Math.hypot(e.screenX - press.x, e.screenY - press.y) >= MOVE_PX) {
+          press.moving = true;
+          clearTimeout(press.timer);
+        }
+        if (press.moving) ipcRenderer.send("orb-move", "on");
       }
-      if (press.moving) ipcRenderer.send("orb-move", "on");
     }
-  }
-});
-hear(window, "pointerdown", (e) => {
-  if (e.button !== 0 || e.ctrlKey || !onTheOrb(e)) return;      // Control and a click asks for the menu
-  letGo();
-  press = { id: e.pointerId, x: e.screenX, y: e.screenY, moving: false, talking: false, timer: setTimeout(talk, HOLD_MS) };
-  document.documentElement.setPointerCapture(e.pointerId);
-  ipcRenderer.send("orb-move", "hold");       // where it's held, in case this turns into a move
-});
-hear(window, "pointerup", letGo);
-hear(window, "pointercancel", letGo);
-hear(document, "pointerleave", () => { if (!press) setOver(false); });
-hear(window, "contextmenu", (e) => {
-  e.preventDefault();
-  letGo();                                    // the menu takes the pointer, so the letting go is never seen
-  if (onTheOrb(e)) ipcRenderer.send("orb-menu");
-});
+  });
+  hear(window, "pointerdown", (e) => {
+    if (e.button !== 0 || e.ctrlKey || !onTheOrb(e)) return;      // Control and a click asks for the menu
+    letGo();
+    press = { id: e.pointerId, x: e.screenX, y: e.screenY, moving: false, talking: false, timer: setTimeout(talk, HOLD_MS) };
+    document.documentElement.setPointerCapture(e.pointerId);
+    ipcRenderer.send("orb-move", "hold");       // where it's held, in case this turns into a move
+  });
+  hear(window, "pointerup", letGo);
+  hear(window, "pointercancel", letGo);
+  hear(document, "pointerleave", () => { if (!press) { setNear(false); setOver(false); } });
+  hear(window, "click", (e) => {
+    const b = button(e, "ask");
+    if (b && !b.disabled) ipcRenderer.send("orb-ask", b.dataset.ask);
+  });
+  hear(window, "contextmenu", (e) => {
+    e.preventDefault();
+    letGo();                                    // the menu takes the pointer, so the letting go is never seen
+    if (onTheOrb(e)) ipcRenderer.send("orb-menu");
+  });
 
-contextBridge.exposeInMainWorld("assistant", {
-  hear: (show) => { ipcRenderer.on("orb-state", (_e, now) => show(now)); },
-});
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show) => { ipcRenderer.on("orb-state", (_e, now) => show(now)); },
+  });
+}
+
+// ---- the alerts' page ------------------------------------------------------------------
+
+// Read off the page itself once it has been drawn, so an alert the page didn't
+// show is never said to be on the screen.
+function drawn() {
+  const there = [...document.querySelectorAll("[data-alert]")].filter((c) => c.getBoundingClientRect().top < IN_SIGHT_PX);
+  const high = Math.ceil(document.getElementById("cards").getBoundingClientRect().height);
+  ipcRenderer.send("alert-drawn", there.map((c) => [c.dataset.alert, c.dataset.go]), high);
+}
+
+function theAlerts() {
+  hear(window, "click", (e) => {
+    const b = button(e, "close");
+    if (b) ipcRenderer.send("alert-close", b.dataset.close.split(" "));
+  });
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show) => {
+      ipcRenderer.on("alerts", (_e, now) => {
+        show(now);
+        requestAnimationFrame(() => requestAnimationFrame(drawn));      // the second comes once the first is drawn
+      });
+    },
+  });
+}
+
+if (location.pathname === "/alert.html") theAlerts();
+else theOrb();

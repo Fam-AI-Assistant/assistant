@@ -14,6 +14,8 @@ or two. If you hit one, see "If something isn't working" below.
 
 - Talking and typing at the Mac. It keeps the day's conversation in mind and
   starts fresh the next day.
+- The orb, if you build it (see "The orb" below): a small circle that floats on
+  the Mac's screen, shows what the assistant is doing, and shows its alerts.
 - Family reminders, shown on the Mac's screen. A reminder goes once, and once
   more the next day if nobody opened it. Ask for an urgent one and it comes
   back every five minutes until somebody opens it, six times at most.
@@ -39,7 +41,7 @@ shows nothing.
 (a short summary sent on its own each morning), alerts by email, and which
 teams and stocks the briefing follows. See "Not in setup yet" below.
 
-**Not here yet:** the on-screen orb, the iPhone app, the smart home, pictures,
+**Not here yet:** the iPhone app, the smart home, pictures,
 and personal reminders. Nobody has a private line of their own, the owner
 included: everyone talks to the same assistant at the Mac, and it can't tell
 who's talking.
@@ -145,6 +147,45 @@ when you log in. Then start it again.
 - **When it asks a question** before doing something, the next thing said at
   the Mac is the answer, whoever says it. Anything but a yes is a no.
 
+## The orb
+
+Setup doesn't build it yet, so for now it's two lines in Terminal, in the
+`assistant-app` folder:
+
+    .venv/bin/python -m assistant.orb_build
+    .venv/bin/python -m assistant.main agents install
+
+The first puts it together on your Mac (it downloads about 120 MB). macOS asks
+for your Mac's login password twice, to sign it: click Allow, not Always Allow.
+The second starts it, and starts it again each time you log in, with the
+assistant. If you use `./run.sh` instead, stop that first, with Ctrl-C.
+
+From then on macOS asks for the microphone and Input Monitoring in the
+assistant's own name, instead of Terminal's or Python's. Say yes to those again,
+once, then run the second line again. The first start after a build can take
+twenty seconds.
+
+- **Talk:** hold the orb, speak, let go. The talk key still works too.
+- **Move it:** drag it. It goes back to where you left it.
+- **Buttons,** when the pointer is near: Stop ends what it's doing or saying.
+  Replay says the last thing again. Mute keeps it quiet, through a restart too,
+  until you press Unmute. Its answers still show on the typing page, and news
+  of a finished background job waits until the sound is back.
+- **Alerts** show on a card beside it until you close them, for a day at most
+  (and twenty at once).
+  When the orb isn't open, or the screen is locked, you get the Mac's own
+  notification instead, and the card is there when you're back. Closing a
+  security alert doesn't clear it from your list.
+- **Quit it** by right-clicking it. The assistant keeps running, and the orb is
+  back at the next login. To open it sooner, it's in the Applications folder in
+  your home folder, under your assistant's name.
+
+After an update or a new name for your assistant, type both lines again. Don't
+put the orb in the Trash by itself: the assistant starts through it. To do
+without it, run `.venv/bin/python -m assistant.main agents remove`, put it in
+the Trash, then run the second line above. It asks for the microphone and Input
+Monitoring once more after that.
+
 ## Your mail and calendar
 
 They stay closed unless you open them for the Mac in setup, and then they
@@ -219,6 +260,9 @@ if you left them out on purpose.
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
 | Web search finds nothing | Both keys have to be saved: `./setup.sh again` |
 | It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
+| It doesn't talk | It may be muted: press Unmute on the orb, or `.venv/bin/python -m assistant.orb_controls unmute` |
+| The orb is gone | It was quit. Open it from the Applications folder in your home folder |
+| The orb says the assistant isn't running | Run `.venv/bin/python -m assistant.main agents install` |
 | "It's already running" | It started when you logged in, so there's no need for `./run.sh` |
 | Anything else | Open Claude Code in the `assistant-app` folder and tell it what happened. The log is `~/.assistant/logs/assistant.log` |
 
@@ -231,15 +275,17 @@ if you left them out on purpose.
     .venv/bin/python -m assistant.main agents remove
 
 To take it off the Mac after that, delete the `assistant-app` folder and
-`~/.assistant`, which holds your settings, saved keys and its records. Your
-notes folder is yours: keep it or delete it.
+`~/.assistant`, which holds your settings, saved keys and its records. If you
+built the orb, also delete it from the Applications folder in your home folder,
+and in Keychain Access delete the certificate "Assistant, made on this Mac",
+with its key. Your notes folder is yours: keep it or delete it.
 
 ## What it keeps, and where
 
 Your voice is turned into words on the Mac, and its own voice is made there
 too. The words themselves go to Claude, under your own account.
 
-Everything it keeps is in `~/.assistant`, which only your Mac account can
+Everything it keeps about you is in `~/.assistant`, which only your Mac account can
 open: settings, who's in the household, saved keys, and each line's
 conversation and records. Its notes are in the folder you picked at setup.
 

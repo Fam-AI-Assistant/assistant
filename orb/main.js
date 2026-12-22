@@ -19,25 +19,40 @@
 //   - What it shows (state.js) is looked at a few times a second, and not at
 //     all while the screen is locked, the Mac sleeps, or somebody else's
 //     account has the screen. Nor can it be held to talk then.
+//   - Its buttons (Stop, Replay, Mute) and its menu leave the assistant a note
+//     too (ask.json, which orb_controls.py reads).
+//   - An alert shows on a card beside the orb, in a second window that's only
+//     there while there is one. The assistant leaves them in orb/alerts; the
+//     orb says which are on the screen and which were closed. If it doesn't,
+//     the assistant uses macOS's own notifications instead.
+//   - It beats every ten seconds (beat.json), so the assistant knows whether
+//     it's up and could be seen, and the watch for dead lines whether it hangs.
 "use strict";
 
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { app, BrowserWindow, Menu, ipcMain, powerMonitor, protocol, screen, session } = require("electron");
-const { look } = require("./state.js");
+const { look, json, NOTHING } = require("./state.js");
 
 const WIDTH = 300;                            // the orb and its rings are this wide and this high
 const HEIGHT = 384;                           // with room for the words and three jobs under it (orb.css)
 const HOLD = 0.29 * WIDTH;                    // from the orb's middle to its edge, as in orb.css
 const MARGIN = 32;
 const PAGE = "orb://app/orb.html";
+const CARDS_WIDTH = 300;                      // the alerts' window; as high as what's in it, up to a limit
+const CARDS_HEIGHT = 420;
+const CARDS_GAP = 8;
+const CARDS_PAGE = "orb://app/alert.html";
 const PAGES = {                               // everything a page may load, and what each one is
   "orb.html": "text/html; charset=utf-8",
   "orb.css": "text/css; charset=utf-8",
   "orb.js": "text/javascript; charset=utf-8",
   "face.js": "text/javascript; charset=utf-8",
   "noise.js": "text/javascript; charset=utf-8",
+  "alert.html": "text/html; charset=utf-8",
+  "alert.css": "text/css; charset=utf-8",
+  "alert.js": "text/javascript; charset=utf-8",
 };
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
   + "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -45,6 +60,10 @@ const RELOADS = 3;                            // this many close together is a r
 const RELOADS_IN_MS = 5 * 60 * 1000;
 const LOOK_MS = 200;                          // how often it looks at what the assistant is doing
 const LOOK_FAST_MS = 66;                      // and while there's a voice to move with, or it's held
+const ALERTS_MS = 500;                        // how often it looks for alerts; the assistant waits 4 seconds
+const CARDS_AGAIN_MS = 10000;                 // if their window breaks
+const MOST_ALERTS = 20;
+const BEAT_MS = 10000;                        // orb_controls.py takes one 30 seconds old for a stopped orb
 
 // Written by orb_build.py: {"name", "home"}.
 const BUILT = JSON.parse(fs.readFileSync(path.join(__dirname, "built.json"), "utf8"));
@@ -57,6 +76,15 @@ let press = null;                             // one hold of the orb to talk: th
 let since = 0;                                // when it began
 let shown = "";                               // what the page was last told
 let looking = null;                           // the timer for the next look
+let can = NOTHING;                            // which buttons would do anything (state.js)
+let alerts = [];                              // the ones to show, newest first
+let alertsAt = 0;                             // when it last looked for them
+const closedHere = new Map();                 // the ones closed, by id, in case that couldn't be saved
+let cards = null;                             // their window, while there are any
+let cardsReady = false;
+let cardsShown = "";                          // what its page was last told
+let cardsNotBefore = 0;
+let cardsHeight = 40;
 const resting = new Set();                    // why nobody can see it: "locked", "asleep", "away"
 
 // Chromium listens to switches of its own (one opens it to a debugger), and
@@ -110,19 +138,47 @@ function savePlace(at) {
 
 function put(at) {
   if (win) win.setBounds({ ...onScreen(at), width: WIDTH, height: HEIGHT });
+  placeCards();
+}
+
+// ---- what it leaves for the assistant ----------------------------------------------------
+
+const STATE = path.join(BUILT.home, "state");
+
+function leaveFile(folder, name, what) {
+  const part = path.join(folder, `.${name}.${process.pid}`);
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(part, what, { mode: 0o600 });
+  fs.renameSync(part, path.join(folder, name));      // whole or not at all
+}
+
+let beatFailed = false;
+function beat() {
+  const now = { at: Date.now() / 1000, pid: process.pid, seen: Boolean(win) && !resting.size };
+  try {
+    leaveFile(FOLDER, "beat.json", JSON.stringify(now));
+    beatFailed = false;
+  } catch (e) {
+    if (!beatFailed) note(`the orb's beat couldn't be saved (${e.code || e.name})`);
+    beatFailed = true;
+  }
+}
+
+// One of the buttons, or the same thing from the menu.
+function ask(what) {
+  const may = { stop: can.stop, replay: can.replay, mute: can.mute && !can.muted, unmute: can.mute && can.muted };
+  if (!Object.hasOwn(may, what) || !may[what] || resting.size) return;
+  try {
+    const id = crypto.randomBytes(8).toString("hex");
+    leaveFile(STATE, "ask.json", JSON.stringify({ id, what, ts: Date.now() / 1000 }));
+  } catch (e) { note(`the assistant couldn't be told a button was pressed (${e.code || e.name})`); }
 }
 
 // ---- holding it to talk --------------------------------------------------------------
 
-const STATE = path.join(BUILT.home, "state");
-
 function leave(down) {
-  const file = path.join(STATE, "talk.json");
-  const part = path.join(STATE, `.talk.json.${press}`);
   try {
-    fs.mkdirSync(STATE, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(part, JSON.stringify({ id: press, down, ts: Date.now() / 1000 }), { mode: 0o600 });
-    fs.renameSync(part, file);                // whole or not at all
+    leaveFile(STATE, "talk.json", JSON.stringify({ id: press, down, ts: Date.now() / 1000 }));
   } catch (e) { note(`the assistant couldn't be told the orb is held (${e.code || e.name})`); }
 }
 
@@ -146,8 +202,11 @@ function pointed() {
 function tell() {
   clearTimeout(looking);
   if (!win) return;
+  if (!resting.size) lookForAlerts();
   const held = press ? (Date.now() - since) / 1000 : null;
-  const seen = resting.size ? { mood: "rest", words: "", wave: null, jobs: [] } : look(BUILT.home, BUILT.name, held);
+  const seen = resting.size ? { mood: "rest", words: "", wave: null, jobs: [], can: NOTHING }
+    : look(BUILT.home, BUILT.name, held, Date.now() / 1000, alerts.some((a) => !a.gentle));
+  can = seen.can;
   const now = JSON.stringify(seen);
   if (now !== shown) {
     shown = now;
@@ -163,6 +222,99 @@ function rest(why, on) {
   } else {
     resting.delete(why);
   }
+  beat();
+  alertsAt = 0;
+  tell();
+}
+
+// ---- alerts ------------------------------------------------------------------------------
+
+const ALERTS = path.join(BUILT.home, "orb", "alerts");
+const ALERT = /^([0-9a-f]{12})\.json$/;
+
+function openAlerts() {
+  let names;
+  try {
+    names = fs.readdirSync(ALERTS);
+  } catch {
+    return [];
+  }
+  const there = new Set(names);
+  const open = [];
+  for (const name of names) {
+    const id = (ALERT.exec(name) || [])[1];
+    if (!id || there.has(`${id}.closed`)) continue;
+    const { go, at, title, text, security, gentle } = json(path.join(ALERTS, name));
+    if (![go, title, text].every((s) => typeof s === "string") || !Number.isFinite(at)) continue;
+    if (closedHere.get(id) === go) continue;
+    open.push({ id, go, at, title: title.slice(0, 200), text: text.slice(0, 1000), security: security === true,
+      gentle: gentle === true });
+  }
+  return open.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1)).slice(0, MOST_ALERTS);
+}
+
+function lookForAlerts() {
+  const now = Date.now();
+  if (now - alertsAt < ALERTS_MS && now >= alertsAt) return;
+  alertsAt = now;
+  alerts = openAlerts();
+  if (!alerts.length) {
+    if (cards) cards.destroy();
+    return;
+  }
+  if (!cards) {
+    if (now >= cardsNotBefore) openCards();
+    return;
+  }
+  const show = JSON.stringify(alerts);
+  if (cardsReady && show !== cardsShown) {
+    cardsShown = show;
+    cards.webContents.send("alerts", alerts);
+  }
+}
+
+// Beside the orb, on the side with room for it.
+function placeCards() {
+  if (!cards || !win) return;
+  const b = win.getBounds();
+  const a = screen.getDisplayNearestPoint({ x: b.x + WIDTH / 2, y: b.y + HEIGHT / 2 }).workArea;
+  const left = b.x - CARDS_WIDTH - CARDS_GAP;
+  const x = left >= a.x ? left : Math.min(b.x + WIDTH + CARDS_GAP, a.x + a.width - CARDS_WIDTH);
+  const y = Math.max(a.y, Math.min(b.y, a.y + a.height - cardsHeight));
+  cards.setBounds({ x: Math.round(x), y: Math.round(y), width: CARDS_WIDTH, height: cardsHeight });
+}
+
+function openCards() {
+  const mine = makeWindow({ x: 0, y: 0, width: CARDS_WIDTH, height: cardsHeight });
+  cards = mine;
+  cardsReady = false;
+  cardsShown = "";
+  placeCards();
+  const broke = (why) => {
+    note(`the alerts' window is gone (${why})`);
+    cardsNotBefore = Date.now() + CARDS_AGAIN_MS;
+    mine.destroy();
+  };
+  mine.webContents.on("render-process-gone", (_e, d) => broke(d.reason));
+  mine.on("closed", () => { if (cards === mine) cards = null; });
+  mine.webContents.on("did-finish-load", () => {
+    if (cards !== mine) return;
+    mine.showInactive();                      // empty and see-through until it's told what to show
+    cardsReady = true;
+    alertsAt = 0;
+    lookForAlerts();
+  });
+  mine.loadURL(CARDS_PAGE).catch((e) => { if (cards === mine) broke(e.code || e.name); });
+}
+
+function closeAlert(id) {
+  const it = alerts.find((a) => a.id === id);
+  if (!it) return;
+  closedHere.set(id, it.go);
+  try {
+    leaveFile(ALERTS, `${id}.closed`, it.go);
+  } catch (e) { note(`the assistant couldn't be told an alert was closed (${e.code || e.name})`); }
+  alertsAt = 0;
   tell();
 }
 
@@ -173,9 +325,11 @@ function clicksThrough(through) {
 }
 
 function float() {
-  if (!win) return;
-  win.setAlwaysOnTop(true, "floating");
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  for (const w of [win, cards]) {
+    if (!w) continue;
+    w.setAlwaysOnTop(true, "floating");
+    w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  }
 }
 
 function load() {
@@ -195,11 +349,9 @@ function pageGone(why) {
   setTimeout(() => { if (win) load(); }, wait);
 }
 
-function open() {
-  win = new BrowserWindow({
-    ...onScreen(savedPlace()),
-    width: WIDTH,
-    height: HEIGHT,
+function makeWindow(where) {
+  const made = new BrowserWindow({
+    ...where,
     title: BUILT.name,
     type: "panel",                            // a click on it doesn't take you out of what you're typing in
     transparent: true,
@@ -222,12 +374,18 @@ function open() {
   });
   // Asks macOS to leave it out of screen shares and recordings. Newer ones
   // may not listen, so this is never promised as privacy.
-  win.setContentProtection(true);
-  float();
+  made.setContentProtection(true);
+  made.setAlwaysOnTop(true, "floating");
+  made.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+  made.on("unresponsive", () => made.webContents.forcefullyCrashRenderer());   // then it's gone, and opened again
+  made.on("page-title-updated", (e) => e.preventDefault());
+  return made;
+}
+
+function open() {
+  win = makeWindow({ ...onScreen(savedPlace()), width: WIDTH, height: HEIGHT });
   win.webContents.on("render-process-gone", (_e, d) => pageGone(d.reason));
-  win.on("unresponsive", () => win.webContents.forcefullyCrashRenderer());   // then it's gone, as above
-  win.on("page-title-updated", (e) => e.preventDefault());
-  win.on("closed", () => { letGo(); win = null; });
+  win.on("closed", () => { letGo(); win = null; if (cards) cards.destroy(); });
   win.webContents.on("did-finish-load", () => { shown = ""; tell(); });      // a new page knows nothing yet
   win.once("ready-to-show", () => win.showInactive());
   load();
@@ -263,8 +421,19 @@ app.on("web-contents-created", (_e, wc) => {
 
 // ---- what its page may say (preload.js) ------------------------------------------------------
 
+function from(e, which, page) {
+  return Boolean(which) && e.sender === which.webContents && Boolean(e.senderFrame) && e.senderFrame.url === page;
+}
+
 function fromTheOrb(e) {
-  return win && e.sender === win.webContents && e.senderFrame && e.senderFrame.url === PAGE;
+  return from(e, win, PAGE);
+}
+
+// Like pointed(), for a button: the pointer has to be in that window.
+function within(which) {
+  const at = screen.getCursorScreenPoint();
+  const b = which.getBounds();
+  return at.x >= b.x && at.x <= b.x + b.width && at.y >= b.y && at.y <= b.y + b.height;
 }
 
 ipcMain.on("orb-over", (e, over) => {
@@ -300,11 +469,38 @@ ipcMain.on("orb-talk", (e, step) => {
   }
 });
 
+ipcMain.on("orb-ask", (e, what) => {
+  if (fromTheOrb(e) && within(win)) ask(what);
+});
+
+// The alerts' page has drawn these: [id, which showing of it], and is this high.
+ipcMain.on("alert-drawn", (e, drawn, height) => {
+  if (!from(e, cards, CARDS_PAGE) || !Array.isArray(drawn) || !Number.isFinite(height)) return;
+  cardsHeight = Math.round(Math.min(Math.max(height, 40), CARDS_HEIGHT));
+  placeCards();
+  if (resting.size || !cards.isVisible()) return;
+  for (const { id, go } of alerts) {
+    if (!drawn.some((d) => Array.isArray(d) && d[0] === id && d[1] === go)) continue;
+    try {
+      leaveFile(ALERTS, `${id}.shown`, go);
+    } catch (e2) { note(`the assistant couldn't be told an alert is showing (${e2.code || e2.name})`); }
+  }
+});
+
+ipcMain.on("alert-close", (e, ids) => {
+  if (from(e, cards, CARDS_PAGE) && within(cards) && !resting.size && Array.isArray(ids)) ids.forEach(closeAlert);
+});
+
 ipcMain.on("orb-menu", (e) => {
   if (!fromTheOrb(e)) return;
   letGo();
   Menu.buildFromTemplate([
     { label: BUILT.name, enabled: false },
+    { type: "separator" },
+    { label: "Stop", enabled: can.stop, click: () => ask("stop") },
+    { label: "Replay", enabled: can.replay, click: () => ask("replay") },
+    can.muted ? { label: "Unmute", enabled: can.mute, click: () => ask("unmute") }
+      : { label: "Mute", enabled: can.mute, click: () => ask("mute") },
     { type: "separator" },
     { label: "Put the orb back in the corner", click: () => { put(corner()); savePlace(corner()); } },
     { label: "Quit the orb (the assistant keeps running)", click: () => app.quit() },
@@ -330,4 +526,6 @@ app.whenReady().then(() => {
   powerMonitor.on("user-did-resign-active", () => rest("away", true));
   powerMonitor.on("user-did-become-active", () => { again(); rest("away", false); });
   if (powerMonitor.getSystemIdleState(1) === "locked") rest("locked", true);     // it started behind a locked screen
+  beat();
+  setInterval(beat, BEAT_MS);
 });

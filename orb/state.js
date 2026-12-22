@@ -73,18 +73,31 @@ function jobs(state) {
   return lines;
 }
 
+// Which of the orb's buttons would do anything, and whether it's muted.
+const NOTHING = { stop: false, replay: false, mute: false, muted: false };
+function controls(state) {
+  const { voice, muted, stop, replay, asking } = json(path.join(state, "controls.json"));
+  const can = { stop: stop === true, replay: replay === true, mute: voice === true, muted: muted === true };
+  return { can, asking: asking === true };
+}
+
 // `held`: how many seconds somebody has been holding the orb to talk, or null.
-function look(home, name, held, now = Date.now() / 1000) {
-  if (!running(home, now)) return { mood: "off", words: `${name} isn't running`, wave: null, jobs: [] };
+// `alert`: whether there's an alert beside the orb that nobody has closed.
+function look(home, name, held, now = Date.now() / 1000, alert = false) {
+  if (!running(home, now)) return { mood: "off", words: `${name} isn't running`, wave: null, jobs: [], can: NOTHING };
   const state = path.join(home, "state");
   const said = text(path.join(state, "voice_state")).trim();
   const mood = Object.hasOwn(MOODS, said) ? said : "idle";
+  const { can, asking } = controls(state);
   let words = MOODS[mood];
+  if (can.muted && asking) words = "Waiting for your yes or no";      // it was asked, and nobody could hear it
+  else if (can.muted && mood === "idle") words = "Muted";
   if (held !== null && mood !== "listening") {
     if (!fs.existsSync(path.join(state, "talk_ready"))) words = "Holding to talk isn't on";
     else if (held > HEARD_BY_S && mood === "idle") words = "It isn't listening";
   }
-  return { mood, words, wave: mood === "speaking" ? wave(state, now) : null, jobs: jobs(state) };
+  return { mood: alert && mood === "idle" ? "alert" : mood, words, wave: mood === "speaking" ? wave(state, now) : null,
+    jobs: jobs(state), can };
 }
 
-module.exports = { look };
+module.exports = { look, json, NOTHING };

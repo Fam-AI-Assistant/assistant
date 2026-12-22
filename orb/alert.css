@@ -1,0 +1,77 @@
+/* Copyright (C) 2026 Project Maintainers
+   SPDX-License-Identifier: AGPL-3.0-or-later
+
+   The alerts' cards. Their window is as high as they are, up to a limit
+   (main.js); past that they scroll. */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+body {
+  overflow: hidden auto;
+  font: 13px/18px system-ui, sans-serif;
+  color: rgb(235 245 255);
+}
+
+/* A Mac with a mouse keeps its scroll bar showing, on a white strip. */
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { border-radius: 4px; background: rgb(140 200 255 / 45%); }
+
+#cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px;
+}
+
+article {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgb(255 110 110 / 60%);
+  background: rgb(26 12 18 / 95%);
+  overflow-wrap: anywhere;
+}
+
+article.gentle {
+  border-color: rgb(120 200 255 / 50%);
+  background: rgb(8 16 32 / 95%);
+}
+
+h1 {
+  margin: 0 0 4px;
+  font: 600 13px/18px system-ui, sans-serif;
+}
+
+p { margin: 0 0 8px; white-space: pre-line; }
+p.also { font-size: 11px; line-height: 15px; opacity: 0.85; }
+
+footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+}
+
+time { opacity: 0.75; }
+
+button {
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid rgb(140 200 255 / 45%);
+  border-radius: 11px;
+  background: rgb(20 34 60);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 20px;
+}
+
+button:hover { background: rgb(40 80 140); }
+
+#all { align-self: flex-end; }

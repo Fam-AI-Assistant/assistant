@@ -13,8 +13,8 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_walls import HOUSE, OWNER, Case
 
 from assistant import (
-    alerts, brain as brain_mod, config, credentials, household as hh, json_state, lockdown, messages, packets,
-    private_logs, reminder_tools, reminders, web_guard)
+    alerts, brain as brain_mod, config, credentials, household as hh, json_state, lockdown, messages, orb_controls,
+    packets, private_logs, reminder_tools, reminders, web_guard)
 
 REAL_NOTIFY, REAL_SEND = alerts.notify, alerts._send_email
 _TODAY = datetime.now().date()
@@ -36,10 +36,11 @@ class Shown:
     """Stands in for the Mac's notifications: what was shown, and whether it showed."""
 
     def __init__(self, works=True):
-        self.works, self.seen = works, []
+        self.works, self.seen, self.how = works, [], []
 
-    def __call__(self, title, text):
+    def __call__(self, title, text, **how):
         self.seen.append((title, text))
+        self.how.append(how)
         return self.works
 
 
@@ -208,6 +209,21 @@ class Alerts(RemCase):
         self.assertIn("do shell script", argv[4])                                    # the words ride as an argument
         with mock.patch.object(alerts.subprocess, "run", side_effect=OSError("no screen")):
             self.assertFalse(REAL_NOTIFY("Hi", "there"))
+
+    def test_the_orb_comes_first_and_macos_when_it_cant(self):
+        with mock.patch.object(alerts, "macos_notification", return_value=True) as mac:
+            with mock.patch.object(orb_controls, "show_alert", return_value=True) as orb:
+                self.assertTrue(REAL_NOTIFY("Hi", "there", entry="a" * 12, security=True))
+            orb.assert_called_once_with("Hi", "there", entry="a" * 12, security=True)
+            mac.assert_not_called()           # never both
+            for cant in ({"return_value": False}, {"side_effect": RuntimeError("boom")}):
+                with mock.patch.object(orb_controls, "show_alert", **cant):
+                    self.assertTrue(REAL_NOTIFY("Hi", "there"))
+            self.assertEqual(mac.call_count, 2)
+
+    def test_an_alert_tells_the_orb_which_entry_it_is(self):
+        went = alerts.on_the_mac("Line stopped", "It stopped.", tag="t", security=True)
+        self.assertEqual(self.shown.how, [{"entry": went["saved"], "tag": "t", "security": True}])
 
     def test_owner_with_no_phone_and_no_email_still_gets_the_mac(self):
         went = alerts.owner("Line stopped", "The kitchen line stopped answering.")

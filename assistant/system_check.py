@@ -19,15 +19,16 @@ so the owner can see each one arrive.
 from __future__ import annotations
 
 import os
+import plistlib
 import shutil
 import sys
 import time
 
 from assistant import (
-    alerts, choices, config, credentials, heartbeat, household, line_watchdog, private_logs, signin_expiry,
-    vendor_status)
+    alerts, choices, config, credentials, heartbeat, household, line_watchdog, orb_controls, private_logs,
+    signin_expiry, vendor_status)
 
-ITEMS = ("everything", "running", "signin", "services", "disk", "setup", "alerts", "privacy")
+ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "setup", "alerts", "privacy")
 DISK = "/System/Volumes/Data"
 LOW_GB, DANGER_GB = 20.0, 8.0
 KEYS = {"brave-search": "web search", "safe-browsing": "checking what web search finds (without it, nothing is shown)"}
@@ -51,6 +52,33 @@ def running(now: float | None = None) -> tuple[list[str], list[str]]:
     if probs and not heartbeat.program_running(now):
         probs += [s for s in line_watchdog.status_lines(now) if not s.startswith("Nothing wrong")]
     return probs, ([] if probs else ["Everything that should be running is running."])
+
+
+def orb(now: float | None = None) -> tuple[list[str], list[str]]:
+    """The orb, and whether it was muted there. A quiet voice that nobody
+    remembers muting looks like a broken one."""
+    fine = ["It's muted, so nothing is said out loud (the orb's Mute button turns that off)."
+            ] if orb_controls.was_muted() else []
+    app = config.ORB_APP
+    if not app.exists():
+        probs = []
+        if _started_by_the_orb():
+            probs = ["the orb was taken off this Mac, and the assistant starts through it, so it won't start at the "
+                     "next login. Running python -m assistant.main agents install puts that right"]
+        return probs, [*fine, "The orb isn't built on this Mac, so alerts show as the Mac's own notifications."]
+    if orb_controls.up(now):
+        return [], ["The orb is up.", *fine]
+    return [], [f"The orb isn't open, so alerts show as the Mac's own notifications. To open it: {app.name}, in the "
+                "Applications folder in your home folder.", *fine]
+
+
+def _started_by_the_orb() -> bool:
+    from assistant import main
+    try:
+        plist = plistlib.loads((main.AGENTS / f"{line_watchdog.label('main')}.plist").read_bytes())
+        return str(config.ORB_APP) + "/" in str(plist["ProgramArguments"][0])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return False
 
 
 def signin(now: float | None = None) -> tuple[list[str], list[str]]:
@@ -132,7 +160,7 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
     return [], ["Only this Mac account can open the assistant's own folder."]
 
 
-CHECKS = {"running": running, "signin": signin, "services": services, "disk": disk, "setup": setup,
+CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk, "setup": setup,
           "alerts": reaching, "privacy": privacy}
 
 
@@ -205,8 +233,9 @@ def servers(line: str | None) -> dict:
     from claude_agent_sdk import create_sdk_mcp_server, tool
 
     @tool("system_check", "Check whether the assistant itself is working: everything, or one of running (its own "
-          "parts), signin (when the Claude sign-in runs out), services (outages at Anthropic, Google and the rest), "
-          "disk, setup, alerts (whether the owner can be reached) or privacy. It only looks.", {
+          "parts), orb (whether it's open, and whether the voice is muted), signin (when the Claude sign-in runs "
+          "out), services (outages at Anthropic, Google and the rest), disk, setup, alerts (whether the owner can be "
+          "reached) or privacy. It only looks.", {
               "type": "object", "properties": {"item": {"type": "string", "enum": list(ITEMS)}}})
     async def check_tool(given):
         return _reply(await asyncio.to_thread(tool_answer, line, given or {}))

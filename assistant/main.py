@@ -26,6 +26,8 @@
 # spoken session commands and asking-mode switches wait for the shared Mac's
 # restricted console; the ones that change a setting stay the owner's, from
 # setup.
+# Changed 2026-12-21: it does what the orb's buttons ask (stop, replay, mute),
+# and macOS starts the orb too, and the program through it.
 """The assistant itself: the voice at the Mac, the typing page, and every loop behind them.
 
 One program, started by macOS when the owner logs in (or by run.sh in a
@@ -37,7 +39,9 @@ Terminal window). It runs:
                     the last. A question it asks waits for the next thing
                     said. What's said both ways goes in the line's
                     conversation (transcript.py). Finished background work
-                    is told when nobody's in the middle of anything.
+                    is told when nobody's in the middle of anything. The
+                    orb's Stop, Replay and mute are done here too
+                    (orb_controls.py).
   keeping it ready  the conversation is opened a little after the start,
                     summed up when it grows long and the line is quiet
                     (compaction.py), and kept warm only if the owner turned
@@ -58,9 +62,9 @@ again from in here if it stops with trouble.
 
     python -m assistant.main                  everything
     python -m assistant.main --no-voice       everything but the microphone, talk key and voice
-    python -m assistant.main agents           whether macOS starts it, and the watch
-    python -m assistant.main agents install   start it with the Mac, and the watch beside it
-    python -m assistant.main agents remove    stop both and take them out
+    python -m assistant.main agents           whether macOS starts it, the orb and the watch
+    python -m assistant.main agents install   start them with the Mac (the orb only once it's built)
+    python -m assistant.main agents remove    stop them and take them out
 """
 from __future__ import annotations
 
@@ -78,8 +82,8 @@ from pathlib import Path
 
 from assistant import (
     alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
-    line_quiet, line_watchdog, morning_recap, notes_tool, packets, private_logs, reminders, screen_tools,
-    secret_shapes, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
+    line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, private_logs, reminders,
+    screen_tools, secret_shapes, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -132,7 +136,7 @@ def job_tools(line: str) -> dict:
 
 class Silent:
     """In place of the voice when there's no speaking (--no-voice)."""
-    speaking = False
+    speaking = muted = can_replay = False
 
     def say(self, text: str) -> None:
         pass
@@ -145,6 +149,12 @@ class Silent:
 
     def shut_up(self) -> None:
         pass
+
+    def mute(self, on: bool) -> None:
+        pass
+
+    def replay(self) -> bool:
+        return False
 
     def wait_done(self, timeout: float | None = None) -> bool:
         return True
@@ -167,6 +177,9 @@ class MacLine:
         self._question: asyncio.Future | None = None
         self._asked_at = 0.0
         self._opening = asyncio.Lock()
+        self.listening = lambda: False        # whether a microphone is open (Listening)
+        self._enough = False                  # they pressed Stop on it, so it isn't told again
+        self._stopped_at = float("-inf")
 
     # ---- what's going on --------------------------------------------------------------------
 
@@ -253,6 +266,39 @@ class MacLine:
         if task:
             await asyncio.wait({task})        # never raises, and our own cancelling still reaches us
 
+    # ---- the orb's buttons (orb_controls.py) ------------------------------------------------------
+
+    async def stop_talking(self) -> None:
+        """Stop: whatever's being answered, asked or said ends here."""
+        self._enough, self._stopped_at = True, self.now()
+        try:
+            await self.cut_off()
+        finally:
+            self._enough = False
+        self.mouth.shut_up()                  # it may still have been saying an answer that was finished
+        signals.static_stop()
+        if not self.listening():
+            signals.set_state("idle")
+
+    def replay(self) -> None:
+        """Replay: the last thing said, again. Not over an answer that's still
+        being made, but a question that's waiting can be heard again."""
+        if self.waiting_answer or not (self.task and not self.task.done()):
+            self.mouth.replay()
+
+    def mute(self, on: bool) -> None:
+        self.mouth.mute(on)
+        orb_controls.keep_muted(on)
+        if on:
+            signals.static_stop()
+
+    def controls(self) -> dict:
+        """What the orb's buttons would do right now."""
+        working = bool(self.task and not self.task.done())
+        return {"voice": not isinstance(self.mouth, Silent), "muted": bool(self.mouth.muted),
+                "stop": working or bool(self.mouth.speaking), "asking": self.waiting_answer,
+                "replay": bool(self.mouth.can_replay) and (self.waiting_answer or not working)}
+
     async def open(self) -> None:
         """Opens the line's conversation if it isn't open. Costs nothing."""
         async with self._opening:
@@ -264,7 +310,8 @@ class MacLine:
         signals.add_said(False, text)
         await asyncio.to_thread(spend_gate.heard, self.line, text)   # the owner's own line, or the Mac if they chose
         signals.set_state("thinking")
-        signals.static_start()
+        if not self.mouth.muted:
+            signals.static_start()
         said, batch, cut = [], [], False
         try:
             async with self._opening:         # a conversation being opened finishes first
@@ -313,9 +360,12 @@ class MacLine:
 
     async def tell_finished(self) -> bool:
         """Starts telling finished background work, if nobody's in the middle
-        of anything and the line has been quiet a little while."""
-        if self.busy or self.desk is None:
+        of anything and the line has been quiet a little while. While it's
+        muted nobody would hear it, so it waits."""
+        if self.busy or self.desk is None or self.mouth.muted:
             return False
+        if self.now() - self._stopped_at < TELL_AFTER_QUIET_S:
+            return False                      # somebody just pressed Stop
         if await asyncio.to_thread(self.quiet_for) < TELL_AFTER_QUIET_S or self.busy:
             return False
         self.task = asyncio.ensure_future(self._tell())
@@ -326,15 +376,25 @@ class MacLine:
         if not words:
             return
         try:
-            self.mouth.say(words)
-            await asyncio.to_thread(self.mouth.wait_done, 600)
+            if not self.mouth.muted:
+                self.mouth.say(words)
+                await asyncio.to_thread(self.mouth.wait_done, 600)
+            if self.mouth.muted:              # muted since it began, so they didn't hear it, or not all of it
+                await asyncio.to_thread(self.desk.not_told)
+                return
         except asyncio.CancelledError:
-            await asyncio.shield(asyncio.to_thread(self.desk.not_told))
+            if self._enough:                  # they heard what it was and stopped it: that's told
+                self._told(words + " [cut off]")
+            else:
+                await asyncio.shield(asyncio.to_thread(self.desk.not_told))
             raise
-        transcript.append(self.line, True, words, SPOKEN, kind="job result")
-        signals.add_said(True, words)
+        self._told(words)
         if isinstance(self.mouth, Silent):
             signals.set_state("idle")
+
+    def _told(self, words: str) -> None:
+        transcript.append(self.line, True, words, SPOKEN, kind="job result")
+        signals.add_said(True, words)
 
     async def keep_telling(self, stop: asyncio.Event, every_s: float = TELL_EVERY_S) -> None:
         while not stop.is_set():
@@ -397,6 +457,10 @@ class Listening:
         self.inbox: asyncio.Queue = asyncio.Queue()
         self.stopped = threading.Event()
         self._recording = threading.Lock()    # one microphone at a time
+
+    def recording(self) -> bool:
+        """A held key or button has the microphone open."""
+        return self._recording.locked()
 
     def put(self, text: str, spoke_from: float | None, typed: bool) -> None:
         """From any thread."""
@@ -520,7 +584,9 @@ async def mac_line(stop: asyncio.Event, voice: bool, wake=None) -> None:
         line = MacLine(mouth)
         line.desk = desk_mod.Desk(household.MAC, servers=conversation_tools(household.MAC), ask=line.ask_person,
                                   aloud=not isinstance(mouth, Silent), wake=wake)
+        mouth.mute(orb_controls.was_muted())
         listening = Listening(line, loop)
+        line.listening = listening.recording
         if CFG["text_chat"]["enabled"]:
             from assistant import text_chat
             page = text_chat.start(listening.typed, household.assistant_name(), CFG["text_chat"]["port"],
@@ -542,7 +608,8 @@ async def mac_line(stop: asyncio.Event, voice: bool, wake=None) -> None:
                 mouth.say(_greeting(CFG["greeting"], CFG["ptt_key"]))
         signals.set_state("idle")
         tasks = [asyncio.ensure_future(listening.serve(stop)), asyncio.ensure_future(line.keep_telling(stop)),
-                 asyncio.ensure_future(line.keep_ready_loop(stop))]
+                 asyncio.ensure_future(line.keep_ready_loop(stop)),
+                 asyncio.ensure_future(orb_controls.serve(line, listening.recording, stop))]
         stopping = asyncio.ensure_future(stop.wait())
         try:
             await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
@@ -650,6 +717,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),
              "tidying": asyncio.ensure_future(keep_tidy(stop)),
              "the screen's list of jobs": asyncio.ensure_future(keep_jobs_shown(stop)),
+             "the orb's alerts": asyncio.ensure_future(orb_controls.keep_swept(stop)),
              "the Mac's line": asyncio.ensure_future(run_mac(stop, voice, jobs.wake))}
     for name, runner in loops.items():
         tasks[heartbeat.RUNNERS[name][0]] = asyncio.ensure_future(runner.run())
@@ -673,28 +741,79 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
                 loop.remove_signal_handler(sig)
 
 
+# ---- started by the orb's helper --------------------------------------------------------------------------------
+
+def _orphaned_when(gone, stop_wait_s: float = STOP_WAIT_S + 5, every_s: float = 2, sleep=time.sleep,
+                   ask=lambda: os.kill(os.getpid(), signal.SIGTERM), leave=lambda: os._exit(1)) -> None:
+    """Asks the program to stop once whatever started it is gone, and ends it
+    if it's too stuck to."""
+    while not gone():
+        sleep(every_s)
+    ask()
+    sleep(stop_wait_s)
+    leave()
+
+
+def stay_with_the_helper() -> bool:
+    """The orb's helper app starts this and stays beside it. When macOS has to
+    end a helper that won't stop, a stuck program would be left behind, holding
+    main.lock against the new one. So a thread watches for that."""
+    was = os.getppid()
+    got = line_watchdog._run([line_watchdog.PS, "-o", "comm=", "-p", str(was)], timeout=5)
+    if not got or not (got.stdout or "").strip().endswith("/Contents/Helpers/Assistant.app/Contents/MacOS/Assistant"):
+        return False
+    threading.Thread(target=_orphaned_when, args=(lambda: os.getppid() != was,), daemon=True,
+                     name="stay-with-the-helper").start()
+    return True
+
+
 # ---- starting with the Mac ----------------------------------------------------------------------------------
 
-def agent_files(python: str | None = None, repo: Path = REPO) -> dict[str, dict]:
-    """What macOS is given to start the program when the owner logs in, and
-    the watch for dead lines once a minute beside it, by kind."""
+# In the order they're started: the watch last, so it finds the others there.
+AGENT_KINDS = {"main": "The assistant", "orb": "The orb", "watchdog": "The watch for dead lines"}
+
+
+def orb_app() -> tuple[Path | None, str]:
+    """The orb on this Mac, if it's built and sound, or None and why not."""
+    from assistant import orb_build                       # it needs nothing of the rest, nor the rest it
+    if not orb_build.ORB_APP.exists():
+        return None, "not built yet"
+    try:
+        wrong = orb_build.problems(orb_build.ORB_APP)
+    except orb_build.NotBuilt as e:
+        wrong = [str(e)]
+    return (None, "; ".join(wrong)) if wrong else (orb_build.ORB_APP, "")
+
+
+def agent_files(python: str | None = None, repo: Path = REPO, orb: Path | None = None) -> dict[str, dict]:
+    """What macOS is given to start the program when the owner logs in, the
+    orb, and the watch for dead lines once a minute beside them, by kind.
+
+    With an orb, the program is started by the orb's helper app, so what macOS
+    asks for is asked in the assistant's own name. It takes no words and sets
+    its own folder and settings. Without one, Python starts it."""
     python = python or str(repo / ".venv" / "bin" / "python")
     home = Path.home()
     env = {"PATH": f"{home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}
     if os.environ.get("ASSISTANT_HOME"):
         env["ASSISTANT_HOME"] = str(private_logs.HOME)
-    logs = private_logs.HOME / "logs"
-    return {
-        "main": {"Label": line_watchdog.label("main"), "ProgramArguments": [python, "-m", "assistant.main"],
-                 "WorkingDirectory": str(repo), "EnvironmentVariables": env, "RunAtLoad": True,
-                 "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 30, "ProcessType": "Interactive",
-                 "StandardOutPath": str(logs / "main.out"), "StandardErrorPath": str(logs / "main.out")},
-        "watchdog": {"Label": line_watchdog.label("watchdog"),
-                     "ProgramArguments": [python, "-m", "assistant.line_watchdog"],
-                     "WorkingDirectory": str(repo), "EnvironmentVariables": env, "RunAtLoad": True,
-                     "StartInterval": 60, "ProcessType": "Background",
-                     "StandardOutPath": str(logs / "watchdog.out"), "StandardErrorPath": str(logs / "watchdog.out")},
-    }
+    by_python = {"WorkingDirectory": str(repo), "EnvironmentVariables": env}
+    # Ended on purpose (Quit, say) stays ended; a crash is started again.
+    stays = {"RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 30,
+             "ProcessType": "Interactive"}
+    files = {"main": {"ProgramArguments": [python, "-m", "assistant.main"], **by_python, **stays}}
+    if orb:
+        helper = orb / "Contents/Helpers/Assistant.app/Contents/MacOS/Assistant"
+        files["main"] = {"ProgramArguments": [str(helper)], **stays}
+        files["orb"] = {"ProgramArguments": [str(orb / "Contents/MacOS/Assistant")], **stays}
+    files["watchdog"] = {"ProgramArguments": [python, "-m", "assistant.line_watchdog"], **by_python, "RunAtLoad": True,
+                         "StartInterval": 60, "ProcessType": "Background"}
+    for kind, plist in files.items():
+        out = str(private_logs.HOME / "logs" / f"{kind}.out")
+        plist.update({"Label": line_watchdog.label(kind), "StandardOutPath": out, "StandardErrorPath": out})
+        if orb:                               # so System Settings shows them as the assistant's
+            plist["AssociatedBundleIdentifiers"] = [line_watchdog.label("orb")]
+    return files
 
 
 def _launchctl(args: list[str]) -> bool:
@@ -709,30 +828,47 @@ def _target(label: str = "") -> str:
     return f"gui/{os.getuid()}" + (f"/{label}" if label else "")
 
 
-def _gone(launchctl, label: str, sleep, tries: int = 20) -> None:
-    """macOS lets go of a service a moment after bootout returns; starting it
-    again before then fails."""
+def _gone(launchctl, label: str, sleep, tries: int = 100) -> None:
+    """macOS lets go of a service a moment after bootout returns, and gives one
+    that's slow to stop twenty seconds; starting it again before then fails."""
     for _ in range(tries):
         if not launchctl(["print", _target(label)]):
             return
         sleep(0.25)
 
 
+def _end_an_orb_opened_by_hand() -> bool:
+    pid = line_watchdog.orb_opened_by_hand()
+    if pid:
+        line_watchdog.end_orb(pid)
+    return bool(pid)
+
+
 def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | None = None,
                    sleep=time.sleep) -> list[str]:
-    """Sets macOS to start the program and the watch, and starts them. Run
-    again, it replaces what it set before. What happened, a line each."""
-    files = agent_files(python)
-    if not os.access(files["main"]["ProgramArguments"][0], os.X_OK):
+    """Sets macOS to start the program, the orb if it's built, and the watch,
+    and starts them. Run again, it replaces what it set before. What happened,
+    a line each."""
+    orb, why_not = orb_app()
+    files = agent_files(python, orb=orb)
+    if not os.access(files["watchdog"]["ProgramArguments"][0], os.X_OK):
         return ["Not set up: there's no Python for it yet. Run install.sh first."]
     private_logs.owner_only(private_logs.HOME / "logs")
     folder.mkdir(parents=True, exist_ok=True)
     said = []
-    for kind in ("watchdog", "main"):         # the watch let go first, so it can't start the old program again
-        label = files[kind]["Label"]
+    for kind in reversed(AGENT_KINDS):        # the watch let go first, so it can't start the old ones again
+        label = line_watchdog.label(kind)
         launchctl(["bootout", _target(label)])    # not loaded is fine
         _gone(launchctl, label, sleep)
-    for kind in ("main", "watchdog"):         # the program first, so the watch finds it there
+        if kind not in files:
+            (folder / f"{label}.plist").unlink(missing_ok=True)
+    _end_an_orb_opened_by_hand()              # or the new one would find it there and leave
+    for kind, what in AGENT_KINDS.items():
+        if kind not in files:
+            said.append(f"{what}: not set to start with the Mac. " + (
+                "It isn't built yet." if why_not == "not built yet" else
+                f"Something's wrong with it ({why_not}). Build it again, then do this again."))
+            continue
         plist = files[kind]
         path = folder / f"{plist['Label']}.plist"
         tmp = path.with_name(f".{path.name}.{os.urandom(4).hex()}")
@@ -745,38 +881,39 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
                 ok = True
                 break
             sleep(1)
-        what = "the assistant" if kind == "main" else "the watch for dead lines"
-        said.append(f"{what[0].upper()}{what[1:]}: " + (
+        said.append(f"{what}: " + (
             "set to start with the Mac, and started." if ok else
             "set to start with the Mac, but macOS didn't start it now; it starts at the next login."))
     return said
 
 
 def remove_agents(folder: Path = AGENTS, launchctl=_launchctl) -> list[str]:
-    """Stops the watch, then the program, and takes both out."""
+    """Stops the watch, then the orb and the program, and takes them all out."""
     said = []
-    for kind in ("watchdog", "main"):         # the watch first, so it doesn't start the program again
+    for kind in reversed(AGENT_KINDS):        # the watch first, so it doesn't start the others again
         label = line_watchdog.label(kind)
         launchctl(["bootout", _target(label)])
         path = folder / f"{label}.plist"
         gone = path.exists()
         path.unlink(missing_ok=True)
-        what = "the assistant" if kind == "main" else "the watch for dead lines"
-        said.append(f"{what[0].upper()}{what[1:]}: {'stopped and taken out' if gone else 'was not set up'}.")
+        if kind == "orb":
+            gone = _end_an_orb_opened_by_hand() or gone
+        said.append(f"{AGENT_KINDS[kind]}: {'stopped and taken out' if gone else 'was not set up'}.")
     return said
 
 
 def agents_status(folder: Path = AGENTS) -> list[str]:
     said = []
-    for kind in ("main", "watchdog"):
+    for kind, what in AGENT_KINDS.items():
         label = line_watchdog.label(kind)
-        what = "The assistant" if kind == "main" else "The watch for dead lines"
         if not (folder / f"{label}.plist").exists():
             said.append(f"{what}: not set to start with the Mac.")
             continue
         loaded, pid = line_watchdog.loaded(label)
         said.append(f"{what}: set to start with the Mac; " + (
-            "running." if pid else "loaded, waiting for its next turn." if loaded else "not loaded right now."))
+            "running." if pid else
+            ("loaded, waiting for its next turn." if kind == "watchdog" else "stopped right now.") if loaded
+            else "not loaded right now."))
     return said
 
 
@@ -798,6 +935,7 @@ def main(argv: list[str]) -> int:
         print("It's already running for this assistant folder. If macOS starts it, "
               "python -m assistant.main agents remove stops that first.")
         return 1
+    stay_with_the_helper()
     try:
         asyncio.run(run(voice=argv != ["--no-voice"]))
     finally:

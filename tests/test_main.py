@@ -8,6 +8,7 @@ import os
 import plistlib
 import re
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -18,8 +19,8 @@ from tests.test_walls import OWNER, Case
 
 from assistant import (
     alerts, brain as brain_mod, compaction, config, dashboards, deferred, flight_recorder, heartbeat,
-    household as hh, line_watchdog, main, morning_recap, reminders, signals, spend_gate, transcript,
-    upkeep, warmup)
+    household as hh, line_watchdog, main, morning_recap, orb_build, orb_controls, reminders, signals, spend_gate,
+    transcript, upkeep, warmup)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -29,6 +30,7 @@ class Mouth:
 
     def __init__(self):
         self.said, self.speaking, self.shut, self.ended = [], False, 0, 0
+        self.muted, self.can_replay, self.replayed = False, False, 0
         self.hold = None                      # set: wait_done waits on it
 
     def say(self, text):
@@ -44,6 +46,13 @@ class Mouth:
         self.shut += 1
         if self.hold:
             self.hold.set()
+
+    def mute(self, on):
+        self.muted = on
+
+    def replay(self):
+        self.replayed += 1
+        return True
 
     def wait_done(self, timeout=None):
         if self.hold:
@@ -305,6 +314,121 @@ class Questions(LineCase):
         self.assertEqual(got["answer"], "")
         self.assertIn(("say", "No answer, so I didn't."), self.mouth.said)
         self.assertFalse(self.line.waiting_answer)
+
+
+class Buttons(LineCase):
+    """What the orb's Stop, Replay and Mute do to the Mac's line."""
+
+    def state(self):
+        return (signals.folder() / "voice_state").read_text()
+
+    async def test_stop_ends_an_answer_that_is_being_made(self):
+        self.line.desk.hang = asyncio.Event()
+        await self.line.heard("tell me a long story")
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.line.controls()["stop"])
+        task = self.line.task
+        await self.line.stop_talking()
+        self.assertTrue(task.done())
+        self.assertEqual(self.line.desk.brain.interrupted, 1)
+        self.assertEqual(self.state(), "idle")
+        self.assertFalse(self.line.controls()["stop"])
+
+    async def test_stop_ends_one_that_is_only_still_being_said(self):
+        self.mouth.speaking = True
+        self.assertTrue(self.line.controls()["stop"])
+        await self.line.stop_talking()
+        self.assertEqual(self.mouth.shut, 1)
+
+    async def test_stop_never_shuts_a_microphone_or_says_idle_over_it(self):
+        signals.set_state("listening")
+        self.line.listening = lambda: True
+        await self.line.stop_talking()
+        self.assertEqual(self.state(), "listening")
+
+    async def test_stop_on_a_question_is_a_no(self):
+        got = {}
+
+        async def ask(text, **kw):
+            got["answer"] = await self.line.ask_person("Can I set that reminder?")
+            yield "Okay."
+        self.line.desk.ask = ask
+        await self.line.heard("remind us about the bins")
+        await asyncio.sleep(0.05)
+        self.assertTrue(self.line.controls()["asking"])
+        await self.line.stop_talking()
+        self.assertNotIn("answer", got)       # that turn is over, so nothing was said yes to
+        self.assertFalse(self.line.waiting_answer)
+
+    async def test_stopped_job_news_counts_as_told(self):
+        self.clock[0] = self.line.started + 60
+        self.line.desk.results = "A long report."
+        self.mouth.hold = threading.Event()
+        await self.line.tell_finished()
+        await asyncio.sleep(0.05)
+        await self.line.stop_talking()
+        self.assertEqual(self.line.desk.not_told_n, 0)
+        self.assertEqual(self.said(), [(True, "A long report. [cut off]")])
+
+    async def test_job_news_isnt_begun_again_right_after_a_stop(self):
+        self.clock[0] = self.line.started + 60
+        self.line.desk.results = "A long report."
+        await self.line.stop_talking()
+        self.assertFalse(await self.line.tell_finished())
+        self.clock[0] += main.TELL_AFTER_QUIET_S
+        self.assertTrue(await self.line.tell_finished())
+
+    async def test_job_news_muted_while_its_words_are_made_or_said_isnt_told(self):
+        async def results():
+            if self.when == "made":
+                self.line.mute(True)
+            return "Done."
+        self.line.desk.tell_results = results
+        for n, self.when in enumerate(("made", "said"), 1):
+            self.clock[0] = self.line.started + 60
+            self.mouth.hold = threading.Event()
+            self.assertTrue(await self.line.tell_finished())
+            await asyncio.sleep(0.05)
+            self.line.mute(True)
+            self.mouth.hold.set()
+            await self.settle()
+            self.assertEqual((self.line.desk.not_told_n, self.said()), (n, []), self.when)
+            self.line.mute(False)
+
+    async def test_replay(self):
+        self.line.replay()
+        self.assertEqual(self.mouth.replayed, 1)
+        self.line.desk.hang = asyncio.Event()
+        await self.line.heard("tell me a story")
+        await asyncio.sleep(0.05)
+        self.mouth.can_replay = True
+        self.assertFalse(self.line.controls()["replay"])
+        self.line.replay()                    # not over an answer that's being made
+        self.assertEqual(self.mouth.replayed, 1)
+        await self.line.stop_talking()
+        self.assertTrue(self.line.controls()["replay"])
+
+    async def test_muted_is_kept_and_job_news_waits_for_the_voice(self):
+        self.line.mute(True)
+        self.assertTrue(self.mouth.muted)
+        self.assertTrue(orb_controls.was_muted())
+        self.clock[0] = self.line.started + 60
+        self.line.desk.results = "Done."
+        self.assertFalse(await self.line.tell_finished())
+        with mock.patch.object(signals, "static_start") as thinking:
+            await self.line.heard("hello", typed=True)
+            await self.settle()
+        thinking.assert_not_called()
+        self.assertEqual(self.said()[-1], (True, "Sure thing. It's on. All set. Done."))     # the page still has it
+        self.line.mute(False)
+        self.assertFalse(orb_controls.was_muted())
+        self.clock[0] = time.time() + 60
+        self.assertTrue(await self.line.tell_finished())
+
+    async def test_without_a_voice_there_is_nothing_to_mute(self):
+        line = main.MacLine(main.Silent())
+        self.assertEqual(line.controls(), {"voice": False, "muted": False, "stop": False, "asking": False, "replay": False})
+        line.replay()
 
 
 class WithoutAVoice(Case, unittest.IsolatedAsyncioTestCase):
@@ -646,7 +770,13 @@ class Launch(Case):
         self.python = self.folder / "python"
         self.python.write_text("")
         self.python.chmod(0o700)
-        self.calls = []
+        self.calls, self.orb = [], (None, "not built yet")
+        self.by_hand, self.ended = None, []
+        for p in (mock.patch.object(main, "orb_app", lambda: self.orb),
+                  mock.patch.object(line_watchdog, "orb_opened_by_hand", lambda: self.by_hand),
+                  mock.patch.object(line_watchdog, "end_orb", lambda pid: self.ended.append((pid, len(self.calls))))):
+            p.start()
+            self.addCleanup(p.stop)
 
     def launchctl(self, args):
         self.calls.append(args)
@@ -668,13 +798,13 @@ class Launch(Case):
 
     def test_install_sets_the_program_up_before_the_watch(self):
         said = self.install()
-        self.assertEqual(len(said), 2)
-        self.assertTrue(all("and started" in x for x in said))
+        self.assertEqual(["and started" in x for x in said], [True, False, True])
+        self.assertIn("isn't built yet", said[1])
         main_label, watch_label = line_watchdog.label("main"), line_watchdog.label("watchdog")
         boots = [c for c in self.calls if c[0] == "bootstrap"]
         self.assertEqual([Path(c[2]).stem for c in boots], [main_label, watch_label])
         outs = [c[1].rsplit("/", 1)[1] for c in self.calls if c[0] == "bootout"]
-        self.assertEqual(outs, [watch_label, main_label])               # what was there goes first, the watch first
+        self.assertEqual(outs, [watch_label, line_watchdog.label("orb"), main_label])     # the watch goes first
         self.assertLess(self.calls.index(["bootout", f"gui/{os.getuid()}/{main_label}"]),
                         self.calls.index(boots[0]))
         got = plistlib.loads((self.folder / f"{main_label}.plist").read_bytes())
@@ -707,16 +837,51 @@ class Launch(Case):
         said = self.install(launchctl=flaky)
         self.assertIn("and started", said[0])
         said = self.install(launchctl=lambda args: args[0] == "bootout")
-        self.assertTrue(all("next login" in x for x in said))
+        self.assertEqual(["next login" in x for x in said], [True, False, True])
+
+    def test_with_the_orb_built_it_starts_too_and_the_program_through_it(self):
+        self.orb = (Path("/made-up/Assistant.app"), "")
+        said = self.install()
+        self.assertTrue(all("and started" in x for x in said), said)
+        labels = [line_watchdog.label(k) for k in ("main", "orb", "watchdog")]
+        self.assertEqual([Path(c[2]).stem for c in self.calls if c[0] == "bootstrap"], labels)
+        got = [plistlib.loads((self.folder / f"{name}.plist").read_bytes()) for name in labels]
+        self.assertEqual([p["ProgramArguments"] for p in got[:2]],        # neither takes a word
+                         [["/made-up/Assistant.app/Contents/Helpers/Assistant.app/Contents/MacOS/Assistant"],
+                          ["/made-up/Assistant.app/Contents/MacOS/Assistant"]])
+        for p in got[:2]:
+            self.assertNotIn("EnvironmentVariables", p)
+            self.assertEqual(p["KeepAlive"], {"SuccessfulExit": False})   # quit stays quit
+        self.assertEqual({tuple(p["AssociatedBundleIdentifiers"]) for p in got}, {(labels[1],)})
+
+    def test_an_orb_somebody_opened_themselves_makes_way(self):
+        self.orb, self.by_hand = (Path("/made-up/Assistant.app"), ""), 515
+        self.install()
+        [(pid, after)] = self.ended
+        self.assertEqual(pid, 515)
+        self.assertFalse(any(c[0] == "bootstrap" for c in self.calls[:after]))       # before the new one starts
+        self.ended.clear()
+        main.remove_agents(self.folder, launchctl=lambda args: True)
+        self.assertEqual(len(self.ended), 1)
+
+    def test_an_orb_with_something_wrong_starts_nothing(self):
+        self.orb = (Path("/made-up/Assistant.app"), "")
+        self.install()
+        self.orb = (None, "it was changed after it was signed")
+        said = self.install()
+        self.assertIn("it was changed after it was signed", said[1])
+        self.assertFalse((self.folder / f"{line_watchdog.label('orb')}.plist").exists())
+        got = plistlib.loads((self.folder / f"{line_watchdog.label('main')}.plist").read_bytes())
+        self.assertEqual(got["ProgramArguments"], [str(self.python), "-m", "assistant.main"])
 
     def test_remove_stops_the_watch_first(self):
         self.install()
         self.calls.clear()
         said = main.remove_agents(self.folder, self.launchctl)
         self.assertEqual([c[1].rsplit("/", 1)[1] for c in self.calls],
-                         [line_watchdog.label("watchdog"), line_watchdog.label("main")])
+                         [line_watchdog.label(k) for k in ("watchdog", "orb", "main")])
         self.assertFalse(any(p.suffix == ".plist" for p in self.folder.iterdir()))
-        self.assertTrue(all("taken out" in s for s in said))
+        self.assertEqual(["taken out" in s for s in said], [True, False, True])
         self.assertTrue(all("not set up" in s for s in main.remove_agents(self.folder, self.launchctl)))
 
     def test_nothing_is_set_up_without_its_python(self):
@@ -726,6 +891,36 @@ class Launch(Case):
 
     def test_status_without_anything_set_up(self):
         self.assertTrue(all("not set to start" in s for s in main.agents_status(self.folder)))
+
+
+class TheOrbsApp(unittest.TestCase):
+    def test_only_a_sound_one_is_used(self):
+        app = Path(tempfile.mkdtemp()) / "Assistant.app"
+        with mock.patch.object(orb_build, "ORB_APP", app), mock.patch.object(orb_build, "problems") as problems:
+            self.assertEqual(main.orb_app(), (None, "not built yet"))
+            app.mkdir()
+            problems.return_value = []
+            self.assertEqual(main.orb_app(), (app, ""))
+            problems.return_value = ["a", "b"]
+            self.assertEqual(main.orb_app(), (None, "a; b"))
+            problems.side_effect = orb_build.NotBuilt("macOS didn't answer")
+            self.assertEqual(main.orb_app(), (None, "macOS didn't answer"))
+
+
+class ByTheHelper(unittest.TestCase):
+    def test_only_the_orbs_helper_is_stayed_with(self):
+        for by, stays in (("/x/Assistant.app/Contents/Helpers/Assistant.app/Contents/MacOS/Assistant\n", True),
+                          ("-zsh\n", False), ("/sbin/launchd\n", False), (None, False)):
+            got = by and mock.Mock(stdout=by)
+            with mock.patch.object(line_watchdog, "_run", return_value=got), mock.patch.object(main.threading, "Thread") as t:
+                self.assertEqual(main.stay_with_the_helper(), stays, by)
+                self.assertEqual(t.called, stays)
+
+    def test_a_stuck_program_ends_after_its_helper(self):
+        did, looks = [], iter([False, False, True])
+        main._orphaned_when(lambda: next(looks), stop_wait_s=15, every_s=2, sleep=did.append,
+                            ask=lambda: did.append("asked"), leave=lambda: did.append("left"))
+        self.assertEqual(did, [2, 2, "asked", 15, "left"])
 
 
 # ---- what comes with it ----------------------------------------------------------------------------------

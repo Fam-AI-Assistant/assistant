@@ -22,6 +22,14 @@ line in the house's timeline. The owner hears (alerts.py) only when
 restarting didn't bring it back: once for each time it goes down, and once
 more when it's back.
 
+The orb (orb/main.js) is looked at too. It has a beat of its own, and one
+that's running but has stopped beating is started again the same way, on the
+second pass in a row that finds it so. One that was quit is left alone, and
+macOS itself starts again one that crashed.
+
+Nothing is judged on the first pass after the Mac was asleep: every beat is
+old then, and they're renewed within half a minute.
+
 A program macOS doesn't have loaded at all was stopped on purpose, or isn't
 set up yet: it's left alone and nobody is told. So is one that has never
 beaten here: there's nothing yet to judge it by.
@@ -31,29 +39,35 @@ beaten here: there's nothing yet to judge it by.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
 
-from assistant import alerts, flight_recorder, heartbeat, json_state, line_quiet, packets, private_logs
+from assistant import (
+    alerts, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
+from assistant.config import ORB_APP
 from assistant.vlog import log
 
 LAUNCHCTL = "/bin/launchctl"                  # by full path: nothing earlier on the PATH stands in for it
 PS = "/bin/ps"
 GRACE_S = 120
+ORB_STALE_S = 90                              # it beats every ten seconds (orb/main.js)
 SETTLE_S = 90
 MOST_RESTARTS = 3                             # an hour
 WAIT_TO_TELL_S = 30 * 60                      # a stopped loop waiting on a busy program, before the owner hears
 RETRY_TELL_S = 30 * 60                        # an alert that reached nobody is tried again this much later
-TAG = "watchdog"
+SLEPT_S = 180                                 # it looks once a minute, so a gap like this is the Mac asleep
+TAG, ORB_TAG = "watchdog", "watchdog-orb"
 
 
 def label(kind: str = "main") -> str:
     """The LaunchAgent's name for one of the assistant's own programs ("main",
-    "watchdog"). A second assistant on the same Mac (its own ASSISTANT_HOME)
+    "orb", "watchdog"). A second assistant on the same Mac (its own ASSISTANT_HOME)
     gets names of its own, so neither watch restarts the other's."""
     base = f"local.assistant.{kind}"
     if os.environ.get("ASSISTANT_HOME"):
@@ -65,9 +79,18 @@ def _state_path():
     return private_logs.HOME / "upkeep" / "watchdog.json"
 
 
-def load_state() -> dict:
-    got = json_state.read(_state_path(), {})
+def _orb_path():
+    return private_logs.HOME / "upkeep" / "watchdog-orb.json"
+
+
+def load_state(path=None) -> dict:
+    got = json_state.read(path or _state_path(), {})
     return got if isinstance(got, dict) else {}
+
+
+def _this_hour(st: dict, now: float) -> list[float]:
+    was = st.get("restarts")
+    return [float(r) for r in (was if isinstance(was, list) else []) if isinstance(r, (int, float)) and now - r < 3600]
 
 
 def _run(args: list[str], timeout: float = 15) -> subprocess.CompletedProcess | None:
@@ -107,19 +130,52 @@ def restart(name: str) -> bool:
     return bool(got and got.returncode == 0)
 
 
+def orb_opened_by_hand() -> int | None:
+    """The process id of an orb somebody opened themselves, from the
+    Applications folder say. macOS doesn't count that one as the service, so
+    nothing asked of the service reaches it."""
+    beat = orb_controls.beat()
+    if beat is None or beat["pid"] == loaded(label("orb"))[1]:
+        return None
+    got = _run([PS, "-o", "comm=", "-p", str(beat["pid"])], timeout=5)
+    ours = got and got.returncode == 0 and (got.stdout or "").strip() == str(ORB_APP / "Contents/MacOS/Assistant")
+    return beat["pid"] if ours else None
+
+
+def end_orb(pid: int, sleep=time.sleep, kill=os.kill) -> None:
+    """Asks that one to quit, and ends it if it can't."""
+    with contextlib.suppress(OSError):        # it's gone
+        kill(pid, signal.SIGTERM)
+        for _ in range(20):
+            sleep(0.25)
+            kill(pid, 0)
+        kill(pid, signal.SIGKILL)
+
+
 def _packet(what: str) -> dict:
     return packets.make(what, origin="code", sender="line watchdog", source="the watch for dead lines")
 
 
-def _tell(title: str, text: str) -> bool:
-    went = alerts.owner(title, text, tag=TAG, packet=_packet(text))
+def _tell(title: str, text: str, tag: str = TAG) -> bool:
+    went = alerts.owner(title, text, tag=tag, packet=_packet(text))
     return bool(went.get("mac") or went.get("email") or went.get("phone"))
 
 
 def check(now: float | None = None) -> str:
     """One pass. What it did, in a few words, for the log."""
     now = time.time() if now is None else now
+    before = heartbeat.last(heartbeat.WATCHDOG)
     heartbeat.beat(heartbeat.WATCHDOG, now)
+    slept = before is not None and now - before > SLEPT_S
+    did = _check_program(now, slept)
+    try:
+        orb = _check_orb(now, slept)
+    except Exception as e:                    # the orb is never why the assistant isn't watched
+        orb = f"the orb couldn't be looked at ({type(e).__name__})"
+    return f"{did}; {orb}" if orb else did
+
+
+def _check_program(now: float, slept: bool) -> str:
     st = load_state()
     name = label("main")
     is_loaded, pid = loaded(name)
@@ -132,8 +188,9 @@ def check(now: float | None = None) -> str:
     started = age_s(pid)
     if started is not None and started < GRACE_S:
         return "it was only just started"
-    restarts = [float(r) for r in st.get("restarts", []) if isinstance(r, (int, float)) and now - r < 3600]
-    st["restarts"] = restarts
+    if slept:
+        return "the Mac was asleep, so nothing is judged until the next look"
+    restarts = st["restarts"] = _this_hour(st, now)
     if heartbeat.program_running(now):
         stopped = heartbeat.stopped_inside(now)
         if not stopped:
@@ -170,10 +227,52 @@ def check(now: float | None = None) -> str:
     return f"{st['why']}; restarted" if done else f"{st['why']}; the restart didn't go through"
 
 
-def _alert_once(st: dict, now: float, title: str, text: str) -> None:
+def _check_orb(now: float, slept: bool) -> str:
+    """The same for the orb: "" when there's nothing to say about it."""
+    st = load_state(_orb_path())
+    name = label("orb")
+    is_loaded, pid = loaded(name)
+    beat = orb_controls.beat()
+    by_hand = None
+    if is_loaded and not pid:
+        pid = by_hand = orb_opened_by_hand()
+    if not pid or beat is None or heartbeat.last(heartbeat.WATCHDOG) != round(now, 1):
+        # Not set up, or quit; or it has never beaten; or nothing can be saved here, its beat included.
+        if st and not pid:
+            json_state.write(_orb_path(), {})
+        return ""
+    started = age_s(pid)
+    if slept or (started is not None and started < GRACE_S):
+        return ""
+    if abs(now - beat["at"]) <= ORB_STALE_S:
+        if st:
+            if st.get("alerted"):
+                _tell("The orb is back", "The orb on the Mac's screen is working again.", ORB_TAG)
+            json_state.write(_orb_path(), {"restarts": r} if (r := _this_hour(st, now)) else {})
+        return "the orb is back" if st.get("missed") else ""
+    st["missed"] = int(st.get("missed") or 0) + 1
+    restarts = st["restarts"] = _this_hour(st, now)
+    did = "the orb missed its beat"
+    if st["missed"] > 1 and not (restarts and now - restarts[-1] < SETTLE_S):
+        if restarts:
+            _alert_once(st, now, "The orb is stuck", "The orb on the Mac's screen stopped working, and starting it "
+                        "again didn't help. It keeps trying by itself. The assistant still works: the talk key and "
+                        "the typing page do what they did.", ORB_TAG)
+        if len(restarts) < MOST_RESTARTS:
+            if by_hand:
+                end_orb(by_hand)
+            done = restart(name)
+            restarts.append(now)
+            log("[watchdog] the orb stopped answering; restart " + ("sent" if done else "FAILED"))
+            did = "the orb stopped answering; " + ("restarted" if done else "the restart didn't go through")
+    json_state.write(_orb_path(), st)
+    return did
+
+
+def _alert_once(st: dict, now: float, title: str, text: str, tag: str = TAG) -> None:
     if st.get("alerted") or now - float(st.get("alert_tried") or 0) < RETRY_TELL_S:
         return
-    if _tell(title, text):
+    if _tell(title, text, tag):
         st["alerted"] = now
     else:
         st["alert_tried"] = now

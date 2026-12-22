@@ -533,14 +533,16 @@ def _go(r: dict, now: float, again: str = "") -> None:
     heading = f"{household.assistant_name()}: {title}"
     if r["scope"] == FAMILY:
         mac = sent.get("mac") or {}
-        if again:
-            alerts.notify(heading, r["text"])
+        if again:                             # closing it at the orb is opening it, so it stops coming back
+            alerts.notify(heading, r["text"], entry=mac.get("message"), gentle=True)
             return
         if not mac.get("shown"):
             if not mac.get("message"):
                 _reached(rid, "mac", message=messages.record(household.MAC, title, r["text"] + late,
                                                              packet=_packet(r), tag=f"reminder:{rid}"))
-            _reached(rid, "mac", shown=alerts.notify(heading, r["text"] + late), at=round(now, 1))
+            entry = ((_row(rid) or {}).get("sent") or {}).get("mac", {}).get("message")
+            _reached(rid, "mac", shown=alerts.notify(heading, r["text"] + late, entry=entry, gentle=True),
+                     at=round(now, 1))
         if r.get("by_owner"):
             for person in r["who"]:
                 for line in _own_lines(person):

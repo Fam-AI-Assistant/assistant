@@ -27,7 +27,7 @@ function pass(ms) {
     if (!due) break;
     const [id, t] = due;
     clock.now = Math.max(clock.now, t.at);
-    if (t.every) t.at += t.every; else drop(id);
+    if (t.every) t.at = clock.now + t.every; else drop(id);
     t.fn(clock.now);
   }
   clock.now = end;
@@ -50,13 +50,17 @@ const fs = {
   },
   renameSync(a, b) { files.set(b, files.get(a) ?? missing()); files.delete(a); },
   appendFileSync: (f, text) => { files.set(f, (files.get(f) || "") + text); },
+  readdirSync: (d) => {
+    const there = [...files.keys()].filter((f) => f.startsWith(`${d}/`)).map((f) => f.slice(d.length + 1));
+    return there.length ? there : missing();
+  },
 };
 const put = (name, data) => { files.set(`${HOME}/${name}`, typeof data === "string" ? data : JSON.stringify(data)); };
 const read = (name) => JSON.parse(files.get(`${HOME}/${name}`) || "null");
 const alive = new Set([77]);
 const beat = () => put("upkeep/beats/program.json", { at: clock.now / 1000, pid: 77 });
 const process = {
-  argv: ["orb"], exit() { throw new Error("it left"); },
+  argv: ["orb"], pid: 88, exit() { throw new Error("it left"); },
   kill(pid) { if (!alive.has(pid)) throw Object.assign(new Error("gone"), { code: "ESRCH" }); },
 };
 
@@ -77,22 +81,32 @@ const app = { ...hears(), setPath() {}, setName() {}, enableSandbox() {}, reques
   whenReady: () => ({ then: (fn) => fn() }), quit: () => app.say("before-quit") };
 const powerMonitor = { ...hears(), now: "active", getSystemIdleState: () => powerMonitor.now };
 const ipcMain = hears();
-let theWindow = null;
+let theWindow = null;                         // the orb's
+const theCards = [];                          // each window made for the alerts
 class BrowserWindow {
   constructor(how) {
-    theWindow = this;
+    if (theWindow) theCards.push(this); else theWindow = this;
+    this.shown = false;
     Object.assign(this, hears(), { how, bounds: { x: how.x, y: how.y, width: how.width, height: how.height } });
     this.webContents = { ...hears(), forcefullyCrashRenderer: () => this.webContents.say("render-process-gone", {}, { reason: "killed" }),
-      send: (what, now) => { told.push(now); page.say(what, {}, now); } };
+      send: (what, now) => {
+        if (this === theWindow) { told.push(now); page.say(what, {}, now); } else this.page.say(what, {}, now);
+      } };
   }
   getBounds() { return { ...this.bounds }; }
   setBounds(b) { this.bounds = b; }
   setIgnoreMouseEvents(through) { this.through = through; }
-  loadURL() { this.webContents.say("did-finish-load"); return { catch() {} }; }
+  loadURL(url) {
+    if (this !== theWindow) openCards(this, url);
+    this.webContents.say("did-finish-load");
+    return { catch() {} };
+  }
+  isVisible() { return this.shown; }
+  destroy() { this.gone = true; this.say("closed"); }
   setAlwaysOnTop() {}
   setVisibleOnAllWorkspaces() {}
   setContentProtection() {}
-  showInactive() {}
+  showInactive() { this.shown = true; }
 }
 const FRAME = "orb://app/orb.html";
 const say = (what, ...rest) => ipcMain.say(what, { sender: theWindow.webContents, senderFrame: { url: FRAME } }, ...rest);
@@ -110,8 +124,14 @@ const electron = {
 
 // ---- the page -------------------------------------------------------------------------------
 
-function element() {
-  const e = { ...hears(), children: [], attributes: {}, dataset: {}, hidden: false, textContent: "", classes: new Set() };
+function element(kind = "") {
+  const e = { ...hears(), kind, children: [], attributes: {}, dataset: {}, hidden: false, textContent: "", classes: new Set() };
+  e.append = (...them) => { e.children.push(...them); };
+  e.prepend = (...them) => { e.children.unshift(...them); };
+  e.scrollIntoView = () => {};
+  e.closest = (what) => (what === "#buttons" ? "ask" in e.dataset : what.slice(6, -1) in e.dataset) ? e : null;
+  e.all = () => e.children.flatMap((c) => [c, ...c.all()]);
+  Object.defineProperty(e, "firstElementChild", { get: () => e.children[0] });
   e.addEventListener = e.on;
   e.setAttribute = (k, v) => { e.attributes[k] = v; };
   e.replaceChildren = (...them) => { e.children = them; };
@@ -120,7 +140,8 @@ function element() {
     toggle: (c, on) => (on ? e.classes.add(c) : e.classes.delete(c)) };
   return e;
 }
-const parts = { face: element(), words: element(), jobs: element(), orb: element() };
+const parts = { face: element(), words: element(), jobs: element(), orb: element(), stop: element(), replay: element(),
+  mute: element() };
 const EDGE = 0.29 * 300;
 parts.orb.getBoundingClientRect = () => ({ left: 150 - EDGE, top: 150 - EDGE, width: 2 * EDGE, height: 2 * EDGE });
 const document = Object.assign(element(), { documentElement: element(), getElementById: (id) => parts[id],
@@ -134,6 +155,36 @@ function point(what, x, y, more = {}) {
   pointer.y = b.y + y;
   window.say(what, { isTrusted: true, pointerId: 1, button: 0, buttons: what === "pointerup" ? 0 : 1, ctrlKey: false,
     clientX: x, clientY: y, screenX: pointer.x, screenY: pointer.y, preventDefault() {}, ...more });
+}
+
+// The alerts' page: the real way in between, and the real page.
+const HIGH = 100;                             // each card is this high
+function openCards(which, url) {
+  const inside = hears();
+  const list = element();
+  list.getBoundingClientRect = () => ({ height: which.high ?? list.children.length * HIGH });
+  const its = {};
+  const its_window = element();
+  const its_document = { createElement: (kind) => {
+    const e = element(kind);
+    e.getBoundingClientRect = () => ({ top: list.children.indexOf(e) * HIGH });
+    return e;
+  }, getElementById: () => list, querySelectorAll: () => list.children.filter((c) => "alert" in c.dataset) };
+  const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
+  Object.assign(which, { page: inside, list, inside: its_window });
+  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
+      ipcRenderer: { on: inside.on, send } }) });
+  run(SOURCES["alert.js"], { document: its_document, assistant: its.assistant });
+}
+const cardsNow = () => theCards.filter((c) => !c.gone).at(-1) || null;
+
+// A click on the button in the alerts' window with that text.
+function clickCard(text, more = {}) {
+  const c = cardsNow();
+  const target = c.list.all().find((e) => e.kind === "button" && e.textContent === text);
+  Object.assign(pointer, { x: c.bounds.x + 10, y: c.bounds.y + 10 }, more.at);
+  c.inside.say("click", { isTrusted: true, target, ...more });
 }
 
 // ---- running the real files ---------------------------------------------------------------------
@@ -161,7 +212,7 @@ function start() {                            // main.js, its window, and the wa
   const crypto = { randomBytes: () => ({ toString: () => `hold${++holds}` }) };
   const built = { fs, path: paths, electron, "./state.js": state(), crypto };
   run(SOURCES["main.js"], { require: (what) => built[what], __dirname: "/orb", process });
-  run(SOURCES["preload.js"], { require: (what) => built[what], window, document });
+  run(SOURCES["preload.js"], { require: (what) => built[what], window, document, location: { pathname: "/orb.html" } });
 }
 
 globalThis.devicePixelRatio = 2;

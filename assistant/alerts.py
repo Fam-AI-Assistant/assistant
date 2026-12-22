@@ -5,8 +5,10 @@
 No phone is a normal way to run this, so nothing about reaching the owner may
 depend on one. Three ways, and an alert takes every one that's working:
 
-  the Mac      Always there. A notification on the Mac's screen, an entry in
-               the Mac's alert panel (its line's Messages), and the assistant
+  the Mac      Always there. The orb shows it, until somebody closes it
+               (orb_controls.py). When the orb isn't up, or doesn't say it's
+               on the screen, macOS's own notification does. It's also an
+               entry in the Mac's Messages, and the assistant
                says it at the next conversation at the Mac. Anybody in the room
                can close an entry; a security alert stays on a list of ones
                the owner hasn't seen, which closing it doesn't clear, so
@@ -40,7 +42,7 @@ import time
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-from assistant import config, credentials, flight_recorder, household, json_state, messages, private_logs
+from assistant import config, credentials, flight_recorder, household, json_state, messages, orb_controls, private_logs
 from assistant.vlog import log
 
 OSASCRIPT = "/usr/bin/osascript"              # by full path: nothing earlier on the PATH stands in for it
@@ -62,10 +64,23 @@ def _one_line(text, most: int) -> str:
 
 # ---- the Mac --------------------------------------------------------------------------------------
 
-def notify(title: str, text: str) -> bool:
-    """A notification on the Mac's screen. The words go in as the script's own
-    arguments, so nothing in them can become part of the script. False if
-    macOS didn't show it (nobody logged in at the screen, say)."""
+def notify(title: str, text: str, **how) -> bool:
+    """On the Mac's screen: at the orb, or when the orb doesn't say it's
+    showing it, as one of macOS's own notifications. False if neither did.
+    `how` is orb_controls.leave_alert's: the entry in the Mac's Messages it
+    goes with, its tag, and whether it's a security alert or a gentle one."""
+    try:
+        if orb_controls.show_alert(title, text, **how):
+            return True
+    except Exception as e:                    # the orb is never why an alert isn't shown
+        log(f"[alerts] the orb couldn't be asked to show an alert ({type(e).__name__})")
+    return macos_notification(title, text)
+
+
+def macos_notification(title: str, text: str) -> bool:
+    """The words go in as the script's own arguments, so nothing in them can
+    become part of the script. False if macOS didn't show it (nobody logged in
+    at the screen, say)."""
     try:
         r = subprocess.run([OSASCRIPT, "-e", _NOTIFY, _one_line(title, TITLE_MAX) or "Notice",
                             _one_line(text, 240)], capture_output=True, timeout=NOTIFY_WAIT_S)
@@ -75,12 +90,12 @@ def notify(title: str, text: str) -> bool:
 
 
 def on_the_mac(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None) -> dict:
-    """The Mac's own channel: the alert panel's entry and the notification.
-    {"saved": the entry's id or None, "shown": whether the notification showed}."""
+    """The Mac's own channel: the entry in its Messages, and showing it.
+    {"saved": the entry's id or None, "shown": whether it was on the screen}."""
     saved = messages.record(household.MAC, title, text, packet=packet, tag=tag, security=security)
-    shown = notify(f"{household.assistant_name()}: {title}", text)
+    shown = notify(f"{household.assistant_name()}: {title}", text, entry=saved, tag=tag, security=security)
     if not shown:
-        log("[alerts] the Mac's notification didn't show")
+        log("[alerts] an alert didn't show on the Mac's screen")
     return {"saved": saved, "shown": shown}
 
 

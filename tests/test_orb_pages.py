@@ -9,20 +9,23 @@ import ctypes
 import hashlib
 import json
 import re
+import shutil
 import time
 import unittest
+from unittest import mock
 
 import numpy as np
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import click_talk, heartbeat, orb_build, private_logs, signals
+from assistant import click_talk, heartbeat, orb_build, orb_controls, private_logs, signals
 
 ORB = orb_build.ORB
 FILES = {name: (ORB / name).read_text(encoding="utf-8") for name in orb_build.PAGES}
 WORLD = (orb_build.REPO / "tests" / "_orb" / "pages.js").read_text(encoding="utf-8")
 NOISE_SHA256 = "bf18982b8edd25218b5096cba6f7838a0508416be51acd1fd88d0ba8acb5169e"     # src/noise3D.glsl at the commit noise.js names
 MOODS = "return told.map((t) => t.mood);"
+NOTHING = {"stop": False, "replay": False, "mute": False, "muted": False}
 HERE = 1440 - 300 - 32                        # where the window starts out, from the left
 
 
@@ -89,7 +92,7 @@ class WhatItShows(Orb):
         self.assertEqual(self.look()["mood"], "idle")
 
     def test_it_says_when_the_program_isnt_running(self):
-        off = {"mood": "off", "words": "Juniper isn't running", "wave": None, "jobs": []}
+        off = {"mood": "off", "words": "Juniper isn't running", "wave": None, "jobs": [], "can": NOTHING}
         self.do('put("state/voice_state", "speaking");')
         self.assertEqual(self.look(), off)                      # it never started
         self.do("beat();")
@@ -158,6 +161,7 @@ class WhatItShows(Orb):
         beat = heartbeat._path(heartbeat.PROGRAM)
         heartbeat.beat(heartbeat.PROGRAM)
         self.addCleanup(beat.unlink)
+        signals.set_controls({"voice": True, "muted": False, "stop": True, "replay": False})
         signals.set_jobs([{"id": "a", "description": "Gutter quotes", "status": "running"}])
         signals._last_wave = 0.0
         signals.feed_waveform(np.full(2205, 8192, dtype=np.int16))
@@ -166,7 +170,8 @@ class WhatItShows(Orb):
             self.do(f"put({name}, {json.dumps(f.read_text())});")
         self.do(f"alive.add({json.loads(beat.read_text())['pid']}); clock.now = {time.time() * 1000};")
         self.assertEqual(self.look("2"), {"mood": "speaking", "words": "Speaking", "wave": [0.25] * 64,
-                                             "jobs": [{"name": "Gutter quotes", "doing": "", "running": True}]})
+                                             "jobs": [{"name": "Gutter quotes", "doing": "", "running": True}],
+                                             "can": {"stop": True, "replay": False, "mute": True, "muted": False}})
 
 
 class HoldingIt(Orb):
@@ -325,22 +330,266 @@ class WhatThePageIsTold(Orb):
 
     def test_one_look_at_a_time(self):
         timers = "return clock.timers.size;"
-        self.assertEqual(self.do(timers), 1)
+        self.assertEqual(self.do(timers), 2)                    # the next look, and its beat
         self.do("""for (let i = 0; i < 5; i++) {
                      point("pointerdown", 150, 150); pass(300); point("pointerup", 150, 150);
                      powerMonitor.say("lock-screen"); powerMonitor.say("unlock-screen"); theWindow.webContents.say("did-finish-load");
                    }""")
-        self.assertEqual(self.do(timers), 1)
+        self.assertEqual(self.do(timers), 2)
         self.do('powerMonitor.say("lock-screen");')
-        self.assertEqual(self.do(timers), 0)
+        self.assertEqual(self.do(timers), 1)
 
 
 class StartedBehindALock(Orb):
     def test_it_rests_until_its_unlocked(self):
         self.do('beat(); powerMonitor.now = "locked"; start(); pass(3000);')
-        self.assertEqual(self.do("return [told.at(-1).mood, clock.timers.size];"), ["rest", 0])
+        self.assertEqual(self.do("return [told.at(-1).mood, clock.timers.size];"), ["rest", 1])
         self.do('beat(); powerMonitor.say("unlock-screen");')
         self.assertEqual(self.do(MOODS)[-1], "idle")
+
+
+class ItsButtons(Orb):
+    def setUp(self):
+        super().setUp()
+        self.do('beat(); put("state/voice_state", "speaking"); start(); pass(50);')
+
+    def can(self, **which):
+        self.do(f'put("state/controls.json", {json.dumps({"voice": True, "muted": False, **which})}); pass(250);')
+
+    def click(self, what, more="{}"):
+        self.do(f'point("click", 100, 280, {{target: {{closest: () => ({{dataset: {{ask: "{what}"}}, disabled: false}})}}, ...{more}}});')
+
+    def asked(self):
+        return self.do('return read("state/ask.json");')
+
+    def test_each_leaves_a_note_the_assistant_takes(self):
+        self.can(stop=True, replay=True)
+        for what in ("stop", "replay", "mute"):
+            self.click(what)
+            got = self.asked()
+            self.assertEqual((got["what"], got["ts"]), (what, self.do("return clock.now / 1000;")))
+        self.can(muted=True)
+        self.click("unmute")
+        self.assertEqual(self.asked()["what"], "unmute")
+
+    def test_only_one_that_would_do_something_by_a_real_pointer(self):
+        self.click("stop")                    # nothing is known yet
+        self.can()
+        for what in ("stop", "replay", "unmute", "quit", "constructor"):
+            self.click(what)
+        self.click("mute", "{isTrusted: false}")
+        self.do('pointer.x = 5; pointer.y = 5; say("orb-ask", "mute");')        # the pointer isn't there
+        self.do("""pointer.x = theWindow.bounds.x + 100; pointer.y = theWindow.bounds.y + 280;
+                   ipcMain.say("orb-ask", {sender: theWindow.webContents, senderFrame: {url: "orb://app/alert.html"}}, "mute");
+                   powerMonitor.say("lock-screen");""")
+        self.click("mute")
+        self.assertIsNone(self.asked())
+
+    def test_the_menu_has_them_too(self):
+        self.can(stop=True)
+        got = self.do("""point("contextmenu", 150, 150);
+                         return menus[0].filter((m) => m.label).map((m) => [m.label, m.enabled ?? true]);""")
+        self.assertEqual(got[1:4], [["Stop", True], ["Replay", False], ["Mute", True]])
+        self.do("menus[0].find((m) => m.label === 'Mute').click();")
+        self.assertEqual(self.asked()["what"], "mute")
+        self.can(muted=True)
+        self.assertIn("Unmute", self.do('point("contextmenu", 150, 150); return menus[1].map((m) => m.label ?? "");'))
+
+    def test_they_show_while_the_pointer_is_about(self):
+        near = "return document.documentElement.classes.has('near');"
+        self.assertFalse(self.do(near))
+        self.do('point("pointermove", 20, 20, {buttons: 0});')
+        self.assertTrue(self.do(near))
+        self.assertTrue(self.do("return theWindow.through;"))   # what's behind can still be clicked
+        self.do('point("pointermove", 100, 280, {buttons: 0, target: {closest: (w) => w === "#buttons"}});')
+        self.assertFalse(self.do("return theWindow.through;"))
+        self.do("pass(20000);")
+        self.assertTrue(self.do(near))        # resting on them, it's still there to click
+        self.do('point("pointermove", 20, 20, {buttons: 0}); pass(4100);')
+        self.assertFalse(self.do(near))
+        self.do('point("pointermove", 20, 20, {buttons: 0}); document.say("pointerleave", {isTrusted: true});')
+        self.assertFalse(self.do(near))
+
+    def test_what_the_page_does_with_them(self):
+        self.do("""globalThis.show = null; run(SOURCES["orb.js"], {document, Face: class { draw() { return true; } },
+                                                                assistant: {hear: (fn) => { show = fn; }}});
+                   show({mood: "idle", words: "", wave: null, jobs: [], can: {stop: false, replay: true, mute: true, muted: true}});""")
+        self.assertEqual(self.do("return ['stop', 'replay', 'mute'].map((b) => parts[b].disabled);"), [True, False, False])
+        self.assertEqual(self.do("return [parts.mute.textContent, parts.mute.dataset.ask];"), ["Unmute", "unmute"])
+        self.do('show({mood: "idle", words: "", wave: null, jobs: [], can: {stop: false, replay: true, mute: true, muted: false}});')
+        self.assertEqual(self.do("return [parts.mute.textContent, parts.mute.dataset.ask];"), ["Mute", "mute"])
+
+    def test_it_says_when_its_muted(self):
+        self.do('put("state/voice_state", "idle");')
+        self.can(muted=True)
+        self.assertEqual(self.do("return told.at(-1).words;"), "Muted")
+        self.can(muted=True, asking=True)
+        self.assertEqual(self.do("return told.at(-1).words;"), "Waiting for your yes or no")
+        self.can()
+        self.assertEqual(self.do("return told.at(-1).words;"), "")
+
+    def test_its_beat(self):
+        at = 'const b = read("orb/window/beat.json"); return [b.pid, b.seen, Math.round(clock.now / 1000 - b.at)];'
+        self.assertEqual(self.do(at), [88, True, 0])
+        self.do("pass(25000);")
+        self.assertEqual(self.do(at)[:2], [88, True])
+        self.assertLess(self.do(at)[2], 10)
+        self.do('powerMonitor.say("lock-screen");')
+        self.assertEqual(self.do(at), [88, False, 0])           # up, but nobody can see it
+        self.do('pass(25000); powerMonitor.say("unlock-screen");')
+        self.assertEqual(self.do(at), [88, True, 0])
+        self.do("fs.full = true; pass(60000);")
+        self.assertEqual(self.do("return files.get(`${HOME}/orb/window/orb.log`).match(/beat couldn't be saved/g).length;"), 1)
+
+
+class Alerts(Orb):
+    A, B = "a" * 12, "b" * 12
+
+    def setUp(self):
+        super().setUp()
+        self.do('beat(); put("state/voice_state", "idle"); start(); pass(50);')
+
+    def leave(self, entry=A, go="g1", **more):
+        what = {"id": entry, "go": go, "at": 1_700_000_000, "title": "Something needs you", "text": "The sign-in ran out.",
+                "tag": "", "security": False, "gentle": False, **more}
+        self.do(f'put("orb/alerts/{entry}.json", {json.dumps(what)});')
+
+    def cards(self):
+        return self.do("const c = cardsNow(); return c && c.list.all().map((e) => e.textContent).filter((t) => t);")
+
+    def note(self, end, entry=A):
+        return self.do(f"return files.get(`${{HOME}}/orb/alerts/{entry}.{end}`) ?? null;")
+
+    def test_it_shows_one_and_says_so(self):
+        self.leave()
+        self.do("pass(900);")
+        self.assertEqual(self.cards()[:2], ["Something needs you", "The sign-in ran out."])
+        self.assertEqual(self.note("shown"), "g1")
+        self.assertEqual(self.do("return told.at(-1).mood;"), "alert")
+        b = self.do("return cardsNow().bounds;")
+        self.assertEqual((b["x"], b["y"], b["width"], b["height"]), (HERE - 300 - 8, 25 + 32, 300, 100))
+        self.leave(go="g2")                   # shown again, a reminder that comes back
+        self.do("pass(900);")
+        self.assertEqual(self.note("shown"), "g2")
+        self.assertEqual(self.do("return theCards.length;"), 1)
+
+    def test_closing_it(self):
+        self.leave()
+        self.leave(self.B, "g2", at=1_700_000_001, title="Newer")
+        self.do("pass(900);")
+        self.assertEqual(self.cards()[:2], ["Close all", "Newer"])
+        self.do('clickCard("Close"); pass(300);')
+        self.assertEqual((self.note("closed", self.B), self.note("closed")), ("g2", None))
+        self.assertNotIn("Newer", self.cards())
+        self.do('clickCard("Close"); pass(300);')
+        self.assertEqual(self.note("closed"), "g1")
+        self.assertIsNone(self.cards())
+        self.assertEqual(self.do("return told.at(-1).mood;"), "idle")
+
+    def test_close_all(self):
+        self.leave()
+        self.leave(self.B, "g2")
+        self.do('pass(900); clickCard("Close all");')
+        self.assertEqual((self.note("closed", self.B), self.note("closed")), ("g2", "g1"))
+
+    def test_closing_holds_when_it_cant_be_saved(self):
+        self.leave()
+        self.do('pass(900); fs.full = true; clickCard("Close"); pass(3000);')
+        self.assertIsNone(self.cards())
+        self.do("fs.full = false; pass(3000);")
+        self.assertIsNone(self.cards())
+        self.leave(go="g9")                   # but one shown again is
+        self.do("pass(900);")
+        self.assertIsNotNone(self.cards())
+
+    def test_only_a_real_click_in_its_own_window(self):
+        self.leave()
+        self.do("""pass(900); clickCard("Close", {isTrusted: false}); clickCard("Close", {at: {x: 2, y: 2}});
+                   Object.assign(pointer, cardsNow().bounds);
+                   say("alert-close", [ID]); ipcMain.say("alert-close", {sender: cardsNow().webContents, senderFrame: {url: FRAME}}, [ID]);
+                   const from = {sender: cardsNow().webContents, senderFrame: {url: "orb://app/alert.html"}};
+                   ipcMain.say("alert-close", from, "x"); ipcMain.say("alert-close", from, ["../../place", 7, null]);
+                   """.replace("ID", f'"{self.A}"'))
+        self.assertIsNone(self.note("closed"))
+        self.assertFalse(self.do("return [...files.keys()].some((f) => f.includes('.closed'));"))
+
+    def test_one_that_isnt_drawn_isnt_said_to_be(self):
+        for n in range(6):
+            self.leave(f"{n}" * 12, f"g{n}", at=1_700_000_000 - n)
+        self.do("pass(900);")
+        self.assertEqual(self.note("shown", "0" * 12), "g0")
+        self.assertIsNone(self.note("shown", "5" * 12))         # too far down to be seen
+        self.assertEqual(self.do("return cardsNow().bounds.height;"), 420)
+
+    def test_nothing_shows_while_its_locked(self):
+        self.do('powerMonitor.say("lock-screen");')
+        self.leave()
+        self.do("pass(2000);")
+        self.assertIsNone(self.cards())
+        self.do('beat(); powerMonitor.say("unlock-screen"); pass(900);')
+        self.assertIsNotNone(self.cards())
+
+    def test_a_gentle_one_doesnt_turn_it_red_and_a_security_one_says_it_stays(self):
+        self.leave(gentle=True)
+        self.do("pass(900);")
+        self.assertEqual(self.do("return told.at(-1).mood;"), "idle")
+        self.assertTrue(self.do("return cardsNow().list.children[0].classes.has('gentle');"))
+        self.leave(go="g2", security=True)
+        self.do("pass(900);")
+        self.assertTrue(any("doesn't clear it" in t for t in self.cards()))
+        self.do('put("state/voice_state", "thinking"); pass(300);')
+        self.assertEqual(self.do("return told.at(-1).mood;"), "thinking")       # what it's doing comes first
+
+    def test_nonsense_is_left_out(self):
+        self.do("""put("orb/alerts/abc.json", {}); put("orb/alerts/cccccccccccc.json", "{");
+                   put("orb/alerts/dddddddddddd.json", {id: "x", go: "g", at: "now", title: "x", text: "y"});
+                   put("orb/alerts/eeeeeeeeeeee.json", {go: "g", at: T0, title: {}, text: "y"}); pass(2000);""")
+        self.assertIsNone(self.cards())
+        self.leave(title="<b>x</b>", text="z" * 5000)
+        self.do("pass(900);")
+        self.assertEqual(self.cards()[0], "<b>x</b>")
+        self.assertEqual(len(self.cards()[1]), 1000)
+        self.assertNotIn("innerHTML", FILES["alert.js"])
+
+    def test_its_window_breaking_is_tried_again_in_a_while(self):
+        self.leave()
+        self.do('pass(900); cardsNow().webContents.say("render-process-gone", {}, {reason: "crashed"}); pass(5000);')
+        self.assertIsNone(self.cards())
+        self.do("beat(); pass(6500);")
+        self.assertIsNotNone(self.cards())
+        self.do('cardsNow().say("unresponsive"); pass(1000);')
+        self.assertIsNone(self.cards())
+
+    def test_it_stays_beside_the_orb_and_on_the_screen(self):
+        self.leave()
+        self.do("pass(900);")
+        self.do('point("pointerdown", 150, 150); point("pointermove", -900, 700); point("pointerup", -900, 700);')
+        orb, b = self.do("return [theWindow.bounds, cardsNow().bounds];")
+        self.assertEqual(b["x"], orb["x"] + 300 + 8)            # no room on the left any more
+        self.assertLessEqual(b["y"] + b["height"], 25 + 875)
+        self.do('theWindow.say("closed");')
+        self.assertIsNone(self.cards())       # or the orb would never quit
+
+    def test_what_the_assistant_really_leaves(self):
+        """The two sides agree on every name and shape."""
+        folder = private_logs.HOME / "orb" / "alerts"
+        self.addCleanup(shutil.rmtree, private_logs.HOME / "orb", ignore_errors=True)
+        entry, go = orb_controls.leave_alert("Ready", "It's done.", entry=self.A, security=True)
+        self.do(f'put("orb/alerts/{entry}.json", {json.dumps((folder / f"{entry}.json").read_text())}); pass(900);')
+        self.assertEqual(self.cards()[:2], ["Ready", "It's done."])
+        self.assertEqual(self.note("shown"), go)
+        window = private_logs.owner_only(private_logs.HOME / "orb" / "window")
+        (window / "beat.json").write_text(self.do('return files.get(`${HOME}/orb/window/beat.json`);'))
+        with mock.patch.object(orb_controls, "_there", return_value=True):
+            self.assertTrue(orb_controls.can_be_seen(self.do("return clock.now / 1000;")))
+        asks = orb_controls.Asks()
+        private_logs.owner_only(signals.folder())
+        self.addCleanup((signals.folder() / "ask.json").unlink, missing_ok=True)
+        self.do('put("state/controls.json", {voice: true}); pass(300);')
+        self.do(f"clock.now = {time.time() * 1000}; beat();")
+        self.do('point("click", 100, 280, {target: {closest: () => ({dataset: {ask: "mute"}, disabled: false})}});')
+        (signals.folder() / "ask.json").write_text(self.do('return files.get(`${HOME}/state/ask.json`);'))
+        self.assertEqual(asks.next(), "mute")
 
 
 class ThePage(Orb):
@@ -357,29 +606,29 @@ class ThePage(Orb):
 
     def test_its_words_and_jobs(self):
         self.do("""open(); show({mood: "thinking", words: "Thinking", wave: null, jobs: [
-                       {name: "<b>Gutter</b> quotes", doing: "", running: true}, {name: "Trip", doing: "waiting", running: false}]});""")
+                       {name: "<b>Gutter</b> quotes", doing: "", running: true}, {name: "Trip", doing: "waiting", running: false}], can: {}});""")
         got = self.do("""return {words: parts.words.textContent, hidden: [parts.words.hidden, parts.jobs.hidden],
                                  label: parts.orb.attributes["aria-label"], mood: document.documentElement.dataset.mood,
                                  jobs: parts.jobs.children.map((l) => [l.textContent, l.classes.has("running")])};""")
         self.assertEqual(got, {"words": "Thinking", "hidden": [False, False], "label": "Thinking", "mood": "thinking",
                                "jobs": [["<b>Gutter</b> quotes", True], ["Trip (waiting)", False]]})
-        self.do('show({mood: "idle", words: "", wave: null, jobs: []});')
+        self.do('show({mood: "idle", words: "", wave: null, jobs: [], can: {}});')
         self.assertEqual(self.do("return [parts.words.hidden, parts.jobs.hidden, parts.jobs.children.length];"), [True, True, 0])
         self.assertNotIn("innerHTML", FILES["orb.js"])
 
     def test_it_draws_less_when_nothing_is_going_on(self):
         slow = self.frames("open(); pass(2000)")
         self.assertTrue(12 <= slow <= 20, slow)
-        self.assertGreater(self.frames('show({mood: "listening", words: "", wave: null, jobs: []}); pass(2000)'), 50)
-        self.assertEqual(self.frames('show({mood: "rest", words: "", wave: null, jobs: []}); pass(2000)'), 0)
-        self.assertGreater(self.frames('show({mood: "idle", words: "", wave: null, jobs: []}); pass(100)'), 0)
+        self.assertGreater(self.frames('show({mood: "listening", words: "", wave: null, jobs: [], can: {}}); pass(2000)'), 50)
+        self.assertEqual(self.frames('show({mood: "rest", words: "", wave: null, jobs: [], can: {}}); pass(2000)'), 0)
+        self.assertGreater(self.frames('show({mood: "idle", words: "", wave: null, jobs: [], can: {}}); pass(100)'), 0)
         self.do("document.hidden = true; pass(200);")
         self.assertEqual(self.frames("pass(2000)"), 0)
         self.assertGreater(self.frames('document.hidden = false; document.say("visibilitychange"); pass(100)'), 0)
 
     def test_one_drawing_at_a_time(self):
         self.do("""open(); for (const mood of ["thinking", "speaking", "rest", "idle", "listening", "idle"]) {
-                     show({mood, words: "", wave: null, jobs: []}); document.say("visibilitychange"); pass(7); }""")
+                     show({mood, words: "", wave: null, jobs: [], can: {}}); document.say("visibilitychange"); pass(7); }""")
         self.assertEqual(self.do("return clock.timers.size;"), 1)
 
     def test_the_plain_circle_when_it_cant_be_drawn(self):

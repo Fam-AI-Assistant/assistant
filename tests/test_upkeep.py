@@ -9,6 +9,8 @@ import asyncio
 import copy
 import json
 import os
+import plistlib
+import signal
 import tempfile
 import time
 import unittest
@@ -23,8 +25,8 @@ from tests.test_walls import HOUSE, OWNER
 
 from assistant import (
     alerts, brain, config, credentials, deferred, desk, flight_recorder, heartbeat, household as hh, json_state,
-    line_quiet, line_watchdog, lockdown, messages, morning_recap, private_logs, signin_expiry, system_check,
-    transcript, upkeep, vendor_status)
+    line_quiet, line_watchdog, lockdown, main, messages, morning_recap, orb_controls, private_logs, signin_expiry,
+    system_check, transcript, upkeep, vendor_status)
 
 NOW = datetime(2031, 3, 5, 10, 0).timestamp()          # a Wednesday morning
 INSIDE = [n for n in heartbeat.RUNNERS if n not in (heartbeat.PROGRAM, heartbeat.WATCHDOG)]
@@ -35,6 +37,12 @@ def all_beating(at=NOW, but=()):
     for name in heartbeat.RUNNERS:
         if name not in but:
             heartbeat.beat(name, at)
+
+
+def stale_since(at):
+    """Everything inside the program stopped then; the watch itself didn't."""
+    all_beating(at, but=(heartbeat.WATCHDOG,))
+    heartbeat.beat(heartbeat.WATCHDOG, NOW - 60)
 
 
 def statuspage(incidents=(), components=()):
@@ -163,7 +171,7 @@ class Watch(UpCase):
         super().setUp()
         self.restarts = []
         self.state = {"loaded": True, "pid": 4242, "age": 3600}
-        for name, fn in (("loaded", lambda label: (self.state["loaded"], self.state["pid"])),
+        for name, fn in (("loaded", lambda label: (self.state["loaded"], self.state["pid"])),      # the orb too
                          ("age_s", lambda pid: self.state["age"]),
                          ("restart", lambda label: self.restarts.append(label) or True)):
             p = mock.patch.object(line_watchdog, name, fn)
@@ -186,7 +194,7 @@ class Watch(UpCase):
         self.assertEqual(self.restarts, [])
 
     def test_a_stuck_program_is_restarted_by_its_name(self):
-        all_beating(NOW - 600)
+        stale_since(NOW - 600)
         self.assertIn("restarted", line_watchdog.check(NOW))
         self.assertEqual(self.restarts, [line_watchdog.label("main")])
         self.assertEqual(self.shown.seen, [])                               # one restart is nobody's worry
@@ -194,13 +202,13 @@ class Watch(UpCase):
         self.assertIn("restarted", events)
 
     def test_one_only_just_started_gets_time(self):
-        all_beating(NOW - 600)
+        stale_since(NOW - 600)
         self.state["age"] = 30
         self.assertEqual(line_watchdog.check(NOW), "it was only just started")
         self.assertEqual(self.restarts, [])
 
     def test_a_restart_that_didnt_help_tells_the_owner_once(self):
-        all_beating(NOW - 600)
+        stale_since(NOW - 600)
         line_watchdog.check(NOW)
         self.assertEqual(line_watchdog.check(NOW + 30), "waiting for the last restart to settle")
         line_watchdog.check(NOW + 100)
@@ -218,7 +226,7 @@ class Watch(UpCase):
         self.assertEqual(line_watchdog.check(NOW + 460), "all's well")
 
     def test_back_after_one_restart_says_nothing(self):
-        all_beating(NOW - 600)
+        stale_since(NOW - 600)
         line_watchdog.check(NOW)
         all_beating(NOW + 100)
         self.assertEqual(line_watchdog.check(NOW + 101), "it's back")
@@ -240,12 +248,13 @@ class Watch(UpCase):
         self.assertIn("restarted", line_watchdog.check(NOW + 2005))
 
     def test_an_alert_that_reached_nobody_is_tried_again_later(self):
-        all_beating(NOW - 600)
+        stale_since(NOW - 600)
         line_watchdog.check(NOW)
         with mock.patch.object(alerts, "owner", return_value={"mac": False, "phone": False, "email": None}) as o:
             line_watchdog.check(NOW + 100)
             line_watchdog.check(NOW + 200)
             self.assertEqual(o.call_count, 1)
+        heartbeat.beat(heartbeat.WATCHDOG, NOW + 40 + line_watchdog.RETRY_TELL_S)
         line_watchdog.check(NOW + 100 + line_watchdog.RETRY_TELL_S)
         self.assertEqual(len(self.shown.seen), 1)
 
@@ -257,6 +266,115 @@ class Watch(UpCase):
     def test_a_bad_pass_never_kills_the_watch(self):
         with mock.patch.object(line_watchdog, "check", side_effect=RuntimeError("boom")):
             self.assertEqual(line_watchdog.main([]), 1)
+
+
+    def test_nothing_is_judged_on_the_first_look_after_the_mac_slept(self):
+        all_beating(NOW - 6 * 3600)
+        self.assertIn("asleep", line_watchdog.check(NOW))
+        self.assertEqual(self.restarts, [])
+        self.assertIn("restarted", line_watchdog.check(NOW + 60))                  # still stopped a minute on
+
+
+class WatchTheOrb(UpCase):
+    def setUp(self):
+        super().setUp()
+        all_beating()
+        self.pid, self.age, self.restarts = 515, 3600, []
+        self.orb = line_watchdog.label("orb")
+        for name, fn in (("loaded", lambda label: (True, self.pid if label == self.orb else 4242)),
+                         ("age_s", lambda pid: self.age if pid == self.pid else 3600),
+                         ("restart", lambda label: self.restarts.append(label) or True)):
+            p = mock.patch.object(line_watchdog, name, fn)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def orb_beat(self, at):
+        private_logs.owner_only(private_logs.HOME / "orb" / "window")
+        json_state.write(private_logs.HOME / "orb" / "window" / "beat.json", {"at": at, "pid": 515, "seen": True})
+
+    def look(self, after):
+        """A look that long after the start, with the rest of the program well."""
+        all_beating(NOW + after - 5, but=(heartbeat.WATCHDOG,))
+        return line_watchdog.check(NOW + after)
+
+    def test_well_or_never_started_or_quit(self):
+        self.assertEqual(self.look(0), "all's well")            # it has never beaten here
+        self.orb_beat(NOW + 50)
+        self.assertEqual(self.look(60), "all's well")
+        self.pid = None                       # quit from its menu
+        with mock.patch.object(line_watchdog, "orb_opened_by_hand", return_value=None):
+            for after in (120, 180, 240, 300):
+                self.assertEqual(self.look(after), "all's well")
+        self.assertEqual(self.restarts, [])
+
+    def test_one_that_hangs_is_started_again_on_the_second_look(self):
+        self.orb_beat(NOW - 30)
+        self.assertEqual(self.look(0), "all's well")
+        self.assertIn("missed its beat", self.look(65))
+        self.assertEqual(self.restarts, [])
+        self.assertIn("the orb stopped answering; restarted", self.look(125))
+        self.assertEqual(self.restarts, [self.orb])
+        self.age = 40
+        self.assertEqual(self.look(185), "all's well")          # it gets time to come up
+        self.orb_beat(NOW + 240)
+        self.age = 100 + line_watchdog.GRACE_S
+        self.assertIn("the orb is back", self.look(245))
+        self.assertEqual(self.shown.seen, [])
+
+    def test_one_opened_by_hand_that_hangs_gives_way_to_the_service(self):
+        self.orb_beat(NOW - 200)
+        ended = []
+        with mock.patch.object(line_watchdog, "loaded", lambda label: (True, None if label == self.orb else 4242)), \
+                mock.patch.object(line_watchdog, "orb_opened_by_hand", lambda: self.pid), \
+                mock.patch.object(line_watchdog, "end_orb", ended.append):
+            self.look(0)
+            self.assertEqual((ended, self.restarts), ([], []))
+            self.look(60)
+        self.assertEqual((ended, self.restarts), ([515], [self.orb]))
+
+    def test_which_orb_was_opened_by_hand(self):
+        ours = str(config.ORB_APP / "Contents/MacOS/Assistant")
+        for said, pid, want in ((ours, None, 515), (ours, 515, None), ("/bin/zsh", None, None), (None, None, None)):
+            self.orb_beat(NOW)
+            with mock.patch.object(line_watchdog, "loaded", return_value=(True, pid)), \
+                    mock.patch.object(line_watchdog, "_run", return_value=said and mock.Mock(returncode=0, stdout=said)):
+                self.assertEqual(line_watchdog.orb_opened_by_hand(), want, (said, pid))
+
+    def test_ending_it(self):
+        did = []
+
+        def kill(pid, how, gone_after=3):
+            did.append(how)
+            if len(did) > gone_after:
+                raise ProcessLookupError
+        line_watchdog.end_orb(515, sleep=lambda s: None, kill=kill)
+        self.assertEqual(did, [signal.SIGTERM, 0, 0, 0])
+        did.clear()
+        line_watchdog.end_orb(515, sleep=lambda s: None, kill=lambda pid, how: kill(pid, how, 99))
+        self.assertEqual((did[0], did[-1]), (signal.SIGTERM, signal.SIGKILL))        # it wouldn't
+
+    def test_when_that_doesnt_help_the_owner_hears_once(self):
+        self.orb_beat(NOW - 200)
+        for after in range(0, 1200, 60):
+            self.look(after)
+        self.assertEqual(self.restarts, [self.orb] * line_watchdog.MOST_RESTARTS)
+        self.assertEqual([t for t, _ in self.shown.seen], ["Juniper: The orb is stuck"])
+        self.orb_beat(NOW + 1200)
+        self.look(1200)
+        self.assertEqual(self.shown.seen[-1][0], "Juniper: The orb is back")
+
+    def test_not_after_sleep_nor_when_nothing_can_be_saved(self):
+        self.orb_beat(NOW - 200)
+        self.look(0)
+        self.look(4000)                       # the Mac slept in between
+        self.assertEqual(self.restarts, [])
+        with mock.patch.object(heartbeat, "last", return_value=NOW - 60):         # a full disk: its beat can't land either
+            self.assertEqual(line_watchdog._check_orb(NOW + 60, False), "")
+        self.assertEqual(self.restarts, [])
+
+    def test_trouble_with_the_orb_never_stops_the_watch(self):
+        with mock.patch.object(line_watchdog, "_check_orb", side_effect=RuntimeError("boom")):
+            self.assertIn("all's well; the orb couldn't be looked at", self.look(0))
 
 
 class WatchReading(unittest.TestCase):
@@ -724,6 +842,23 @@ class SelfCheck(UpCase):
             self.assertTrue(any("pictures" in p for p in system_check.setup()[0]))
             config.change(picture_check=False)
             self.assertEqual(system_check.setup()[0], [])
+
+    def test_the_orb(self):
+        app = Path(tempfile.mkdtemp()) / "Assistant.app"
+        agents = Path(tempfile.mkdtemp())
+        with mock.patch.object(config, "ORB_APP", app), mock.patch.object(main, "AGENTS", agents):
+            probs, fine = system_check.orb(NOW)
+            self.assertEqual(probs, [])
+            self.assertIn("isn't built", fine[0])
+            files = main.agent_files("/x/python", orb=app)
+            (agents / f"{line_watchdog.label('main')}.plist").write_bytes(plistlib.dumps(files["main"]))
+            self.assertIn("won't start at the next login", system_check.orb(NOW)[0][0])
+            app.mkdir()
+            self.assertIn("isn't open", system_check.orb(NOW)[1][0])
+            with mock.patch.object(orb_controls, "up", return_value=True):
+                self.assertEqual(system_check.orb(NOW), ([], ["The orb is up."]))
+                orb_controls.keep_muted(True)
+                self.assertIn("It's muted", system_check.orb(NOW)[1][1])
 
     def test_a_folder_others_can_open_is_found_and_closed(self):
         private_logs.write(private_logs.HOME / "upkeep" / "x.json", "{}")

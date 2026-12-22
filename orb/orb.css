@@ -59,6 +59,33 @@ body {
 .drawn #face { visibility: visible; }
 .drawn #orb { background: none; box-shadow: none; filter: none; }
 
+/* Only while the pointer is about (preload.js). */
+#buttons {
+  position: absolute;
+  bottom: 4px;
+  display: flex;
+  gap: 6px;
+  visibility: hidden;
+}
+
+.near #buttons { visibility: visible; }
+
+#buttons button {
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid rgb(140 200 255 / 45%);
+  border-radius: 11px;
+  background: rgb(8 16 32 / 82%);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 20px;
+}
+
+#buttons button:hover { background: rgb(30 70 130 / 92%); }
+#buttons button:disabled { opacity: 0.45; background: rgb(8 16 32 / 72%); }
+#buttons button.on { background: rgb(150 90 10 / 92%); }
+
 /* Readable over whatever is behind: a dark pill of its own. */
 #words, #jobs li {
   max-width: calc(100vw - 40px);

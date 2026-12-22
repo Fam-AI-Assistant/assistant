@@ -23,12 +23,14 @@
 # conversation were added, and links to other programs taken out.
 # Changed 2026-12-20: the recent conversation is blanked like the
 # conversation itself, so a password said aloud isn't kept for the screen.
-# Changed 2026-12-21: a start clears the talk button's own files too.
+# Changed 2026-12-21: a start clears the talk button's own files too, and the
+# screen is told which of its buttons would do anything.
 """The signal bus: small files the Mac's screen watches.
 
 The voice leaves notes and the screen reads them, so either can stop and start
 without the other. They're in state/ in the assistant's own folder, beside the
-two the talk button has (click_talk.py):
+two the talk button has (click_talk.py) and what the orb's buttons ask for
+(orb_controls.py):
 
   voice_state     idle, listening, thinking or speaking
   waveform.json   {ts, samples: [64 numbers]} while sound plays
@@ -39,6 +41,9 @@ two the talk button has (click_talk.py):
   jobs.json       {items: [{id, description, status}]} the background jobs
                   the Mac's own line has open
   said.json       {entries: [{from_assistant, text, ts}]} the last few lines
+  controls.json   {voice, muted, stop, replay, asking}: whether there's a voice,
+                  whether it's muted, whether Stop and Replay would do
+                  anything, and whether it's waiting for a yes or a no
 
 Nothing here ever raises: the screen must never be able to stop the voice.
 """
@@ -150,6 +155,11 @@ def set_jobs(items: list[dict]) -> bool:
     return _put_json("jobs.json", {"items": [{k: i.get(k) for k in ("id", "description", "status")} for i in items]})
 
 
+def set_controls(now: dict) -> bool:
+    """What the orb's buttons would do. False if it couldn't be left."""
+    return _put_json("controls.json", {k: bool(now.get(k)) for k in ("voice", "muted", "stop", "replay", "asking")})
+
+
 def add_said(from_assistant: bool, text: str):
     """One more line of the conversation, for the screen and the typing page to
     show. Blanked like the conversation itself (secret_shapes.said), so the
@@ -189,7 +199,7 @@ def said_since(after: float) -> dict:
 def clear():
     """At the start: nothing from last time is still true."""
     for name in ("waveform.json", "thinking_pid", "direction.json", "reply_done.json", "plan_use.json", "jobs.json",
-                 "said.json", "talk.json", "talk_ready"):
+                 "said.json", "talk.json", "talk_ready", "ask.json", "controls.json"):
         try:
             (folder() / name).unlink(missing_ok=True)
         except OSError:
