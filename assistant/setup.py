@@ -40,7 +40,7 @@ import termios
 import textwrap
 import time
 
-from assistant import config, household, install_steps, setup_engine, setup_steps, system_check, voice_samples
+from assistant import config, household, install_steps, phone_pair, setup_engine, setup_steps, system_check, voice_samples
 from assistant.setup_steps import STEPS
 
 WIDE = 98
@@ -74,6 +74,8 @@ def _show(q: setup_engine.Question) -> None:
         print(f"\n{q.title}")
         for label, text in q.card:
             print(textwrap.fill(f"{label}: {text}", WIDE, initial_indent="  ", subsequent_indent="    "))
+    if q.picture:
+        print(f"\n{phone_pair.drawn(list(q.picture))}\n")
     if _listed(q):
         print("")
         for p in q.picks:

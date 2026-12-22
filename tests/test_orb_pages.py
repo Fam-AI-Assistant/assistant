@@ -1781,6 +1781,21 @@ class TheSetupWindow(Orb):
         self.do('clickSetup("I understand");')
         self.assertEqual([a["words"] for a in self.answers()], ["no", "I understand"])
 
+    def test_a_code_to_scan_is_drawn_square_by_square(self):
+        rows = ["101", "010", "111"]
+        self.open()
+        self.do(f"""asks({{n: 3, view: "asking", step: "phone", later: "Skip for now", wrong: "", question: {{ask: "Scan this.", kind: "watch",
+                    about: [], title: "", card: [], picks: [{{word: "not now", says: ""}}], keep: "", keep_says: "", must: true,
+                    picture: {json.dumps(rows)}}}}});""")
+        side, filled, label = self.do("""const c = setupNow().bits.main.all().find((e) => e.kind === "canvas");
+                                         return [c.width, c.filled, c.attributes["aria-label"]];""")
+        dot = side // (len(rows) + 8)
+        self.assertEqual(filled[0], ["#fff", 0, 0, side, side])            # dark on white, with a white edge four squares wide
+        self.assertEqual(filled[1:], [["#000", (x + 4) * dot, (y + 4) * dot, dot, dot]
+                                      for y, row in enumerate(rows) for x, dark in enumerate(row) if dark == "1"])
+        self.assertIn("scan it", label)
+        self.assertEqual(self.there()[-2:], ["Skip for now", "Not now"])
+
     def test_a_key_is_typed_hidden_and_never_shown_back(self):
         ask = """asks({n: %d, view: "asking", step: "keys", later: "", wrong: "%s", question: {ask: "Paste it:", kind: "hidden", about: [],
                  title: "", card: [], picks: [], keep: "", keep_says: "keeps the one that's saved", must: false}});"""

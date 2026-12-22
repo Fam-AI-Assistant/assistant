@@ -489,8 +489,11 @@ class TheList(Case):
         p = APhone().paired()
         one = devices.every()[0]
         devices.saw(one, one.seen + 5)
-        self.assertEqual(devices.every()[0].seen, one.seen)
-        devices.saw(one, one.seen + 5000)
+        first = devices.every()[0]
+        self.assertEqual(first.seen, one.seen + 5)                         # the first time says pairing worked
+        devices.saw(first, one.seen + 60)
+        self.assertEqual(devices.every()[0].seen, one.seen + 5)            # then not every time
+        devices.saw(first, one.seen + 5000)
         self.assertEqual(devices.every()[0].seen, one.seen + 5000)
         devices.remove(p.id)
         devices.saw(one, one.seen + 50000)
@@ -597,6 +600,7 @@ class Keeping(Case):
         self.ts, self.port = ATailscale(), free_port()
         self.patch(tailnet, "run", self.ts)
         config.change(phone={"port": self.port})
+        self.phone = APhone().paired()
         self.keeper = phone_door.Keeper()
         self.addCleanup(lambda: self.keeper._shut())
 
@@ -626,6 +630,34 @@ class Keeping(Case):
         self.assertEqual((self.ts.ports(), config.load()["phone"]["address_port"]), ([], 0))
         self.assertIsNone(heartbeat.last(heartbeat.PHONE))
         self.assertEqual((phone_door.state(), self.told), ({}, []))
+
+    def test_on_for_nobody_is_switched_off(self):
+        """After the last phone came off, a setup that was closed partway, or settings back from a backup."""
+        self.on()
+        with phone_pair.adding():                                          # setup is about to add one
+            devices.remove(self.phone.id)
+            self.keeper.look(5)
+            self.assertTrue(config.load()["phone"]["on"])
+        self.keeper.look(10)
+        self.assertEqual((config.load()["phone"]["on"], phone_door.alive(self.port), self.ts.ports()), (False, False, []))
+        self.assertEqual((config.load()["phone"]["address_port"], self.told), (0, []))
+        self.assertTrue([x for x in self.logged if "no phone is in" in x])
+
+    def test_a_list_that_cant_be_read_leaves_it_as_it_is(self):
+        self.on()
+        devices.path().write_text("{")
+        self.keeper.look(5)
+        self.assertTrue(config.load()["phone"]["on"])
+        phone_pair.start_over()                                            # an empty one is nobody
+        self.assertFalse(config.load()["phone"]["on"])
+
+    def test_the_last_one_off_by_any_way_switches_it_off(self):
+        self.on()
+        other = APhone().paired()
+        phone_pair.take_off(other.id)
+        self.assertTrue(config.load()["phone"]["on"])
+        phone_pair.take_off(self.phone.id)
+        self.assertFalse(config.load()["phone"]["on"])
 
     def test_switched_off_while_the_program_was_stopped(self):
         self.on()

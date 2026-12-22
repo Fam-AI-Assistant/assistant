@@ -53,7 +53,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from assistant import (
-    alert_outbox, config, credentials, flight_recorder, household, json_state, messages, orb_controls, private_logs)
+    alert_outbox, config, credentials, devices, flight_recorder, household, json_state, messages, orb_controls, private_logs)
 from assistant.vlog import log
 
 OSASCRIPT = "/usr/bin/osascript"              # by full path: nothing earlier on the PATH stands in for it
@@ -141,10 +141,10 @@ def on_the_mac(title: str, text: str, *, security: bool = False, tag: str = "", 
 # ---- the owner's phone ----------------------------------------------------------------------------
 
 def owners_phone_lines() -> list[str]:
-    """The owner's own lines other than the Mac."""
+    """The owner's own lines other than the Mac that a phone is in on. Setup makes the line before there's a phone."""
     house = household.load()
     return sorted(lid for lid, ln in house.lines.items()
-                  if ln.person is not None and ln.person.tier == household.OWNER)
+                  if ln.person is not None and ln.person.tier == household.OWNER and devices.on(lid))
 
 
 def can_push(line: str | None) -> bool:

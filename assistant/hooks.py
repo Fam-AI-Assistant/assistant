@@ -68,8 +68,8 @@ DRIVES = ("Nothing here clicks or types in another program's window: that's how 
           "macOS. Say what needs clicking, and they do it.")
 
 PHONES = ("The owner's phones are closed to you: which ones are paired, adding one, and taking one off. So is changing "
-          "Tailscale, which carries them. The owner does that at the Mac, typed in a Terminal window of their own "
-          "(python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
+          "Tailscale, which carries them. The owner does that at the Mac, in setup's window or typed in a "
+          "Terminal window of their own (python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
 
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
@@ -82,9 +82,9 @@ _CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;
                       r"\b(?:clear_for_owner|seen_by_owner|_clear|_clear_copies)\b|"          # the owner's alerts too
                       r"\b(?:phone_feed|alert_outbox|browse_gate|phone_browser|phone_screens|screen_queue|ui_control|app_versions)\b(?!\.py)|"
                       r"\bconfig\s*\.\s*(?:change|apply)\s*\(", re.I)                          # and the settings
-_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_window)?\b(?!\.py)|\bsetup\.sh\b|"
-                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_window)?\b(?!\.py)|"
-                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|window))\.py", re.I)
+_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_window)?\b(?!\.py)|\bsetup\.sh\b|"
+                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_window)?\b(?!\.py)|"
+                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|window))\.py", re.I)
 # The ways a command moves the pointer or presses keys for somebody.
 _DRIVES = re.compile(r"\bSystem\s+Events\b|\bkeystroke\b|\bkey\s+code\b|\bCGEvent|\bAXUIElement|\bAXPress\b|"
                      r"\b(?:cliclick|pyautogui|pynput)\b|com\.apple\.systemevents|"
@@ -96,6 +96,13 @@ _PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices)
                      r"\bpython[\d.]*\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet|assistant/devices)\.py|"
                      r"\btailscale[\"']?(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:(?:serve|funnel)\b(?!\s+status\b)|"
                      r"(?:up|down|set|login|logout|switch|cert|lock|configure|drive|file|ssh|update|web|debug)\b)", re.I)
+# The same reached another way in a program: through a module that brings them in, or their setting.
+_PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_left)\b(?!\.py)|"
+                         r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
+                         r"\b(?:change|apply)\s*\([^)]*\bphone[\"']?\s*[=:]", re.I)
+# Who's in the household and what each line may do: the owner's, from setup or typed.
+_HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b",
+                    re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -196,6 +203,12 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
         # Not every "phone" after it: looking for the word in a log is fine.
         if re.search(ours + rf".*\bphone/|\b(?:cd|pushd)\b[^\n;&|]*{ours}.*\bphone\b", command, re.I | re.S):
             return PHONES
+        looking = only_looks(command)
+        joined = command.replace("\\\n", " ")
+        if not looking and (_PHONES.search(joined) or _PROGRAMS.search(joined) and _PHONES_TOO.search(joined)):
+            return PHONES
+        if not typed and _PROGRAMS.search(joined) and _HOUSE.search(joined):
+            return PRIVATE
         if _PAID.search(command):
             return PAID
         if not typed and _MAC_USE.search(command):
@@ -207,9 +220,6 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
         kind = secret_shapes.surely(command)
         if kind:
             return NOTE.format(kind)
-        looking = only_looks(command)
-        if not looking and _PHONES.search(command.replace("\\\n", " ")):
-            return PHONES
         if not typed and not looking:
             if _DRIVES.search(command):
                 return DRIVES

@@ -412,6 +412,8 @@ class Briefing(MorningCase):
         self.assertNotEqual(tomorrow["id"], first["id"])
 
     def test_only_the_owners_lines(self):
+        self.assertEqual(morning_briefing.lines(), [])                     # nobody would see it: no phone is in yet
+        self.with_a_phone()
         for line in ("mac", "alex-phone", "robin-tablet", "jo-phone"):
             with self.assertRaises(ValueError):
                 morning_briefing.make(line, NOW)
@@ -475,6 +477,7 @@ class Recap(MorningCase):
         self.assertTrue(morning_recap.due(at + 31 * 60))
 
     def test_sent_once_to_the_owners_lines_with_the_briefing(self):
+        self.with_a_phone()
         everything_kept(self)
         job = deferred.add(OWNER, "Compare three gutter quotes", name="Gutter quotes", asked="compare the quotes")
         deferred._set(OWNER, job["id"], state=deferred.FAILED, ended_at=NOW - 3600, needs_you=True)
@@ -588,6 +591,7 @@ class ReaderFindings(MorningCase):
         self.assertNotIn("help@example.com", seen[weather_here.OPEN_METEO])
 
     def test_the_recap_never_goes_twice_when_its_email_breaks(self):
+        self.with_a_phone()
         with mock.patch.object(dashboards, "refresh_all"), \
                 mock.patch.object(alerts, "email_ready", return_value=True), \
                 mock.patch.object(alerts, "email_owner", side_effect=OSError("refused")):
@@ -629,6 +633,8 @@ class ReaderFindings(MorningCase):
         house = json.loads(json.dumps(HOUSE))
         house["lines"]["sam-tablet"] = {"person": "sam", "device": "Sam's tablet", "on": ["briefing"]}
         hh.save(house)
+        self.with_a_phone()
+        self.with_a_phone("sam-tablet")
         rows = {OWNER: [{"id": "a1", "due": NOW + 3600, "text": "Bins out"}],
                 "sam-tablet": [{"id": "a1", "due": NOW + 3600, "text": "Bins out"},
                                {"id": "b2", "due": NOW + 1800, "text": "Call the plumber"},

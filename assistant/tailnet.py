@@ -25,10 +25,23 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
 
 APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 PORTS = (443, 8443, 10443)                    # tried in this order
 WAIT_S = 20
+# What can be wrong with it, in words. tailscale_watch.HOW says how each is put right.
+NOT_HERE = "Tailscale isn't on this Mac"
+NOT_SIGNED_IN = "Tailscale isn't signed in on this Mac"
+SWITCHED_OFF = "Tailscale is switched off on this Mac"
+NOT_RUNNING = "Tailscale isn't running on this Mac"
+NOT_SAID = "Tailscale didn't say how it is"
+TAGGED = ("this Mac is signed in to Tailscale as a tagged device, which belongs to nobody, so a phone can't be checked "
+          "against its owner. Sign it in with the owner's own login")
+NOBODYS = "Tailscale didn't say whose Mac this is"
+NO_HTTPS = "HTTPS isn't switched on for the owner's Tailscale network (its admin page, under DNS)"
+
+NEVER = datetime.max                          # signed_in_until: this Mac's sign-in is set not to run out
 
 
 class Trouble(Exception):
@@ -48,7 +61,7 @@ def run(args: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run([APP, *args], capture_output=True, text=True, timeout=WAIT_S, env=env,
                               stdin=subprocess.DEVNULL)
     except FileNotFoundError:
-        raise Trouble("Tailscale isn't on this Mac") from None
+        raise Trouble(NOT_HERE) from None
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         raise Trouble(f"Tailscale didn't answer ({type(e).__name__})") from None
 
@@ -60,7 +73,7 @@ def _asked(args: list[str]) -> dict:
     except (ValueError, RecursionError):
         data = None
     if not isinstance(data, dict):
-        raise Trouble("Tailscale didn't say how it is")
+        raise Trouble(NOT_SAID)
     return data
 
 
@@ -68,24 +81,38 @@ def _name(status: dict) -> str:
     return str(_part(status, "Self").get("DNSName") or "").rstrip(".").lower()
 
 
-def me() -> Me:
-    """This Mac on the owner's network. Trouble if it isn't on it, or can't be."""
+def me(https: bool = True) -> Me:
+    """This Mac on the owner's network. Trouble if it isn't on it, or can't be.
+    Without `https`, that needn't be switched on yet (setup, showing the name
+    before it is)."""
     got = _asked(["status", "--json"])
     state = got.get("BackendState")
     if state != "Running":
-        raise Trouble({"NeedsLogin": "Tailscale isn't signed in on this Mac",
-                       "Stopped": "Tailscale is switched off on this Mac"}.get(state, "Tailscale isn't running on this Mac"))
+        raise Trouble({"NeedsLogin": NOT_SIGNED_IN, "Stopped": SWITCHED_OFF}.get(state, NOT_RUNNING))
     mine = _part(got, "Self")
     if mine.get("Tags"):
-        raise Trouble("this Mac is signed in to Tailscale as a tagged device, which belongs to nobody, so a phone can't be "
-                      "checked against its owner. Sign it in with the owner's own login")
+        raise Trouble(TAGGED)
     login = _part(_part(got, "User"), str(mine.get("UserID"))).get("LoginName")
     name = _name(got)
     if not isinstance(login, str) or not login.strip() or not name:
-        raise Trouble("Tailscale didn't say whose Mac this is")
-    if name not in [str(d).lower() for d in got.get("CertDomains") or []]:
-        raise Trouble("HTTPS isn't switched on for the owner's Tailscale network (its admin page, under DNS)")
+        raise Trouble(NOBODYS)
+    if https and name not in [str(d).lower() for d in got.get("CertDomains") or []]:
+        raise Trouble(NO_HTTPS)
     return Me(name, login.strip())
+
+
+def signed_in_until() -> datetime | None:
+    """When this Mac's own sign-in to Tailscale runs out: NEVER when it's set not
+    to (Tailscale leaves the date out then), None when that can't be read."""
+    mine = _part(_asked(["status", "--json"]), "Self")
+    raw = mine.get("KeyExpiry")
+    if mine and raw is None:
+        return NEVER
+    try:
+        end = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    return None if not end.tzinfo else end.astimezone() if end.year > 2000 else NEVER
 
 
 # ---- what `serve` carries ----------------------------------------------------------------------

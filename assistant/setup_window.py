@@ -31,7 +31,8 @@ neither answers it. What was said only fills the answer in, for a click.
 
 The assistant can read what the window is asking, to explain it
 (signals.set_setup, screen_text.setup). It never gets an answer that was given,
-how something is set now, which key is being asked for, or a way to answer.
+how something is set now, which key is being asked for, the code a phone scans,
+the digits it shows, what the phone is called, or a way to answer.
 
 What's begun is finished. Naming the orb, or setting it to start with the Mac,
 ends the orb this window belongs to; the step still runs to its end, and the
@@ -52,7 +53,7 @@ import threading
 import time
 
 from assistant import canvas, household, install_steps, json_state, orb_build, permissions, private_logs, setup, \
-    setup_engine, setup_steps, signals, voice_samples
+    setup_engine, setup_phone, setup_steps, signals, voice_samples
 from assistant.config import REPO
 from assistant.setup_steps import STEPS
 
@@ -60,10 +61,12 @@ KEY = private_logs.HOME / "orb" / "window" / "setup.key"
 KEY_GOOD_S = 30
 FIRST_LINE_S = 10
 MOST = 4000                                   # letters in one answer; every question takes far fewer
-PAGE = 2                                      # what the orb's page can draw (orb/main.js); an older orb doesn't say
+PAGE = 3                                      # what the orb's page can draw (orb/main.js); an older orb doesn't say
 LOOK_S = 0.25                                 # how often something live is looked at
 SKIP, BACK = "Skip for now", "Back"
-CHECK = "last check"                          # the one step after the start
+PHONE, CHECK = "phone", "last check"          # the steps after the start
+CANT_DRAW = ("This orb is from before the assistant's last update and can't draw the code to scan. Quit it from its menu, open it "
+             "again, and come back here. Or in Terminal, in the assistant's folder, type: ./setup.sh open add a phone")
 ELSEWHERE = "Setup's window is opened from the orb: Control and a click on it, then Set it up. To type it, ./setup.sh"
 
 
@@ -167,8 +170,8 @@ class Window:
         self._may = {*may}
         names = [s.name for s in STEPS]
         shown = q.shown() if q else None
-        if shown and more.get("lines") and self._page < PAGE:        # an orb from before this one doesn't draw those
-            shown["about"] += more["lines"]
+        if shown and self._page < (PAGE if shown["picture"] else 2):        # an orb from before those doesn't draw them
+            shown["about"] += [*more["lines"], *([CANT_DRAW] if shown["picture"] else [])]
         now = {"n": self.n, "view": view, "step": self._step, "of": len(names),
                "at": names.index(self._step) + 1 if self._step else 0, "said": list(self._said),
                "question": shown, "may": list(may), **more}
@@ -327,9 +330,11 @@ class Window:
                 self._left_behind("That hasn't taken hold yet", self._said)
             if "start" in s.finished and CHECK not in s.done:         # which ended the orb this window belonged to
                 on = s.answers.get("start") == "on"
+                phone = PHONE not in s.done and setup_phone.app_here()       # with no app yet it asks nothing
                 self._left_behind(f"{household.assistant_name()} is set up", [
-                    ("It's running, and it starts when you log in. " if on else "") + "One thing is left: a last check of what "
-                    "works" + (", and whether it all comes back after a restart." if on else ".")], after="check")
+                    ("It's running, and it starts when you log in. " if on else "") + (
+                        "Two things are left: your phone, and" if phone else "One thing is left:") + " a last check of what works" + (
+                        ", and whether it all comes back after a restart." if on else ".")], after="check")
             raise Closed
         return s
 

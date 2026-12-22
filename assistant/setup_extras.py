@@ -33,7 +33,7 @@ import time
 from assistant import (
     alerts, backups, briefing_status, closing_check, config, credentials, dash_markets, dash_news, dash_scores, dashboards,
     downloads, household, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, setup_record,
-    voice_samples, weather_here)
+    voice_samples, weather_here, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
 
@@ -70,7 +70,7 @@ def a_time(typed: str) -> str | None:
     return f"{hour % 12 + (12 if half == 'p' else 0) if half else hour:02}:{minute:02}"
 
 
-def _found(things, but: tuple[str, ...] = (), plays: bool = False) -> tuple[Pick, ...]:
+def as_picks(things, but: tuple[str, ...] = (), plays: bool = False) -> tuple[Pick, ...]:
     """(value, name, what tells it apart) each as a pick, for a list from the
     internet: no two by the same name or by one of `but`, and each by its number too."""
     picks, taken = [], {w.lower() for w in but}
@@ -82,6 +82,20 @@ def _found(things, but: tuple[str, ...] = (), plays: bool = False) -> tuple[Pick
         taken.add(word.lower())
         picks.append(Pick(value, word, Now(more), (str(n),), plays))
     return tuple(picks)
+
+
+def stay_awake(key: str, here: what_they_have.Mac) -> Asking:
+    """Until this Mac stays awake by itself, or they leave it as it is. What it said last."""
+    while not here.stays_awake:
+        about = ((f"This Mac {'goes' if here.stays_awake is False else 'may go'} to sleep by itself when nobody uses it, and "
+                  "then nothing works until somebody wakes it: no reminders, no talk key, no phone.",
+                  what_they_have.how_to_stay_awake(here.laptop)))
+        if (yield Question(key, "Check again?", ONE_OF, about=about, keep="leave", picks=(
+                Pick("check", "check again", "You've turned it on.", also=("check", "yes")),
+                Pick("leave", "leave it", "It can go to sleep. You can change that any time.", also=("no",))))) == "leave":
+            break
+        here = what_they_have.mac()
+    return here
 
 
 FROM_THE_LIST = "Type one of the names in the list, or its number."
@@ -145,7 +159,7 @@ def premium(s: Session, part: str) -> Asking:
         pick = yield Question(
             "premium voice.voice", "Which voice?", ONE_OF, about=about, no=FROM_THE_LIST,
             keep=now["voice_id"] or None, play=lambda which, stopped: premium_voice.play(which, key, text, stopped),
-            picks=(*_found(rows, ("look again",), plays=True),
+            picks=(*as_picks(rows, ("look again",), plays=True),
                    Pick("again", "look again", "You've just added one to your account.")))
         if pick == "again":
             s.say("Looking again...")
@@ -204,7 +218,7 @@ def weather(s: Session, part: str) -> Asking:
             continue
         about = (Now(f"None of these seems to be in \u201c{missed}\u201d, but they're the ones by that name."),) if missed else ()
         got = yield Question("weather.which", "Which one is it?", ONE_OF, no=FROM_THE_LIST, about=about, picks=(
-            *_found(((str(n), p.called, p.more) for n, p in enumerate(found)), ("none of these",)),
+            *as_picks(((str(n), p.called, p.more) for n, p in enumerate(found)), ("none of these",)),
             Pick("none", "none of these", "Type it another way.")))
         place = None if got == "none" else found[int(got)]
         about = ("Try it another way: the state or the country after a comma, its postal code, or a bigger town nearby.",)
@@ -281,7 +295,7 @@ def _teams():
             continue
         if len(found) > 1:
             pick = yield Question("what to follow.which", "Which one?", ONE_OF, no=FROM_THE_LIST, picks=(
-                *_found(((t["follow"], t["name"], "") for t in found[:20]), ("none of these",)),
+                *as_picks(((t["follow"], t["name"], "") for t in found[:20]), ("none of these",)),
                 Pick("none", "none of these")))
             found = [t for t in found if t["follow"] == pick]
         teams.update({t["follow"]: t["name"] for t in found})
@@ -399,7 +413,8 @@ def _email(s: Session):
     failed = False                            # the saved password was tried just now, and it doesn't work
     keep, about = address or "none", (
         "When you're away from this Mac, an email is how it tells you something needs you: a reminder that didn't go out, "
-        "something that stopped working, a refused try at something only you may do. (Reaching your phone isn't built yet.)",
+        "something that stopped working, a refused try at something only you may do. (An alert that comes up on your phone by "
+        "itself isn't built yet.)",
         "It sends from your own mail account to yourself, with a password you make just for this and can take back any time. "
         "It never reads your mail. Type none for no email.")
     while True:
@@ -647,7 +662,7 @@ def _drive(s: Session) -> Asking:
         which = yield Question(
             "backups.which", "Which drive?", ONE_OF, about=about, no="Type one of the names in the list, or its number.",
             keep="later" if its is None else str(its.parent), picks=(
-                *_found(((str(d.path), d.name, f"{d.free / 1e9:,.0f} GB free." + (
+                *as_picks(((str(d.path), d.name, f"{d.free / 1e9:,.0f} GB free." + (
                     " The one it uses now." if its and its.parent == d.path else "")) for d in found), ("look again", "later")),
                 Pick("again", "look again", "You've just plugged one in."),
                 Pick("later", "later", "Leaves it as it is.")))

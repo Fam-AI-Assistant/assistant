@@ -642,6 +642,7 @@ class Outages(UpCase):
         self.assertNotIn("over", vendor_status.load()["told"]["anthropic:inc1"])
 
     def test_told_once_then_a_quiet_note_in_its_place(self):
+        self.with_a_phone()
         self.email_on()
         pages = Pages(anthropic=statuspage([incident(name=ODD_TITLE)]))
         self.assertEqual(vendor_status.run(NOW, fetch=pages)["told"], ["anthropic:inc1"])

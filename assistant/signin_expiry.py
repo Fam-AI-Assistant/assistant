@@ -110,18 +110,19 @@ def read() -> tuple[str, datetime | None, str]:
 
 # ---- what's due -------------------------------------------------------------------------------------
 
-def _when(end: datetime) -> str:
+def when_words(end: datetime) -> str:
     return f"{end:%A}, {end:%B} {end.day} at {end:%-I:%M %p}"
 
 
-def due(end: datetime, sent: list[str], now: datetime) -> str | None:
-    """"first", "last" or None: the warning due now, if any."""
+def due(end: datetime, sent: list[str], now: datetime, first: int = FIRST_DAYS, last: int = LAST_DAYS) -> str | None:
+    """"first", "last" or None: the warning due now, if any, that many days
+    ahead. tailscale_watch.py's dates go by it too."""
     if now.hour < FROM_HOUR or household.is_quiet(now.replace(tzinfo=None)):
         return None
     days = (end.date() - now.date()).days
-    if days <= LAST_DAYS and "last" not in sent:
+    if days <= last and "last" not in sent:
         return "last"
-    if days <= FIRST_DAYS and not sent:
+    if days <= first and not sent:
         return "first"
     return None
 
@@ -131,7 +132,7 @@ def words(kind: str, end: datetime | None, why: str = "") -> tuple[str, str]:
     if kind in ("first", "last"):
         lead = "Tomorrow" if kind == "last" else "In a few days"
         return ("Claude sign-in ends soon",
-                f"{lead}, {_when(end)}, the Claude sign-in on this Mac runs out. When it does, the assistant stops "
+                f"{lead}, {when_words(end)}, the Claude sign-in on this Mac runs out. When it does, the assistant stops "
                 f"answering until someone signs in again. {FIX}")
     if kind == "out":
         return ("Claude isn't signed in",
@@ -186,16 +187,16 @@ def run(now: float | None = None, *, dry: bool = False, reader=read) -> str:
     if st.get("end") != iso:
         if (st.get("end") or st.get("out_since")) and not dry:
             alert_outbox.withdraw(TAG)        # a warning still on its way is about the old one
-            flight_recorder.record(None, "signed in again", f"it now runs out {_when(end)}")
+            flight_recorder.record(None, "signed in again", f"it now runs out {when_words(end)}")
         st = {**st, "end": iso, "sent": [], "out_told": None, "out_since": None, "out_tried": None}
     sent = [s for s in st.get("sent") or [] if s in ("first", "last")]
     kind_due = due(end, sent, at)
-    said = f"signed in until {_when(end)}" + (f"; the {kind_due} warning is due" if kind_due else "")
+    said = f"signed in until {when_words(end)}" + (f"; the {kind_due} warning is due" if kind_due else "")
     if dry:
         return said
     if kind_due and _tell(kind_due, end):
         st["sent"] = sent + [kind_due]
-        flight_recorder.record(None, "sign-in warning", f"it runs out {_when(end)}")
+        flight_recorder.record(None, "sign-in warning", f"it runs out {when_words(end)}")
     json_state.write(_state_path(), st)
     return said
 
@@ -233,7 +234,7 @@ def status_lines(now: float | None = None) -> list[str]:
         return ["The Claude sign-in hasn't been looked at yet."]
     checked = datetime.fromtimestamp(float(st["checked"])).strftime("%-I:%M %p %b %-d")
     if st.get("end"):
-        out = [f"The Claude sign-in runs out {_when(datetime.fromisoformat(st['end']))} (looked at {checked})."]
+        out = [f"The Claude sign-in runs out {when_words(datetime.fromisoformat(st['end']))} (looked at {checked})."]
         if st.get("sent"):
             out.append("The owner has been warned.")
     elif "end" in st:

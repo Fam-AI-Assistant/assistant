@@ -128,7 +128,7 @@ const MAY_START = {                           // the only programs, and the word
   setup: ["assistant.setup_window"],
 };
 const SETUP_SAYS = ["answer", "later", "open", "go", "list", "again", "say", "play", "stop"];      // what may be clicked there
-const SETUP_PAGE_DRAWS = 2;                   // which of setup_window.py's screens this orb can draw (PAGE there)
+const SETUP_PAGE_DRAWS = 3;                   // which of setup_window.py's screens this orb can draw (PAGE there)
 const MOST_TYPED = 4000;                      // letters in one answer (setup_window.py, MOST) or one reply (panel.html)
 const MOST_COPIED = 100000;
 const MOST_ABOUT = 120;                       // which document or line a reply is about

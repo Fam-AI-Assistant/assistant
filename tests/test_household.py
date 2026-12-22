@@ -108,6 +108,14 @@ class AGoodFile(Case):
         with self.assertRaises(hh.Problem):
             hh.phone_line("sam")
 
+    def test_only_what_a_phone_can_ever_have_is_switched_on_for_one(self):
+        """Whatever is handed in, only the menu's own items get in, and pairing again changes none of it."""
+        hh.save(copy.deepcopy(GOOD))
+        line = hh.phone_line("sam", ["mail", "files", "settings", "nonsense"])
+        self.assertEqual(hh.load().lines[line].on, frozenset({"mail"}))
+        self.assertEqual(hh.phone_line("sam"), line)
+        self.assertEqual(hh.load().lines[line].on, frozenset({"mail"}))
+
     def test_an_unknown_line_has_nothing(self):
         for lid in ("", None, "sam", "Mac", "sam-phone "):
             self.assertEqual(hh.tier(lid), hh.GUEST)

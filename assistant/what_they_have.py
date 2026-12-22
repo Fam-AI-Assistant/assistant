@@ -12,6 +12,8 @@ the network. Nothing is sent to it, and nothing leaves the house.
 """
 from __future__ import annotations
 
+import os
+import pwd
 import re
 import subprocess
 import sys
@@ -56,6 +58,12 @@ def how_to_stay_awake(laptop: bool) -> str:
         return ("System Settings, Battery, Options: turn on \"Prevent automatic sleeping on power adapter when the display "
                 "is off\". Keep it plugged in, with its lid open.")
     return "System Settings, Energy: turn on \"Prevent automatic sleeping when the display is off\"."
+
+
+def other_accounts() -> bool:
+    """Whether anybody else has an account on this Mac (macOS's own don't count)."""
+    return any(p.pw_uid > 500 and p.pw_uid != os.getuid() and not p.pw_name.startswith("_")
+               and not p.pw_shell.endswith(("/false", "/nologin")) for p in pwd.getpwall())
 
 
 def home_assistant(wait_s: float = LISTEN_S) -> str:

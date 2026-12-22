@@ -56,7 +56,8 @@ above as well.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
   yours, or both (see "Backups, and getting it back").
 
-**Not here yet:** the iPhone app, the smart home, and personal reminders.
+**Not here yet:** the iPhone app (the Mac's side of it is built and switched
+off, `docs/phone.md`), the smart home, and personal reminders.
 Nobody has a private line of their own, the owner included: everyone talks to
 the same assistant at the Mac, and it can't tell who's talking.
 
@@ -207,6 +208,7 @@ beside the orb.
 | Looks | The orb's color and size, which it shows right away |
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
+| Phone | Your iPhone. The app isn't here yet, so this asks nothing for now. `docs/phone.md` says what it will ask and why |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
 In setup's window you can also **say** your answer for the name, how it talks,

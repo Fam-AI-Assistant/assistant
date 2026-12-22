@@ -97,6 +97,7 @@ class Question:
     # It may be said out loud in the orb's window. That only fills it in: a click still answers it.
     say_it: bool = False
     short: bool = False                       # a name, so "call it" in front of it isn't part of it
+    picture: tuple[str, ...] = ()             # a square code to scan: a row of 1s (dark) and 0s to a line
 
     def __post_init__(self):
         if self.kind == ONE_OF and self.keep is not None and self.keep not in [p.value for p in self.picks]:
@@ -162,7 +163,7 @@ class Question:
                 "card": [list(row) for row in self.card],
                 "picks": [{"word": p.words()[0], "says": p.says, "plays": p.plays} for p in self.picks],
                 "keep": self._kept(), "keep_says": self.keep_says, "must": self.keep is None,
-                "say_it": self.say_it}
+                "say_it": self.say_it, "picture": list(self.picture)}
 
     def _kept(self) -> str:
         if self.keep is None or self.kind == HIDDEN:
@@ -197,6 +198,7 @@ class Part:
     key: str                                  # what the step knows it by
     name: str                                 # what the owner calls it
     now: Callable[[], str]                    # how it's set, in a few words
+    there: Callable[[], bool] = lambda: True  # whether there's such a thing here to open
 
 
 @dataclass(frozen=True)
@@ -378,8 +380,18 @@ class Session:
         self._some = False
 
     def undo(self, name: str) -> None:
-        """What was just answered means that step has to be asked again."""
+        """What was just answered means that step has to be asked again: later this
+        time if it's still to come, or else it's left for the next."""
+        at = next((n for n, s in enumerate(self.steps) if s.name == name), self._at)
+        if name in self.done and at < self._at and name not in self.left and (self.step is None or self.step.name != name):
+            self.left.append(name)
         self.done = [s for s in self.done if s != name]
+        self.save()
+
+    def also_done(self, name: str) -> None:
+        """This step has just asked all of that one, so it needn't be asked again."""
+        self.done = [s.name for s in self.steps if s.name in {*self.done, name}]
+        self.when[name] = time.strftime("%Y-%m-%d %H:%M")
         self.save()
 
     def save(self) -> None:

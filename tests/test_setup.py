@@ -120,7 +120,9 @@ class Typed(unittest.TestCase):
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
-        "looks": ["", ""], "backups": ["", ""], "start": ["yes"], "last check": ["restart"]}
+        "looks": ["", ""], "backups": ["", ""], "start": ["yes"],
+        "phone": [],                                # nor this while there's no app for it
+        "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())
 
     def but(self, **other):
@@ -399,7 +401,8 @@ class Setup(Typed):
                     "python3 assistant/setup.py", "python -c 'import assistant.setup'", "./setup.sh open keys",
                     "python -c 'from assistant import setup_steps'", "python -m assistant.setup_engine",
                     "python3 -c 'from assistant.setup_steps import STEPS'", "python assistant/setup_steps.py",
-                    "python -m assistant.setup_window", "python -c 'import assistant.setup_window'",
+                    "python -m assistant.setup_window", "python -m assistant.setup_phone",
+                    "python -c 'from assistant import setup_phone'", "python -c 'import assistant.setup_window'",
                     "python3 assistant/setup_window.py"):
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.SETUP, cmd)
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, job=True), hooks.SETUP, cmd)

@@ -16,6 +16,9 @@ Once a minute (main starts it, like the other loops):
   * the alerts still on their way (alert_outbox.py), each tried again when
     it's due;
   * the app on the owner's phone, when it's about to run out (phone_feed.py);
+  * the two dates that would shut the phone out, every hour while it's switched
+    on: this Mac's Tailscale sign-in, and the certificate for its address
+    (tailscale_watch.py);
   * the watch for dead lines (line_watchdog.py), which watches this program
     from outside: if it has stopped, the owner hears once, and again when
     it's back. So each of the two watches the other.
@@ -29,7 +32,7 @@ import contextlib
 import time
 
 from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, messages, household, packets
-from assistant import phone_feed, private_logs, signin_expiry, system_check, vendor_status
+from assistant import phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
 from assistant.vlog import log
 
 TICK_S = 60
@@ -40,6 +43,7 @@ LOW_AGAIN_S = 24 * 3600
 DISK_TAG, WATCH_TAG = "disk", "watchdog-watch"
 BACKUPS_EVERY_S = 3600
 BACKUP_AGAIN_S = 7 * 86400
+TAILSCALE_EVERY_S = 3600
 
 
 def _state_path():
@@ -163,6 +167,9 @@ def tick(now: float | None = None) -> dict:
     if now - float(st.get("backups_at") or 0) >= BACKUPS_EVERY_S - 30:
         st["backups_at"] = now
         steps.append(("backups", lambda: check_backups(now, st)))
+    if now - float(st.get("tailscale_at") or 0) >= TAILSCALE_EVERY_S - 30:
+        st["tailscale_at"] = now
+        steps.append(("tailscale", lambda: tailscale_watch.look(now)))
     # last, since a mail server that doesn't answer can take a while
     steps += [("phone app", lambda: phone_feed.look(now)), ("alerts waiting", lambda: alert_outbox.flush(now))]
     for name, step in steps:

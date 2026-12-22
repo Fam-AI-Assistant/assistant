@@ -414,20 +414,26 @@ def owner() -> Person | None:
     return next((p for p in load().people.values() if p.tier == OWNER), None)
 
 
-def phone_line(person: str) -> str:
-    """The line this person's phones use, made with what we recommend the
-    first time one is paired. All their phones share it. Only pairing calls
-    this (phone_pair.py), after the owner's yes at the Mac."""
-    lid = f"{person[:34].rstrip('-')}-phone"
+def phone_line_id(person: str) -> str:
+    return f"{person[:34].rstrip('-')}-phone"
+
+
+def phone_line(person: str, on: list[str] | None = None) -> str:
+    """The line this person's phones use, made the first time with what we
+    recommend. All their phones share it. `on`: the items of PHONE_ITEMS the
+    owner picked, in place of what was on. Only the owner at the Mac gets here:
+    pairing, after their yes (phone_pair.py), and setup's phone step."""
+    lid = phone_line_id(person)
+    picked = [w for w, ours in PHONE_ITEMS.items() if (ours if on is None else w in on)]
 
     def with_it(data: dict) -> dict:
         lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
         had = lines.get(lid)
         if had is not None:
             _need(isinstance(had, dict) and had.get("person") == person, "that phone's line belongs to somebody else")
-            return data
+            return data if on is None else {**data, "lines": {**lines, lid: {**had, "on": picked}}}
         # "their phone" on purpose: the assistant is told this, and never what the phone is called.
-        new = {"person": person, "device": "their phone", "on": [w for w, ours in PHONE_ITEMS.items() if ours]}
+        new = {"person": person, "device": "their phone", "on": picked}
         return {**data, "lines": {**lines, lid: new}}
     change(with_it)
     return lid

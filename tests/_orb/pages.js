@@ -184,6 +184,10 @@ function element(kind = "") {
   e.querySelector = () => e.all().find((c) => c.checked) || null;           // the one that's picked, all that's asked for
   e.focus = () => { element.focused = e; };
   e.select = () => {};
+  if (kind === "canvas") {                    // every square that's filled, and how
+    e.filled = [];
+    e.getContext = () => ({ fillStyle: "", fillRect(...at) { e.filled.push([this.fillStyle, ...at]); } });
+  }
   if (kind === "img") e.decode = () => (globalThis.broken && e.attributes.src.includes(broken) ? Promise.reject(new Error("no")) : Promise.resolve());
   Object.defineProperty(e, "tagName", { get: () => kind.toUpperCase() });
   e.setPointerCapture = (id) => { e.captured = id; };

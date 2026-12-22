@@ -227,12 +227,17 @@ class Alerts(RemCase):
 
     def test_owner_with_no_phone_and_no_email_still_gets_the_mac(self):
         went = alerts.owner("Line stopped", "The kitchen line stopped answering.")
+        self.assertIsNone(went["phone"])
         self.assertTrue(went["mac"])
         self.assertIsNone(went["email"])
-        self.assertTrue(went["phone"])                                 # saved to Sam's phone line's Messages
         self.assertEqual(messages.all_of(hh.MAC)[0]["title"], "Line stopped")
         self.assertEqual(self.shown.seen[0][0], "Juniper: Line stopped")
         self.assertIn("email alerts aren't set up yet", alerts.problems()[0])
+
+    def test_owner_with_a_phone_has_it_in_its_messages_too(self):
+        self.with_a_phone()
+        self.assertTrue(alerts.owner("Line stopped", "The kitchen line stopped answering.")["phone"])
+        self.assertEqual(messages.all_of(OWNER)[0]["title"], "Line stopped")
 
     def test_email_once_confirmed_for_these_settings(self):
         config.change(alert_email=EMAIL)
@@ -486,6 +491,7 @@ class GoingOut(RemCase):
 
     def test_personal_email_that_fails_is_told_on_the_mac(self):
         """It's kept and tried again (test_phone_feed.py); one that can't even be kept didn't go out."""
+        self.with_a_phone()
         self.email_on()
         rid = self.add(who=["me"], scope="personal", text="Call the vet")["id"]
         self.mailed.return_value = False

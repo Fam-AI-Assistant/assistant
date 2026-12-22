@@ -1,0 +1,432 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Setup's step for the owner's own iPhone, and the only thing that switches the phone's door on.
+
+It goes through what a phone needs, in this order, and says what each thing
+means before the owner agrees to it:
+
+  this Mac      whether it's on all the time: the phone works only while it is
+  Apple         a free or a paid developer account, and what each one means
+  Tailscale     on this Mac and on the phone, signed in as the owner
+  the name      this Mac's Tailscale name, which becomes public
+  HTTPS         switched on, on Tailscale's own page
+  alert email   if it isn't on yet: no phone is added until an alert could
+                reach the owner away from the Mac
+  the menu      what the phone may ask for, item by item (household.PHONE_ITEMS)
+  the phone     the door opens, the phone scans a code, both screens show the
+                same four digits, and the owner says yes (phone_pair.py)
+
+The door is switched on last, so nothing stands open while the rest is worked
+out. If the owner stops before a phone is in, and it was off before, it's
+switched off again. Taking the last phone off switches it off too, and so does
+this program being ended partway: the door's own keeper won't hold it open for
+nobody (phone_door.nobody_left).
+
+Nothing is asked until the app itself is part of this folder (app_here): with
+no app there's nothing to pair. Setup asks this step again once there is.
+
+The assistant can read what setup is asking, so the code, the four digits, the
+phone's name and this Mac's name are put where it never sees them
+(setup_engine.Now, and Question.picture). None of them is logged.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import re
+import time
+
+from assistant import (
+    alerts, config, devices, heartbeat, household, packets, phone_door, phone_pair, setup_extras, tailnet, tailscale_watch,
+    what_they_have)
+from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
+
+ADMIN = tailscale_watch.ADMIN
+HEARD_S = 5                                   # for the phone to hear that it's in, before the code is gone
+ON, NO, NO_APP = "on", "no", "no app"         # setup's own answer
+NAME = "phone name"                           # and which name they agreed to, as a mark
+LATER = Pick("later", "not now", "Setup keeps this for later.", also=("later",))
+CHECK = Pick("check", "check again", also=("check", "yes"))
+CARD = card(
+    "Talk or type to the assistant from your own iPhone, at home or away, and hear it answer.",
+    "This Mac on and awake. Tailscale, a free app, on the Mac and the phone (free for personal use, up to six people). An alert "
+    "email. About fifteen minutes.",
+    "up to you",
+    "Whoever holds your phone unlocked can ask for whatever its menu has on, your mail included. A lost phone can be taken off "
+    "here at once.")
+# What each item on the phone's menu is, in words: (its name, what it means).
+MENU = {
+    "mail": ("mail", "Reads your Gmail, and sends mail after asking you on the phone."),
+    "calendar": ("calendar", "Reads your Google Calendar, and changes it after asking."),
+    "notes": ("notes", "Reads and writes your notes folder, nothing outside it."),
+    "jobs": ("background jobs", "Longer work it does on its own and reports back on."),
+    "documents": ("documents", "Makes documents and shows them on the phone."),
+    "briefing": ("briefing", "The morning briefing."),
+    "web_search": ("web search", "Looks things up, pictures too."),
+    "browser": ("browser", "Opens sites you name in the app's own browser. It presses nothing without your yes."),
+    "usage": ("plan usage", "How much of your Claude plan is used."),
+    "other_services": ("other services", "Everything else you ever connected to your Claude account. We'd leave it off: that can be "
+                       "a bank, and whoever holds your phone could ask about it."),
+    "paid": ("spending", "Searches past the free ones. It asks each time. We'd leave it off until you want it."),
+}
+
+
+def app_here() -> bool:
+    """Whether the phone's app is part of this folder."""
+    return (config.REPO / "ios" / "project.yml").is_file()
+
+
+def stands(answers: dict) -> bool:
+    """Whether the answer still counts: "there's no app" doesn't once there is one."""
+    return answers.get("phone") != NO_APP or not app_here()
+
+
+def _said(why) -> str:
+    """A reason as a sentence of its own, with what to do about it when that's known."""
+    why = str(why).strip()
+    return " ".join(x for x in (why[:1].upper() + why[1:].rstrip(".") + ".", tailscale_watch.how(why)) if x)
+
+
+def _trouble(https: bool = True) -> str:
+    try:
+        tailnet.me(https)
+        return ""
+    except tailnet.Trouble as e:
+        return _said(e)
+
+
+def _until(key: str, look) -> Asking:
+    """What `look()` says is wrong, asked about until it says nothing. False if they leave it."""
+    while why := look():
+        if (yield Question(key, "Check again?", ONE_OF, about=(why,), keep="later", picks=(CHECK, LATER))) == "later":
+            return False
+    return True
+
+
+def _on() -> bool:
+    return config.load()["phone"]["on"]
+
+
+def _switch(s: Session, on: bool) -> None:
+    phone_door.switch(on)
+    s.kept += 1
+
+
+# ---- what has to be there first --------------------------------------------------------------------
+
+def _this_mac(s: Session) -> Asking:
+    always = yield yes_no("phone.always on", "Is this Mac on all the time?", s.answers.get("always on") != "no", about=(
+        "Your phone talks to this Mac and nothing else, so it works only while the Mac is on, awake and on the internet.",))
+    s.answers["always on"] = "yes" if always else "no"
+    if not always:
+        s.say("Then the phone can't reach it while it's off or closed. It works again by itself once the Mac is back.")
+    yield from setup_extras.stay_awake("phone.sleep", what_they_have.mac())
+
+
+def _apple(s: Session) -> Asking:
+    had = s.answers.get("apple account")
+    s.answers["apple account"] = yield Question(
+        "phone.apple", "Which Apple account will you use for the app?", ONE_OF, keep=had if had in ("free", "paid") else "free",
+        about=("The app is made on this Mac and put on your own phone from here, not from the App Store. Apple lets you do that "
+               "with your own Apple account, free, or with a paid developer account.",
+               "Neither one brings up an alert on the phone by itself yet. That needs the paid one and isn't built, so when the "
+               "app is closed, an alert email is how the assistant reaches you."),
+        picks=(Pick("free", says="Costs nothing. Apple has the app stop after seven days, so it's put on the phone again from this "
+                                 "Mac every week. The assistant reminds you."),
+               Pick("paid", says="Apple's developer program, about $99 a year. The app lasts a year at a time.")))
+
+
+def _tailscale(s: Session) -> Asking:
+    about = [
+        "Tailscale is a free app that joins your own devices over the internet, privately. It's how your phone finds this Mac "
+        "from anywhere, with nothing opened on your home network. It's another company's service, under your own account.",
+        "On the phone: get Tailscale from the App Store, sign in with the same account as on this Mac, and say yes to the VPN. An "
+        "iPhone runs one VPN at a time, so it can't be on together with another one.",
+        "That account is part of the lock. Turn on two-step sign-in for whatever you sign in to Tailscale with."]
+    if what_they_have.other_accounts():
+        about.append("This Mac has other accounts. While the assistant is stopped, somebody signed in to one of them could take its "
+                     "place and see what your phone sends. If you don't trust everyone with an account here, don't switch this on.")
+    if (yield Question("phone.tailscale", "Is Tailscale on both?", ONE_OF, about=tuple(about), keep="later",
+                       picks=(Pick("yes", "yes", "This Mac is looked at next.", also=("check",)), LATER))) == "later":
+        return False
+    return (yield from _until("phone.tailscale on", lambda: _trouble(https=False)))
+
+
+def _tells_on_them(name: str) -> bool:
+    """Whether the part of the name they chose has somebody's name in it."""
+    mine = re.split(r"[^a-z0-9]+", name.partition(".")[0].lower())
+    theirs = {w for p in household.load().people.values() for said in (p.name, *p.called)
+              for w in re.findall(r"[a-z0-9]{3,}", said.lower())}
+    return any(w in part for w in theirs for part in mine)
+
+
+def _name(s: Session) -> Asking:
+    """This Mac's name, before a certificate makes it public. Asked again when it's another one than they agreed to."""
+    while True:
+        try:
+            name = tailnet.me(https=False).name
+        except tailnet.Trouble:
+            if not (yield from _until("phone.tailscale on", lambda: _trouble(https=False))):
+                return False
+            continue
+        mark = hashlib.sha256(name.encode()).hexdigest()[:20]      # the answers go in backups; the name doesn't
+        if s.answers.get(NAME) == mark:
+            return True
+        told = Now(f"Its name is {name} now." + (" That has a name from your household in it, so change it first."
+                                               if _tells_on_them(name) else ""))
+        got = yield Question(
+            "phone.name", "Is that name all right for anybody to see?", ONE_OF, keep="later", about=(
+                "Your phone finds this Mac by the name it has on Tailscale. The next step puts that name in public records that "
+                "anyone can search, for good. So it should be something plain, like home-mac, and never your family's name.",
+                told,
+                f"To change it: go to {ADMIN}/machines, open the menu beside this Mac, choose Edit machine name, and type the new "
+                "one. The part after the first dot belongs to your Tailscale network, and stays."),
+            picks=(Pick("fine", "it's all right", also=("yes", "fine")), Pick("look", "look again", "You've changed it.", also=("look",)),
+                   LATER))
+        if got == "fine":
+            s.answers[NAME] = mark
+        if got != "look":
+            return got == "fine"
+
+
+def _https(s: Session) -> Asking:
+    return (yield from _until("phone.https", _trouble))
+
+
+def _email(s: Session) -> Asking:
+    if not alerts.email_problem():
+        return True
+    s.say("A phone is added only once an alert could reach you away from this Mac, whichever Apple account you use: if somebody "
+          "ever added one that wasn't you, you'd hear. So the alert email comes first.")
+    if (yield from setup_extras.email(s, "")):
+        s.also_done("alert email")
+    why = alerts.email_problem()
+    if why:
+        s.say(f"No phone can be added yet: {why}.")
+    return not why
+
+
+def _running() -> str:
+    from assistant import main as program     # it brings in the rest
+    if heartbeat.program_running():
+        return ""
+    return "The assistant isn't running, and the phone has to reach it. " + (
+        "It's set to start with the Mac, so give it a minute." if "main" in program.agents_set() else
+        "Start it: in Terminal, in its folder, type ./run.sh")
+
+
+# ---- the menu ----------------------------------------------------------------------------------------
+
+def _menu_now() -> list[str]:
+    here = household.load().lines.get(household.phone_line_id(household.owner().id))
+    return [w for w, ours in household.PHONE_ITEMS.items() if (w in here.on if here else ours)]
+
+
+def _menu(s: Session) -> Asking:
+    before = _menu_now()
+    on = list(before)
+    about = ("What the assistant may do when you ask from your phone. It starts as we'd have it. Reminders, the weather and the "
+             "self-check are always there. The shell, this Mac's files and these settings never are.",)
+    while True:
+        off = [w for w in household.PHONE_ITEMS if w not in on]
+        got = yield Question(
+            "phone.menu", "Anything to change?", ONE_OF, keep="leave", about=(*about, Now(
+                f"On: {', '.join(MENU[w][0] for w in on) or 'nothing'}. Off: {', '.join(MENU[w][0] for w in off) or 'nothing'}.")),
+            picks=(Pick("leave", "leave it like this", also=("no",)), *(Pick(w, *MENU[w]) for w in household.PHONE_ITEMS)))
+        if got == "leave":
+            break
+        on, about = [w for w in household.PHONE_ITEMS if (w in on) != (w == got)], ("Pick another to switch it, or leave it.",)
+    household.phone_line(household.owner().id, on)
+    s.kept += 1
+    more = [MENU[w][0] for w in on if w not in before]
+    if more and _phones():                    # as at the Mac (mac_use.py): whoever did it, the owner hears
+        text = (f"At the Mac, {' and '.join(more)} {'was' if len(more) == 1 else 'were'} switched on for your phone. If that wasn't "
+                "you, switch it off again in setup, under the phone.")
+        alerts.owner("Your phone's menu changed", text, security=True, tag="phone-menu", packet=packets.make(
+            text, origin="code", sender="setup", source="setup's phone step"))
+    return True
+
+
+# ---- the phones --------------------------------------------------------------------------------------
+
+def _phones() -> list[devices.Phone]:
+    """The ones that are in. Empty for a list that's damaged: _list_is_fine asks about that."""
+    try:
+        return devices.every()
+    except devices.Damaged:
+        return []
+
+
+def _list_is_fine(s: Session) -> Asking:
+    try:
+        devices.every()
+        return True
+    except devices.Damaged:
+        if not (yield yes_no("phone.start over", "Start the list over?", False, about=(
+                "The list of phones is damaged, so no phone gets in. Starting it over takes every phone off, and each one has to be "
+                "added again.",))):
+            return False
+    phone_pair.start_over()
+    s.kept += 1
+    s.say("Done. The list is empty now.")
+    return True
+
+
+def _opening() -> tuple[tuple[str, ...], bool]:
+    why = phone_pair.why_not()
+    return (_said(why),) if why else (), not why
+
+
+def _one_phone(s: Session) -> Asking:
+    """One code, for one phone: "in", "no", or "later"."""
+    with phone_pair.Window() as window:
+        def scanned() -> tuple[tuple[str, ...], bool]:
+            try:
+                return (), window.phone() is not None
+            except phone_pair.CantPair:       # it closed itself; window.phone() says why once more, below
+                return (), True
+        if (yield Question("phone.scan", "Scan this with the assistant's app on your phone.", WATCH, picks=(LATER,), look=scanned,
+                           picture=tuple(window.picture()), about=(
+                               "It's good for ten minutes and for one phone. Don't send a picture of it to anybody.",))) != DONE:
+            return "later"
+        name, four = window.phone()
+        same = yield yes_no("phone.same", "Does your phone show the same four digits?", about=(
+            Now(f"{name} is asking to be added."), Now(f"Its screen should say {four}."),
+            "If it shows others, or it isn't your phone that's asking, say no."))
+        s.say(window.answer(same, four))
+        if same:
+            with contextlib.suppress(KeyboardInterrupt):      # it's in already
+                time.sleep(HEARD_S)
+        return "in" if same else "no"
+
+
+def _pair(s: Session) -> Asking:
+    """The door, and one phone more. False if none was added."""
+    try:
+        with phone_pair.adding():
+            return (yield from _with_the_door(s))
+    except phone_pair.CantPair as e:
+        s.say(_said(e))
+        return False
+
+
+def _with_the_door(s: Session) -> Asking:
+    was, before, added = _on(), {p.id for p in _phones()}, False
+    try:
+        phone_door.switch(True)
+        if (yield Question("phone.door", "Opening the way in for your phone. This can take a minute.", WATCH, picks=(LATER,),
+                           look=_opening)) != DONE:
+            return False
+        while not added:
+            try:
+                got = yield from _one_phone(s)
+            except phone_pair.CantPair as e:
+                s.say(_said(e))
+                got = "no"
+            if got == "later":
+                return False
+            added = got == "in"
+            if not added and not (yield yes_no("phone.new code", "Try again with a new code?", True)):
+                return False
+        s.say("Your phone is in. If you ever lose it or sell it, take it off here first. " + phone_pair.THEN)
+        return True
+    finally:                                  # however it ends, the window being closed included
+        now = {p.id for p in _phones()}       # from the list: one can be in though this was stopped as it was added
+        if not now or not was and now <= before:
+            phone_door.switch(False)
+        s.kept += now != before or _on() != was
+
+
+def _add(s: Session) -> Asking:
+    """What a phone needs right now, and then the phone."""
+    if not (yield from _until("phone.tailscale on", _trouble)) or not (yield from _email(s)) \
+            or not (yield from _until("phone.running", _running)) or not (yield from _list_is_fine(s)):
+        return False
+    return (yield from _pair(s))
+
+
+def _take_off(s: Session) -> Asking:
+    if not (yield from _list_is_fine(s)):
+        return False
+    phones = devices.every()
+    if not phones:
+        s.say("No phone has been added.")
+        return True
+    got = yield Question(
+        "phone.off", "Which one comes off?", ONE_OF, keep="none", no=setup_extras.FROM_THE_LIST,
+        picks=(Pick("none", "none of them", also=("no", "none")),
+               *setup_extras.as_picks(((p.id, p.name, phone_pair.about(p)) for p in phones), but=("none of them", "no", "none"))))
+    if got == "none":
+        return True
+    name = next(p.name for p in phones if p.id == got)
+    if not (yield yes_no("phone.off sure", "Take it off?", False, about=(
+            Now(f"{name} can't reach the assistant any more after this, from its next try on."),))):
+        return True
+    was = _on()
+    phone_pair.take_off(got)
+    s.kept += 1
+    s.say("It's off. " + phone_pair.THEN)
+    if was and not _on():
+        s.say("That was the last one, so the phone's way in is switched off too. Adding a phone switches it on again.")
+    return True
+
+
+# ---- the step ------------------------------------------------------------------------------------------
+
+def phone(s: Session, part: str) -> Asking:
+    if not app_here():
+        s.say("The iPhone app isn't part of this version yet, so there's nothing to set up. Setup asks about it once it is.")
+        s.answers["phone"] = NO_APP
+        return True
+    if household.load().problem or household.owner() is None:
+        s.say("This waits for the household step.")
+        return False
+    if part == "menu":
+        return (yield from _menu(s))
+    if part == "off":
+        return (yield from _take_off(s))
+    if part == "add" and s.answers.get("phone") == ON:
+        return (yield from _add(s))
+    s.all_of_it()
+    if not (yield yes_no("phone", "Use it from your iPhone?", _on(), card=CARD, title="Your iPhone")):
+        if _on():
+            _switch(s, False)
+            s.say("It's off, and no phone gets in. The ones you added stay on the list, for if you switch it on again.")
+        s.answers["phone"] = NO
+        return True
+    yield from _this_mac(s)
+    yield from _apple(s)
+    for ask in (_tailscale, _name, _https, _email, _menu, _list_is_fine):
+        if not (yield from ask(s)):
+            return False
+    there = _phones()
+    if there and not (yield yes_no("phone.another", "Add another phone?", False, about=(
+            Now("Added already: " + ", ".join(p.name for p in there) + "."),))):
+        _switch(s, True)
+    elif not (yield from _add(s)):
+        return False
+    s.answers["phone"] = ON
+    return True
+
+
+def phone_now(_: dict) -> str:
+    if not app_here():
+        return "not in this version yet"
+    n = len(_phones())
+    return "off" if not _on() else f"on, {n} phone{'' if n == 1 else 's'}" if n else "on, no phone yet"
+
+
+def _menu_words() -> str:
+    if household.load().problem or household.owner() is None:
+        return "not set yet"
+    return f"{len(_menu_now())} of {len(household.PHONE_ITEMS)} on"
+
+
+def _how_many() -> str:
+    n = len(_phones())
+    return f"{n or 'none'} added"
+
+
+PARTS = (Part("add", "add a phone", lambda: "on" if _on() else "off", lambda: app_here()),
+         Part("menu", "what the phone may do", _menu_words, lambda: app_here()),
+         Part("off", "take a phone off", _how_many, lambda: app_here()))

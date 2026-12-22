@@ -38,7 +38,7 @@ from __future__ import annotations
 import time
 from datetime import date, datetime, timedelta
 
-from assistant import (briefing_status, canvas, dash_markets, dash_news, dash_scores, dashboards, household,
+from assistant import (briefing_status, canvas, dash_markets, dash_news, dash_scores, dashboards, devices, household,
                        reminders, weather_here)
 from assistant.vlog import log
 
@@ -53,9 +53,9 @@ WEEK_MOST = 8
 
 
 def lines() -> list[str]:
-    """The owner's lines with the briefing switched on."""
+    """The owner's lines with the briefing switched on, a phone's only once a phone is in."""
     house = household.load()
-    return sorted(lid for lid in house.lines if household.may(lid, "briefing"))
+    return sorted(lid for lid in house.lines if household.may(lid, "briefing") and (lid == household.MAC or devices.on(lid)))
 
 
 def todays(line: str | None, now: float | None = None) -> dict | None:

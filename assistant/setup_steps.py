@@ -44,6 +44,8 @@
                 mic, plan usage and the two outside-text switches): each with
                 our recommendation and its risk (choices.py asks it)
   start         whether it starts with the Mac; no takes out a start set before
+  phone         the owner's own iPhone, after the start, since a phone is added
+                only while the assistant runs (setup_phone.py)
   last check    what's been seen to work here and what hasn't, and a restart
                 the owner makes to see it all come back (setup_extras.py)
 
@@ -64,7 +66,7 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_record, signin_expiry, voice_samples, what_they_have)
+    orb_build, permissions, private_logs, setup_extras, setup_phone, setup_record, signin_expiry, voice_samples, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
 from assistant.setup_extras import a_time as _a_time, clock_words as _clock_words, saved as _saved
@@ -180,15 +182,7 @@ def _this_mac(s: Session, part: str) -> Asking:
         yield Question("this Mac.here", "Go on with this one?", ONE_OF, picks=(Pick("go on here", "Go on here"),), about=(
             "The other one is the better home for it. To use that, stop here, and do the same download and steps there. "
             "What's here does no harm meanwhile, and the README says how to take it out.",))
-    while not here.stays_awake:
-        about = ((f"This Mac {'goes' if here.stays_awake is False else 'may go'} to sleep by itself when nobody uses it, and "
-                  "then nothing works until somebody wakes it: no reminders, no talk key.",
-                  what_they_have.how_to_stay_awake(here.laptop)))
-        if (yield Question("this Mac.sleep", "Check again?", ONE_OF, about=about, keep="leave", picks=(
-                Pick("check", "check again", "You've turned it on.", also=("check", "yes")),
-                Pick("leave", "leave it", "It can go to sleep. You can change that any time.", also=("no",))))) == "leave":
-            break
-        here = what_they_have.mac()
+    here = yield from setup_extras.stay_awake("this Mac.sleep", here)
     before = s.answers.get("has") if isinstance(s.answers.get("has"), dict) else {}
     got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. This version "
                           "doesn't use it yet. Setup writes down whether you have one, so a later version knows to ask about it.",)
@@ -756,6 +750,7 @@ STEPS = (
     Step("looks", setup_extras.orb_looks, lambda _: looks.words(), owner_only=False),
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step("start", _start, _start_now),
+    Step("phone", setup_phone.phone, setup_phone.phone_now, parts=setup_phone.PARTS, stands=setup_phone.stands),
     Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),
          stands=lambda _: not closing_check.not_back()),
 )
@@ -772,7 +767,7 @@ class Item:
 
 def items() -> list[Item]:
     return [i for step in STEPS if step.alone
-            for i in (Item(step.name, step.name), *(Item(p.name, step.name, p.key) for p in step.parts))]
+            for i in (Item(step.name, step.name), *(Item(p.name, step.name, p.key) for p in step.parts if p.there()))]
 
 
 def find(words: str) -> Item | None:

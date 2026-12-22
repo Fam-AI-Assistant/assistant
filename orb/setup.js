@@ -65,11 +65,33 @@ function field(q, now) {
   return f;
 }
 
+// A square code to scan, a row of 1s (dark) and 0s to a line. Dark on white
+// whatever the window's colors, with the white edge a camera needs, and each
+// square a whole number of the screen's own dots.
+const EDGE = 4, ACROSS = 300;
+function code(rows) {
+  const e = document.createElement("canvas");
+  const wide = rows.length + 2 * EDGE;
+  const dots = Math.max(1, Math.floor(ACROSS * 2 / wide));
+  Object.assign(e, { className: "code", width: wide * dots, height: wide * dots });
+  e.setAttribute("role", "img");
+  e.setAttribute("aria-label", "A square code for the phone's camera. It can't be read out: scan it with the assistant's app.");
+  const pen = e.getContext("2d");
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, e.width, e.height);
+  pen.fillStyle = "#000";
+  rows.forEach((row, y) => [...row].forEach((dark, x) => {
+    if (dark === "1") pen.fillRect((x + EDGE) * dots, (y + EDGE) * dots, dots, dots);
+  }));
+  return e;
+}
+
 function question(now) {
   const q = now.question;
   const ask = part("p", q.ask, "ask");
   ask.id = "ask";
   main.append(...q.about.map((t) => part("p", t)), ...(q.card.length ? card(q) : []), ask);
+  if (q.picture?.length) main.append(code(q.picture));
   if (now.lines.length) {
     const lines = part("p", now.lines.join("\n\n"), "said");
     lines.setAttribute("role", "status");

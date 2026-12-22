@@ -5,7 +5,8 @@
 It listens inside this Mac and nowhere else (127.0.0.1, written here, with no
 setting for it). Tailscale's `serve` sits in front and carries the phone's
 traffic (tailnet.py), so nothing opens on the home network. It's off until
-setup's phone step switches it on.
+setup's phone step switches it on, and off again whenever no phone is in and
+none is being added (nobody_left).
 
 What a request meets, in this order:
 
@@ -60,7 +61,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from assistant import alerts, config, devices, heartbeat, household, json_state, packets, phone_pair, private_logs, tailnet
+from assistant import alerts, config, devices, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record, tailnet
 from assistant.vlog import log
 
 HERE = "127.0.0.1"
@@ -78,6 +79,7 @@ LOST_S = 300                                  # how long the door stays open whi
                                               # how long the phone can't get in before the owner hears
 BAD_MOST = 5                                  # bad signatures in a day, before the owner hears
 FUNNEL = "Tailscale-Funnel-Request"
+ADDRESS = "the phone's address"               # in setup_record's list
 LOGIN = "Tailscale-User-Login"
 NOT_PAIRED = {"error": "not paired"}
 NOTHING = {"error": "nothing here"}
@@ -619,6 +621,8 @@ class Keeper:
     def look(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
         phone = config.load()["phone"]
+        if phone["on"] and nobody_left():
+            phone = config.load()["phone"]
         if not phone["on"]:
             self._off(phone)
             return
@@ -702,8 +706,31 @@ class Keeper:
 
 
 def switch(on: bool) -> None:
-    """Setup's phone step, and nothing else. Its first beat gives the door the
-    usual time to open before the watch for dead lines judges it."""
+    """On is setup's phone step, and nothing else. Its first beat gives the door
+    the usual time to open before the watch for dead lines judges it."""
     if on:
         heartbeat.beat(heartbeat.PHONE)
     config.change(phone={"on": bool(on)})
+    if on:
+        setup_record.note("elsewhere", ADDRESS, "Tailscale on this Mac carries your phone to the assistant (its serve setting). "
+                          "Saying no in setup's phone step takes it down")
+    else:
+        setup_record.gone("elsewhere", ADDRESS)
+
+
+def nobody_left() -> bool:
+    """Switches the door off when it's on for nobody: no phone is in, and none is
+    being added. That's after the last one came off, however it did; when setup
+    was closed partway; and when settings came back from a backup, which leaves
+    the phones out. Whether it did."""
+    try:
+        if not config.load()["phone"]["on"] or devices.every() or phone_pair.window_open():
+            return False
+        with phone_pair.adding(wait=False):   # so setup can't begin between looking and switching
+            if devices.every():
+                return False
+            switch(False)
+    except (devices.Damaged, phone_pair.CantPair, OSError):
+        return False
+    log("[phone] no phone is in, so the door was switched off")
+    return True

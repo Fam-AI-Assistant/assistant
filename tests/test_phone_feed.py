@@ -203,6 +203,7 @@ class Outbox(FeedCase):
         self.assertEqual(self.waiting(), [])
 
     def test_trouble_is_said_once_and_so_is_the_end_of_it(self):
+        self.with_a_phone()
         self.mailed.return_value = NO
         alert_outbox.try_now(self.put(), NOW)
         for m in range(1, 60):
@@ -428,6 +429,7 @@ class NoEmail(RemCase):
         self.assertNotIn("vet", json.dumps(alert_outbox.everything()))
 
     def test_only_saved_is_never_told(self):
+        self.with_a_phone()
         with mock.patch.object(alert_outbox, "_held", side_effect=OSError("full")):
             self.shown.works = False
             went = alerts.owner("Line stopped", "It stopped.")
@@ -918,6 +920,10 @@ class Pieces(FeedCase):
     def test_the_test_alert_says_which_way_worked(self):
         with mock.patch("builtins.print") as out:
             system_check.main(["test-alert"])
+        self.assertIn("your phone's Messages: no phone yet", [c.args[0] for c in out.call_args_list])
+        self.with_a_phone()
+        with mock.patch("builtins.print") as out:
+            system_check.main(["test-alert"])
         said = [c.args[0] for c in out.call_args_list]
         self.assertEqual(said, ["the Mac's screen: shown",
                                 "your phone's Messages: saved, and the app shows it while it's open",
@@ -931,6 +937,7 @@ class Pieces(FeedCase):
             devices.notes("../devices")
 
     def test_the_keyboard_clears_the_phones_copy_too(self):
+        self.with_a_phone()
         alerts.owner("Something was opened", "The shell is on.", security=True)
         self.assertEqual(len(messages.waiting_for_owner(OWNER)), 1)
         messages.clear_for_owner([m["id"] for m in messages.waiting_for_owner()])

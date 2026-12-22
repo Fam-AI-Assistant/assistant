@@ -26,7 +26,7 @@ import time
 
 from assistant import (
     alerts, backups, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
-    phone_door, phone_feed, private_logs, signin_expiry, vendor_status)
+    phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
          "backups", "privacy")
@@ -47,9 +47,10 @@ def _free_gb() -> float | None:
 # ---- each check: (problems, fine) --------------------------------------------------------------
 
 def _door() -> list[str]:
-    """Why the owner's phone can't reach the assistant, while it's switched on."""
+    """Why the owner's phone can't reach the assistant, while it's switched on, and what will soon stop it."""
     why = phone_door.state().get("why") if config.load()["phone"]["on"] else ""
-    return [f"the phone can't reach the assistant: {why}"] if why else []
+    how = tailscale_watch.how(why).rstrip(".") if why else ""
+    return ([f"the phone can't reach the assistant: {why}" + (f". {how}" if how else "")] if why else []) + tailscale_watch.problems()
 
 
 def running(now: float | None = None) -> tuple[list[str], list[str]]:

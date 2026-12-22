@@ -1,0 +1,107 @@
+<!--
+Copyright (C) 2026 Project Maintainers
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+# Your iPhone
+
+**The app isn't here yet.** Everything on the Mac's side is built: the way in,
+adding a phone, talking and typing, what the screens show, and the part of
+setup below. All of it is switched off, and setup asks nothing about a phone
+until the app is part of this folder. None of it has been tried with a real
+phone yet. This page is what it will be like, so you can decide now whether
+you'll want it.
+
+## What it takes
+
+- **This Mac on and awake.** Your phone talks to this Mac and to nothing else.
+  While the Mac is off, asleep or offline, the app can't answer.
+- **Tailscale**, a free app that joins your own devices over the internet,
+  privately. It goes on the Mac and on the phone, signed in as you on both.
+  It's another company's service, under your own account, free for personal use
+  for up to six people. Get the Mac's from tailscale.com/download and the
+  phone's from the App Store.
+- **An alert email** that works (setup's alert email step). No phone can be
+  added without it: if somebody ever added one that wasn't yours, you'd hear.
+- **An Apple account.** The app is made on your Mac and put on your own phone
+  from there, not from the App Store.
+  - *Free:* Apple has the app stop after seven days, so you put it on again
+    from the Mac every week.
+  - *Paid:* Apple's developer program, about $99 a year. The app lasts a year
+    at a time.
+  - Neither one brings up an alert on the phone by itself yet. When the app is
+    closed, the alert email is how it reaches you.
+
+## Know this before you say yes
+
+- **Your Mac's Tailscale name becomes public.** The certificate that protects
+  the connection puts that name in records anyone can search, for good. Rename
+  the Mac to something plain first, like `home-mac`, and never your family's
+  name. Setup shows you the name before it goes any further.
+- **An iPhone runs one VPN at a time.** Tailscale is one, so it can't be on
+  together with another.
+- **Your Tailscale account is part of the lock.** Turn on two-step sign-in for
+  whatever you sign in to it with.
+- **Other accounts on this Mac.** While the assistant is stopped, somebody
+  signed in to another account here could take its place and see what your phone
+  sends. If you don't trust everyone with an account on it, don't switch the
+  phone on.
+- **Whoever holds your phone unlocked** can ask for whatever its menu has on.
+
+## Setting it up
+
+Setup's phone step takes you through it, one question at a time. To open just
+that one: right-click the orb, "Change how it's set up...", then **Phone**; or
+in Terminal, in the assistant's folder, `./setup.sh open phone`.
+
+1. Whether this Mac is on all the time.
+2. Which Apple account you'll use.
+3. Tailscale, on both.
+4. The Mac's name. To change it: on login.tailscale.com/admin/machines, open the
+   menu beside the Mac and choose *Edit machine name*.
+5. HTTPS. On login.tailscale.com/admin/dns, under *HTTPS Certificates*, click
+   *Enable HTTPS*.
+6. The alert email, if it isn't on yet.
+7. The phone's menu: what you may ask for from it.
+8. The phone. The Mac shows a square code, and the app scans it. Both screens
+   then show the same four digits. Say yes at the Mac only if they match.
+
+The way in is switched on right before the last step. If you stop before a
+phone is added, or setup's window is closed on it, it's switched off again.
+
+## Losing it, selling it, changing it
+
+If a phone is lost, or going to somebody else, do both of these:
+
+1. Take it off at the Mac: `./setup.sh open take a phone off`, or the same line
+   in setup's window. It's shut out from its next try.
+2. Remove it on Tailscale's admin page too, under *Machines*.
+
+Taking the last one off switches the way in off, whichever way you did it. So
+does saying no in the phone step, which keeps the phones on the list for if you
+switch it on again. What the
+phone may do: `./setup.sh open what the phone may do`.
+
+Backups leave the phones out, so after getting a Mac back from one the way in is
+off until you go through the phone step and add each phone again.
+
+**If you take the assistant off this Mac,** say no in the phone step first, and
+wait a minute. That takes down what Tailscale carries for it.
+
+## When it can't get in
+
+The self-check says why (`.venv/bin/python -m assistant.system_check`), and you
+get an alert when it's been a while.
+
+| What it says | What to do |
+| --- | --- |
+| Tailscale isn't signed in, or is switched off | Its icon in the Mac's menu bar, at the top of the screen |
+| HTTPS isn't switched on | Step 5 above |
+| Funnel is on for the phone's address | Funnel would let anybody on the internet try it, so the way in shut itself. Switch Funnel off for that address, and it opens again by itself |
+| Something else has the port | Another program on this Mac is where the assistant should be. Find out what it is before you use the phone |
+| This Mac's Tailscale sign-in runs out soon | On login.tailscale.com/admin/machines, open the menu beside the Mac and choose *Disable key expiry*. Or log out and in again at the Mac |
+| The certificate runs out soon | Tailscale renews it by itself, so something is stopping it. Update Tailscale at the Mac, then quit it and open it again |
+
+You hear about those last two dates two weeks ahead and again two days ahead.
+
+If the Mac says all is well and the phone still can't get in, look at the phone:
+Tailscale has to be on there, and no other VPN.

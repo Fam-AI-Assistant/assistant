@@ -227,15 +227,25 @@ def standing(device) -> tuple[Phone | None, bool]:
 
 
 def saw(phone: Phone, now: float | None = None) -> None:
-    """It was here just now. Never raises: this is only for the owner to look at."""
+    """It was here just now. Its first time is always written down: that's what says
+    pairing worked. Never raises: this is only for the owner to look at."""
     now = time.time() if now is None else now
-    if now - phone.seen < SEEN_EVERY_S:
+    if now - phone.seen < SEEN_EVERY_S and phone.seen > phone.paired:
         return
     with contextlib.suppress(OSError, Damaged):
         with held():
             phones = _read()
             if phone.id in phones:            # not taken off meanwhile
                 _write({**phones, phone.id: replace(phones[phone.id], seen=now)})
+
+
+def on(line: str) -> bool:
+    """Whether a phone is in on this line, so that something sent to it is read.
+    True when the list can't be used: then nobody knows."""
+    try:
+        return any(p.line == line and standing(p.id)[1] for p in every())
+    except Damaged:
+        return True
 
 
 def of(person: str) -> list[Phone]:

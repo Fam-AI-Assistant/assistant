@@ -150,8 +150,8 @@ walls keep working for everyone else at the Mac. Your Claude account's other
 connectors stay closed there.
 
 **Your iPhone has a menu of its own** (`household.py`, `lockdown.py`). The
-app isn't here yet, and the part of setup that asks about it isn't either;
-this is what it starts with. On: your mail, calendar, notes, background jobs,
+app isn't here yet, so setup doesn't ask about it yet either; once it is, this
+is what it starts with, and you change it item by item there. On: your mail, calendar, notes, background jobs,
 documents, briefing, searching the web, the browser and your plan's usage.
 Off: spending, and other services connected to your Claude account. That last
 one can be a bank, or anything else you ever connected, and whoever holds your
@@ -163,7 +163,8 @@ until the smart home has rules of its own.
 (`phone_door.py`, `tailnet.py`). The door listens inside this Mac only, and
 Tailscale carries your phone to it, signed in as you. If Tailscale's public
 kind, Funnel, is ever on for that address, the door shuts and you're told. It's
-off until setup's phone step switches it on. Without it, anyone who found the
+off until setup's phone step switches it on, which is the last thing that step
+does, and it's off again whenever no phone is in. Without it, anyone who found the
 address could try the door. Your Tailscale account is part of the lock, so
 turn on two-step sign-in for whatever you sign in to it with. If this Mac has
 other accounts, somebody on one could take the door's place while the

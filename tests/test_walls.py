@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """What each line has, what's never allowed, what somebody else's words can't
 do, and who can say yes to spending."""
+import base64
 import copy
 import json
 import os
@@ -16,8 +17,11 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
 from assistant import (
-    boot_file, browse_gate, config, hooks, household as hh, json_state, lockdown, private_logs, safe_web, spend_gate,
+    boot_file, browse_gate, config, devices, hooks, household as hh, json_state, lockdown, private_logs, safe_web, spend_gate,
     web_guard)
 
 ALL_ON = [f for f in hh.CEILING]
@@ -51,6 +55,13 @@ class Case(unittest.TestCase):
         d = copy.deepcopy(HOUSE)
         d["lines"][line]["on"] = on
         hh.save(d)
+
+    def with_a_phone(self, line=OWNER):
+        """One of the owner's is in on that line."""
+        point = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        key = base64.b64encode(point).decode()
+        devices.add(key, "a phone", line, devices.login_mark(devices.id_of(key), "sam@example.com"))
 
 
 class Lines(Case):
@@ -185,9 +196,18 @@ class Hooks(Case):
                        "tailscale funnel 443 on", "tailscale down", "tailscale --socket=x up", "/usr/local/bin/tailscale logout",
                        "TAILSCALE_BE_CLI=1 /Applications/Tailscale.app/Contents/MacOS/Tailscale serve reset",
                        "echo hi; tailscale set --ssh", "tailscale --socket /x/y serve --bg 3000",
-                       "tailscale \\\n  serve --bg 3000", typed=typed)
+                       "tailscale \\\n  serve --bg 3000",
+                       "python3 -c 'import assistant.tailscale_watch as t; t.phone_door.switch(True)'",
+                       "python3 - <<E\nfrom assistant import upkeep\nupkeep.tailscale_watch.phone_door.switch(True)\nE",
+                       "python3 -c 'from assistant import household as h; h.phone_line(\"sam\", [\"mail\"])'",
+                       "python3 -c 'from assistant import alerts as a; a.devices.remove(\"x\")'",
+                       "python3 -c 'from assistant import upkeep as u; u.config.change(phone={\"on\": True})'", typed=typed)
+        self.shell(hooks.PRIVATE, "python3 -c 'from assistant import household; household.change(f)'",
+                   "python3 -c 'from assistant import household as h; h.save({})'",
+                   "python3 -c 'from assistant import alerts; alerts.household.save({})'")
         self.shell("", f"tail -n 50 {home}/logs/assistant.log | grep phone", "cat assistant/phone_pair.py", "tailscale status",
                    "tailscale serve status --json", "tailscale ping the-mac", ".venv/bin/python -m unittest tests.test_phone_pair",
+                   "git diff assistant/phone_door.py", "python3 -c 'from assistant import household; print(household.owner())'",
                    "grep -rn phone_door ~/Documents", "python3 -c 'import sounddevice; print(sounddevice.query_devices())'", typed=True)
 
     def test_the_home_folder_written_the_short_way(self):

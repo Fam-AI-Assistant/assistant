@@ -54,6 +54,7 @@ from assistant.vlog import log
 GOOD_S = 600
 WRONG_MOST = 5
 WAITING, IN, NO, CLOSED, ANOTHER = "waiting", "in", "no", "closed", "another phone"
+IN_ANOTHER = "a phone is already being added in another window"
 OSASCRIPT = "/usr/bin/osascript"
 # macOS draws the code itself. A row of it to a line: 1 is dark. What it says goes in on standard input: any account on
 # the Mac can see the words of a command.
@@ -84,6 +85,30 @@ def _path():
 
 def _lock_path():
     return devices.folder() / "window.lock"
+
+
+def _hold(name, why: str, tries: int = 5):
+    """A lock that's let go when this program ends, however it ends. CantPair(why) if it's held."""
+    private_logs.owner_only(devices.folder())
+    f = os.fdopen(os.open(name, os.O_RDWR | os.O_CREAT, 0o600), "w")
+    for left in reversed(range(tries)):
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return f
+        except OSError:                       # the door holds one for an instant when it looks
+            if left:
+                time.sleep(0.05)
+    f.close()
+    raise CantPair(why)
+
+
+@contextlib.contextmanager
+def adding(wait: bool = True):
+    """Setup holds this from before the door is switched on until a phone is in:
+    a door that's on with no phone and nobody adding one is switched off
+    (phone_door.nobody_left)."""
+    with _hold(devices.folder() / "adding.lock", IN_ANOTHER, 20 if wait else 1):
+        yield
 
 
 def _kept() -> dict:
@@ -174,18 +199,7 @@ class Window:
         if why:
             raise CantPair(why)
         self.owner = household.owner()
-        private_logs.owner_only(devices.folder())
-        self._held = os.fdopen(os.open(_lock_path(), os.O_RDWR | os.O_CREAT, 0o600), "w")
-        for left in reversed(range(5)):
-            try:
-                fcntl.flock(self._held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:                   # the door holds it for an instant when it looks (window_open)
-                if left:
-                    time.sleep(0.05)
-                    continue
-                self._held.close()
-                raise CantPair("a phone is already being added in another window") from None
+        self._held = _hold(_lock_path(), IN_ANOTHER)
         door, self.code, self.until = phone_door.state(), secrets.token_urlsafe(16), time.time() + GOOD_S
         # What the phone scans. Its app reads the same three names.
         self.says = json.dumps({"assistant": 1, "host": door["name"], "port": door["port"], "code": self.code},
@@ -259,6 +273,15 @@ def _tell(title: str, text: str, tag: str) -> None:
                  packet=packets.make(text, origin="code", sender="phone pairing", source="pairing a phone"))
 
 
+def start_over() -> None:
+    """An empty list, for one that's damaged. Every phone has to be added again."""
+    from assistant import phone_door
+    devices.start_over()
+    phone_door.nobody_left()
+    log("[phone] the list of phones was started over at the Mac")
+    _tell("Every phone was taken off", f"The list of phones was started over, at the Mac. {THEN}", "phone-removed")
+
+
 THEN = ("If it's lost or going to somebody else, there's a second step: remove it on Tailscale's admin page too, under "
         "Machines.")
 
@@ -266,9 +289,11 @@ THEN = ("If it's lost or going to somebody else, there's a second step: remove i
 def take_off(device: str, wait: bool = True) -> bool:
     """Off from its next request on, and out of whatever it was in the middle
     of. The owner is told, which can take a while (an email): without `wait`,
-    that goes on by itself."""
+    that goes on by itself. After the last one the door is switched off too."""
+    from assistant import phone_door
     gone = devices.remove(device)
     if gone:
+        phone_door.nobody_left()
         log("[phone] a phone was taken off")
         telling = threading.Thread(target=_tell, daemon=not wait, args=(
             "A phone was taken off", f"A phone can't reach the assistant any more. {THEN}", "phone-removed"))
@@ -306,15 +331,17 @@ def _add(ask=input, sleep=time.sleep) -> int:
     return 0
 
 
-def _list() -> list[str]:
+def about(p: devices.Phone) -> str:
+    """When it was added and last here, for the owner."""
     from assistant import app_versions        # here: it needs the lines, and they need this
-    out = []
-    for n, p in enumerate(devices.every(), 1):
-        ok = devices.standing(p.id)[1]
-        out.append(f"{n}. {p.name}, added {time.strftime('%B %-d, %Y', time.localtime(p.paired))}, last here "
-                   f"{time.strftime('%B %-d', time.localtime(p.seen))}" + (f", {got}" if (got := app_versions.words(p.id)) else "")
-                   + ("" if ok else " (refused: its line has changed since, so it needs adding again)"))
-    return out or ["No phone has been added."]
+    got = app_versions.words(p.id)
+    return (f"added {time.strftime('%B %-d, %Y', time.localtime(p.paired))}, last here "
+            f"{time.strftime('%B %-d', time.localtime(p.seen))}" + (f", {got}" if got else "")
+            + ("" if devices.standing(p.id)[1] else " (refused: its line has changed since, so it needs adding again)"))
+
+
+def _list() -> list[str]:
+    return [f"{n}. {p.name}, {about(p)}" for n, p in enumerate(devices.every(), 1)] or ["No phone has been added."]
 
 
 def _ids() -> set[str] | None:
@@ -351,9 +378,7 @@ def main(argv: list[str]) -> int:
             if input("Every phone is taken off, and each one has to be added again. Type yes: ").strip().lower() not in ("yes", "y"):
                 print("Nothing changed.")
                 return 1
-            devices.start_over()
-            log("[phone] the list of phones was started over at the Mac")
-            _tell("Every phone was taken off", f"The list of phones was started over, at the Mac. {THEN}", "phone-removed")
+            start_over()
             print(f"Done. No phone can reach the assistant until it's added again. {THEN}")
             return 0
         if cmd == "list":

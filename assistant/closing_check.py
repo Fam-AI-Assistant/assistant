@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alerts, backups, config, credentials, heartbeat, household, install_steps, json_state, orb_controls, private_logs,
+    alerts, backups, config, credentials, devices, heartbeat, household, install_steps, json_state, orb_controls, private_logs,
     signin_expiry, system_check)
 from assistant.vlog import log
 
@@ -181,6 +181,20 @@ def _backups(now: float) -> tuple[list[str], list[str]]:
     return tested, not_yet
 
 
+def _phone() -> tuple[list[str], list[str]]:
+    """A phone has worked once it has come back after being added: its first signed request moves `seen` (devices.saw)."""
+    if not config.load()["phone"]["on"]:
+        return [], []
+    try:
+        phones = devices.every()
+    except devices.Damaged:
+        return [], []                         # the self-check says so
+    back = max((p.seen for p in phones if p.seen > p.paired), default=0)
+    if back:
+        return [f"Your phone: it reached the assistant on {backups.day(back)}."], []
+    return [], ["your phone: " + ("open its app and ask it something" if phones else "none has been added yet")]
+
+
 def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
     """(what's been seen to work, what hasn't been tried here, what needs doing), a line each."""
     now, cfg = time.time() if now is None else now, config.load()
@@ -199,8 +213,8 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
         tested.append("Alerts by email: a test one arrived.")
     else:
         not_yet.append("alerts by email: they're off, so it can only reach you at this Mac")
-    did, didnt = _backups(now)
-    tested, not_yet = tested + did, not_yet + didnt
+    for did, didnt in (_phone(), _backups(now)):
+        tested, not_yet = tested + did, not_yet + didnt
     if _saved("brave-search"):
         not_yet.append("the web search key: ask it to look something up")
     if _saved("brave-search") and _saved("safe-browsing") and (_saved("google-vision") or not cfg["picture_check"]):
