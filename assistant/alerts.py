@@ -13,14 +13,21 @@ depend on one. Three ways, and an alert takes every one that's working:
                can close an entry; a security alert stays on a list of ones
                the owner hasn't seen, which closing it doesn't clear, so
                it's always there for the owner to find.
-  their phone  The owner's own phone line: saved in its Messages, and pushed
-               once the phone connection is built. Not yet.
+  their phone  The owner's own phone line: saved in its Messages, which the
+               app shows at once while it's open (phone_feed.py). It can't be
+               pushed to yet, so nothing leans on it.
   email        From the owner's own mail account to itself, through a sign-in
                setup makes (its password is the saved secret "alert-email",
                never in the settings). Needed whenever the phone can't be
                pushed to, which today is always. It counts only once a test
                email has been sent and the owner has said it arrived, and only
-               for the address and server that test went to.
+               for the address and server that test went to. Each one is written
+               down before it's sent, and tried again until the mail server has
+               taken it (alert_outbox.py).
+
+An alert counts as told once an email was taken, or once somebody opened it on
+the Mac. One that's only saved in a list doesn't. Whoever raised it asks
+in_hand(): whether it's told, or being kept at until it is.
 
 What goes through here: a reminder that didn't go out, a line or the assistant
 in trouble, the Claude sign-in about to end, a backup that failed, a refused
@@ -32,8 +39,10 @@ that can't go any way is logged as not delivered.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
+import secrets
 import smtplib
 import ssl
 import subprocess
@@ -43,7 +52,8 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
-from assistant import config, credentials, flight_recorder, household, json_state, messages, orb_controls, private_logs
+from assistant import (
+    alert_outbox, config, credentials, flight_recorder, household, json_state, messages, orb_controls, private_logs)
 from assistant.vlog import log
 
 OSASCRIPT = "/usr/bin/osascript"              # by full path: nothing earlier on the PATH stands in for it
@@ -116,10 +126,12 @@ def macos_notification(title: str, text: str) -> bool:
         return False
 
 
-def on_the_mac(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None) -> dict:
+def on_the_mac(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
+               **kept) -> dict:
     """The Mac's own channel: the entry in its Messages, and showing it.
-    {"saved": the entry's id or None, "shown": whether it was on the screen}."""
-    saved = messages.record(household.MAC, title, text, packet=packet, tag=tag, security=security)
+    {"saved": the entry's id or None, "shown": whether it was on the screen}.
+    `kept` is messages.record's: what ties it to its copies elsewhere."""
+    saved = messages.record(household.MAC, title, text, packet=packet, tag=tag, security=security, **kept)
     shown = notify(f"{household.assistant_name()}: {title}", text, entry=saved, tag=tag, security=security)
     if not shown:
         log("[alerts] an alert didn't show on the Mac's screen")
@@ -136,8 +148,9 @@ def owners_phone_lines() -> list[str]:
 
 
 def can_push(line: str | None) -> bool:
-    """Whether this line's phone can be pushed to. The phone connection isn't
-    built yet, so no line can; until then everything that would push says so."""
+    """Whether this line's phone can be pushed to. Pushing isn't built yet, so
+    no line can. An app made with a free Apple account never can, however often
+    it asks (phone_feed.py), so nothing that matters is left to it."""
     return False
 
 
@@ -185,57 +198,119 @@ def email_problem() -> str:
             return "the email alert sign-in hasn't been saved"
     except (OSError, PermissionError) as e:
         return f"the email alert sign-in can't be used ({type(e).__name__})"
-    got = json_state.read(_state_file(), {})
-    if not isinstance(got, dict) or got.get("confirmed_for") != _fingerprint(s):
-        return NOT_ARRIVED
-    return ""
+    return "" if _confirmed(s) else NOT_ARRIVED
+
+
+def _confirmed(s: dict) -> bool:
+    return _state().get("confirmed_for") == _fingerprint(s)
 
 
 def email_ready() -> bool:
     return not email_problem()
 
 
+def email_chosen() -> bool:
+    """The owner set email alerts up and a test arrived. The sign-in may not
+    work this minute; an alert is kept for it all the same."""
+    s = _email_settings()
+    return bool(_ADDRESS.fullmatch(s["address"]) and _SERVER.fullmatch(s["server"])) and _confirmed(s)
+
+
 _WENT_WRONG = (OSError, smtplib.SMTPException, ssl.SSLError, ValueError, PermissionError)
 
 
-def _send(s: dict, password: str, subject: str, body: str) -> None:
+@dataclass(frozen=True)
+class NotSent:
+    """Counts as no. `only_this`: the server is working, and it's this one it
+    won't take. `just_now`: it said not now, which may be about this one or all."""
+    why: str
+    only_this: bool = False
+    just_now: bool = False
+
+    def __bool__(self) -> bool:
+        return False
+
+
+def _why(e: Exception) -> NotSent:
+    if isinstance(e, smtplib.SMTPAuthenticationError):
+        return NotSent("the mail service turned the sign-in down")
+    if isinstance(e, (smtplib.SMTPRecipientsRefused, smtplib.SMTPSenderRefused, smtplib.SMTPDataError, ValueError)) \
+            and not isinstance(e, ssl.SSLError):
+        codes = [c for c, _ in getattr(e, "recipients", {}).values()] or [getattr(e, "smtp_code", 550)]
+        if min(codes) < 500:                  # over its limit for the day, say
+            return NotSent("the mail service isn't taking any just now", just_now=True)
+        return NotSent("the mail service wouldn't take it", only_this=True)
+    if isinstance(e, ssl.SSLError):
+        return NotSent("the mail server couldn't be reached safely")
+    if isinstance(e, PermissionError):
+        return NotSent("the saved sign-in can't be used")
+    if isinstance(e, smtplib.SMTPException):
+        return NotSent("the mail server hung up")
+    return NotSent("the mail server couldn't be reached")
+
+
+def stamp(now: float) -> dict:
+    """An email's date and id, made once: one sent twice by mistake is then the same email to most mail apps."""
+    return {"Date": formatdate(now, localtime=True),
+            "Message-ID": make_msgid(domain=domain(_email_settings()["address"]) or "localhost")}
+
+
+def _send(s: dict, password: str, subject: str, body: str, stamped: dict | None = None) -> None:
     """Sends from the owner's own account to itself, or raises. Encrypted from
     the start on port 465, or switched to it before signing in on any other
     port; a server whose certificate doesn't check out is never signed in to."""
     msg = EmailMessage()
     msg["From"] = msg["To"] = s["address"]
     msg["Subject"] = _one_line(subject, 120)
-    msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=domain(s["address"]))
+    for name, value in (stamped or stamp(time.time())).items():
+        msg[name] = value
     msg.set_content(str(body or "").strip()[:TEXT_MAX] + "\n")
     tls = ssl.create_default_context()
     if s["port"] == 465:
         box = smtplib.SMTP_SSL(s["server"], s["port"], timeout=EMAIL_WAIT_S, context=tls)
     else:
         box = smtplib.SMTP(s["server"], s["port"], timeout=EMAIL_WAIT_S)
-    with box:
+    leave = box.close
+    try:
         if s["port"] != 465:
             box.starttls(context=tls)
         box.login(s["user"] or s["address"], password)
         box.send_message(msg)
+        leave = box.quit                      # it's been taken: how the goodbye goes changes nothing
+    finally:
+        with contextlib.suppress(*_WENT_WRONG):
+            leave()
 
 
-def _send_email(subject: str, body: str) -> bool:
+def _send_email(subject: str, body: str, stamp: dict | None = None) -> bool | NotSent:
     s = _email_settings()
     try:
         password = credentials.get(SECRET)
         if not password or not _ADDRESS.fullmatch(s["address"]) or not _SERVER.fullmatch(s["server"]):
-            return False
-        _send(s, password, subject, body)
+            return NotSent("the address, the mail server or the sign-in is missing")
+        _send(s, password, subject, body, stamp)
         return True
     except _WENT_WRONG as e:
         log(f"[alerts] an email alert didn't go ({type(e).__name__})")
-        return False
+        return _why(e)
 
 
-def email_owner(subject: str, body: str) -> bool:
-    """An email to the owner, only once email alerts are confirmed working."""
-    return email_ready() and _send_email(subject, body)
+def post(subject: str, body: str, *, now: float | None = None, **how) -> tuple[bool, bool]:
+    """An email to the owner, written down first: (it's gone, it's kept and
+    tried again until it has). Only once email alerts are confirmed working.
+    `how` is alert_outbox.put's: its tag, and how long it's worth sending."""
+    if not email_chosen():
+        return False, False
+    waiting = alert_outbox.put(subject, body, now=now, **how)
+    if waiting is None:                       # it can't be written down, so this is its only try
+        return bool(_send_email(subject, body)), False
+    gone = alert_outbox.try_now(waiting, now)
+    return gone, not gone
+
+
+def email_owner(subject: str, body: str, **how) -> bool:
+    """Whether it has gone. If not, it's kept (post)."""
+    return post(subject, body, **how)[0]
 
 
 def _the_test() -> tuple[str, str]:
@@ -299,6 +374,7 @@ def confirm_email() -> str:
     if got.get("tested_for") != _fingerprint(s):
         return "No test email has gone to these settings yet. Send one first."
     json_state.write(_state_file(), {**got, "confirmed_for": _fingerprint(s), "confirmed_at": round(time.time())})
+    alert_outbox.again()
     return "Email alerts are on."
 
 
@@ -310,31 +386,57 @@ def email_needed() -> bool:
 # ---- one alert, every way -----------------------------------------------------------------------
 
 def owner(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
-          on_screen: str | None = None) -> dict:
-    """Tells the owner, every way that works. {"mac": shown or saved, "phone":
-    saved to the owner's phone lines, "email": sent, or None where it wasn't
-    tried}. `on_screen`, when given, is what the Mac's shared screen and panel
-    say instead of `text`, for an alert whose details are only the owner's.
-    Never raises."""
+          on_screen: str | None = None, only_at_the_mac: bool = False) -> dict:
+    """Tells the owner, every way that works. {"mac": it was on the screen,
+    "phone": saved to the owner's phone lines, "email": taken by the mail
+    server, or None where it wasn't tried, "kept": it's written down and kept
+    at until it's told}. `on_screen`, when given, is what the Mac's shared
+    screen and panel say instead of `text`, for an alert whose details are only
+    the owner's. `only_at_the_mac`: a phone can't clear it, since it's about
+    the phones. Never raises."""
     title, text = _one_line(title, TITLE_MAX) or "Notice", str(text or "").strip()[:TEXT_MAX]
-    went = {"mac": False, "phone": None, "email": None}
+    went = {"mac": False, "phone": None, "email": None, "kept": False}
     try:
+        named = f"{household.assistant_name()}: {title}"
+        needed = email_needed()
+        by_email = needed and email_chosen()
+        waiting = None
+        if by_email:                          # before anything that can take a while, or be cut off
+            waiting = alert_outbox.put(named, text, tag=tag, security=security)
+            went["kept"] = waiting is not None
         shared = text if on_screen is None else str(on_screen).strip()[:TEXT_MAX]
-        mac = on_the_mac(title, shared, security=security, tag=tag, packet=packet if on_screen is None else None)
-        went["mac"] = bool(mac["shown"] or mac["saved"])
+        copies = {"alert": secrets.token_hex(6), "only_at_the_mac": only_at_the_mac}
+        try:
+            mac = on_the_mac(title, shared, security=security, tag=tag, packet=packet if on_screen is None else None,
+                             **copies)
+        except Exception as e:
+            log(f"[alerts] an alert didn't get to the Mac ({type(e).__name__})")
+            mac = {"saved": None, "shown": False}
+        went["mac"] = bool(mac["shown"])
         phones = owners_phone_lines()
         if phones:
-            went["phone"] = all(messages.record(line, title, text, packet=packet, tag=tag, security=security)
-                                for line in phones)
-        if not any(can_push(line) for line in phones) or not mac["shown"]:
-            went["email"] = email_owner(f"{household.assistant_name()}: {title}", text) if email_ready() else None
+            went["phone"] = all([messages.record(line, title, text, packet=packet, tag=tag, security=security, **copies)
+                                 for line in phones])
+        if by_email:
+            went["email"] = alert_outbox.try_now(waiting) if waiting else bool(_send_email(named, text))
+            if waiting and not went["email"]:
+                alert_outbox.on_the_mac_too(waiting, named, shared, shown=went["mac"], entry=mac["saved"])
+        elif needed:
+            went["kept"] = alert_outbox.follow(named, shared, shown=went["mac"], entry=mac["saved"], tag=tag,
+                                               security=security)
         flight_recorder.record(None, "alert", title, alert=True)
-        if not (mac["shown"] or went["email"]):
+        if not (went["mac"] or went["email"]):
             log(f"[alerts] NOT SEEN ANYWHERE YET: {title} (kept in the Mac's alert panel"
                 + (")" if mac["saved"] else ", and even that failed)"))
     except Exception as e:                    # an alert is never the thing that breaks
         log(f"[alerts] an alert went wrong partway ({type(e).__name__})")
     return went
+
+
+def in_hand(went: dict) -> bool:
+    """Whether whoever raised an alert (owner's answer) can leave it: it's been
+    told, or it's kept at until it is. Never because it was only saved."""
+    return bool(went.get("kept") or went.get("email") or went.get("mac"))
 
 
 def problems() -> list[str]:
@@ -344,7 +446,7 @@ def problems() -> list[str]:
         why = email_problem()
         if why:
             out.append(f"{why}, and with no phone to push to they're how the owner hears about trouble")
-    return out
+    return out + alert_outbox.problems()
 
 
 def main(argv: list[str]) -> int:

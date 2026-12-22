@@ -31,6 +31,9 @@ that's running but has stopped beating is started again the same way, on the
 second pass in a row that finds it so. One that was quit is left alone, and
 macOS itself starts again one that crashed.
 
+Each pass ends by trying again the alerts that haven't gone yet
+(alert_outbox.py), so they go even while the assistant itself is down.
+
 Nothing is judged on the first pass after the Mac was asleep: every beat is
 old then, and they're renewed within half a minute.
 
@@ -52,7 +55,7 @@ import sys
 import time
 
 from assistant import (
-    alerts, config, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
+    alert_outbox, alerts, config, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
 from assistant.config import ORB_APP, label
 from assistant.vlog import log
 
@@ -155,7 +158,7 @@ def _packet(what: str) -> dict:
 
 def _tell(title: str, text: str, tag: str = TAG) -> bool:
     went = alerts.owner(title, text, tag=tag, packet=_packet(text))
-    return bool(went.get("mac") or went.get("email") or went.get("phone"))
+    return alerts.in_hand(went)
 
 
 def check(now: float | None = None) -> str:
@@ -164,12 +167,15 @@ def check(now: float | None = None) -> str:
     before = heartbeat.last(heartbeat.WATCHDOG)
     heartbeat.beat(heartbeat.WATCHDOG, now)
     slept = before is not None and now - before > SLEPT_S
-    did = _check_program(now, slept)
     try:
-        orb = _check_orb(now, slept)
-    except Exception as e:                    # the orb is never why the assistant isn't watched
-        orb = f"the orb couldn't be looked at ({type(e).__name__})"
-    return f"{did}; {orb}" if orb else did
+        did = _check_program(now, slept)
+        try:
+            orb = _check_orb(now, slept)
+        except Exception as e:                # the orb is never why the assistant isn't watched
+            orb = f"the orb couldn't be looked at ({type(e).__name__})"
+        return f"{did}; {orb}" if orb else did
+    finally:                                  # whatever went wrong, and last: a mail server that doesn't answer is slow
+        alert_outbox.flush(now)
 
 
 def _door_silent() -> bool:

@@ -65,8 +65,8 @@ import threading
 import time
 from pathlib import Path
 
-from assistant import config, flight_recorder, household, hooks, job_names, json_state, lockdown, notice_memory, \
-    private_logs, secret_shapes, usage_gate
+from assistant import config, flight_recorder, household, hooks, job_names, json_state, lockdown, messages, \
+    notice_memory, packets, private_logs, secret_shapes, usage_gate
 from assistant.vlog import log
 
 WAITING, RUNNING, PAUSED, DONE, BLOCKED, FAILED, CANCELLED = (
@@ -586,6 +586,9 @@ def mac_closed(now: float | None = None) -> list[dict]:
 
 def _say(line: str | None, text: str) -> None:
     flight_recorder.record(line, "told", text, alert=True)
+    if line is not None and line != household.MAC:   # where that person's own phone shows it
+        messages.record(line, "Background work", text, packet=packets.make(
+            text, origin="job", sender="background jobs", source="the job runner"))
 
 
 def _runner_lock():

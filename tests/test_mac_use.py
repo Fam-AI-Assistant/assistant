@@ -414,9 +414,16 @@ class ClearingAlertsAtTheKeyboard(OnlyTheOwnerAtTheKeyboard):
             self.assertEqual(code, 1)
         self.assertEqual(len(messages.waiting_for_owner()), 1)
         for cmd in ("python -m assistant.mac_use alerts", "python -c 'from assistant import messages; "
-                    "messages.clear_for_owner([])'"):
+                    "messages.clear_for_owner([])'",
+                    "python -c 'from assistant import messages; messages.seen_by_owner(\"mac\", [], \"\")'",
+                    "python -c 'from assistant import messages as m; m._clear(\"mac\", bool)'",
+                    "python -c 'import assistant.phone_feed as p; p._seen(None)'",
+                    "python -c 'from assistant import alert_outbox as o; o.withdraw(\"disk\")'",
+                    "python -c 'from assistant import alerts; alerts.alert_outbox.withdraw(\"disk\")'",
+                    "python -c 'from assistant import (\n reminders,\n phone_feed)'"):
             got = hooks.check("Bash", {"command": cmd}, str(self.notes))
             self.assertTrue(got, cmd)
+        self.assertFalse(hooks.check("Bash", {"command": "echo it is all clear"}, str(self.notes)))
 
 
 if __name__ == "__main__":

@@ -11,10 +11,17 @@ Two kinds, and the person setting it says which:
   family     For the household. It shows on the Mac's screen and in its alert
              panel, and, when the owner sets it, in the Messages of each named
              grown-up's phone line too.
-  personal   For one grown-up, somewhere only they see it: their own phone
-             (once the phone connection is built), or, for the owner, email.
-             Never the Mac's shared screen. With nowhere private to send it,
-             it isn't set, and a family reminder is offered instead.
+  personal   For one grown-up, somewhere only they see it: for the owner,
+             their own phone, or email. Never the Mac's shared screen. With
+             nowhere private to send it, it isn't set, and a family reminder
+             is offered instead.
+
+An iPhone app made with a free Apple account can't be pushed to, so a phone is
+handed what's coming up (coming), rings each one by itself, and says which it
+holds (phone_feed.py). One that's for the owner, family or personal, and that
+no phone of theirs has said it holds, is emailed instead when it's due: it's
+never left to a phone that may not have it. An email the mail server won't
+take is kept and tried again for a day (alert_outbox.py), and the Mac says so.
 
 Nothing goes privately to a child's or a guest's own line: whether the
 assistant messages them directly is for the household's own setup to decide,
@@ -24,8 +31,9 @@ Gentle unless asked otherwise: it goes once, and a one-time reminder nobody
 has opened by the same time the next day goes once more, then it's done.
 Urgent, only when asked for: it comes back every five minutes until someone
 opens it, six times at most, and then the owner hears nobody did. Opening it
-is reading it in Messages or the alert panel, or saying it's done. An email
-can't be seen being opened, so one goes once, whichever kind it is.
+is reading it in Messages or the alert panel, opening it on a phone that rang
+it, or saying it's done. An email can't be seen being opened, so a personal
+one goes once, whichever kind it is.
 
 What goes wrong is never silent: a reminder that couldn't go out, went out
 late, was missed while the assistant wasn't running, or that nobody opened,
@@ -55,7 +63,8 @@ import secrets
 import time
 from datetime import date, datetime, timedelta
 
-from assistant import alerts, heartbeat, household, json_state, messages, packets, private_logs, secret_shapes
+from assistant import (
+    alert_outbox, alerts, devices, heartbeat, household, json_state, messages, packets, private_logs, secret_shapes)
 from assistant.vlog import log
 
 FAMILY, PERSONAL = "family", "personal"
@@ -75,6 +84,8 @@ TROUBLE_AFTER_S = 2 * 60                      # a list unreadable this long is t
 TEXT_MAX, TITLE_MAX = 300, 60
 KEPT_DAYS = 30                                # finished ones; open ones are never dropped
 MOST_OPEN = 200
+EMAIL_GOOD_S = 86400                          # an email that won't go is tried this long
+HAND_OVER_S, HAND_OVER_MOST = 7 * 86400, 20   # what a phone is handed: iOS keeps at most 64 of an app's own
 _EVERYONE = re.compile(r"every ?(?:one|body)|all(?: of us)?|us|the (?:whole )?(?:family|household|house)|both of us")
 _ME = ("me", "myself", "i")
 
@@ -145,7 +156,7 @@ def _reached(rid: str, where: str, **fields) -> None:
 
 
 ONE_TIME_ONLY = ("fired", "fired_for", "ended", "sent", "sending", "repeats", "recoveries", "late", "again_at",
-                 "went_again", "last_go", "history", "status")
+                 "went_again", "last_go", "history", "status", "opened_on_phone")
 
 
 def _next_time(due: float, every: str, now: float) -> float:
@@ -172,10 +183,12 @@ def _end(rid: str, expect: tuple, status: str, what: str, when=None, now: float 
         r.update(status=status, ended=round(now, 1))
         r.pop("sending", None)
         _note(r, what)
+        if status == "acknowledged":          # so an email of it that hasn't gone needn't
+            alert_outbox.withdraw(_tag(rid))
         if r.get("every") and status != "cancelled" and not any(x.get("after") == rid for x in items):
             nxt = {k: v for k, v in r.items() if k not in ONE_TIME_ONLY}
             nxt.update(id=secrets.token_hex(4), status=SCHEDULED, due=_next_time(r["due"], r["every"], now),
-                       after=rid, history=[])
+                       after=rid, series=r.get("series") or rid, history=[])
             _note(nxt, f"the next one after {rid}")
             items.append(nxt)
         _save(f, items, now)
@@ -301,15 +314,68 @@ def _own_lines(person: str) -> list[str]:
     return sorted(lid for lid, ln in house.lines.items() if ln.person and ln.person.id == person)
 
 
-def _private_way(person: str) -> str:
+def _private_way(person: str, going: bool = False) -> str:
     """How a personal reminder reaches this person with nobody else seeing it:
-    "phone", "email", or "" for no way yet."""
+    "phone", "email", or "" for no way yet. One that's `going` now is emailed
+    even if the sign-in doesn't work this minute: it's kept until it goes."""
     if any(alerts.can_push(line) for line in _own_lines(person)):
         return "phone"
     owner = household.owner()
-    if owner and owner.id == person and alerts.email_ready():
+    if owner and owner.id == person and (alerts.email_chosen() if going else alerts.email_ready()):
         return "email"
     return ""
+
+
+def key(r: dict, due: float | None = None) -> str:
+    """What a phone calls one time of a reminder: the same whichever of a
+    repeating one's entries it's read from."""
+    return f"{r.get('series') or r['id']}-{round(r['due'] if due is None else due)}"
+
+
+def coming(person: str, now: float | None = None) -> list[dict]:
+    """What this person's phone can ring by itself: what's for them in the next
+    week, soonest first, each time of a repeating one by itself, and one whose
+    time has just come. For grown-ups only. json_state.Unreadable if the list
+    can't be read."""
+    now = time.time() if now is None else now
+    p, out = household.load().people.get(person), []
+    if p is None or p.tier not in RECEIVE:
+        return []
+    for r in everything():
+        if r.get("status") != SCHEDULED or person not in r["who"]:
+            continue
+        due, n = float(r["due"]), 0
+        while due <= now + HAND_OVER_S and n < HAND_OVER_MOST:
+            if due > now or due == r["due"]:  # one whose moment has come stays until the runner has got to it
+                out.append({"key": key(r, due), "at": round(due), "title": r["title"], "text": r["text"],
+                            "kind": r["scope"], "urgent": bool(r.get("urgent"))})
+                n += 1
+            if not r.get("every"):
+                break
+            due = _next_time(due, r["every"], due)
+    return sorted(out, key=lambda o: (o["at"], o["key"]))[:HAND_OVER_MOST]
+
+
+def opened_on_phone(person: str, which: str, now: float | None = None) -> bool:
+    """The one a phone rang by itself was opened there, so it stops coming
+    back, and an email of it that hasn't gone needn't."""
+    now = time.time() if now is None else now
+    for r in everything():
+        at = float(r.get("fired_for") or r["due"])
+        if person in r["who"] and key(r, at) == which and at <= now + 120:
+            alert_outbox.withdraw(_tag(r["id"]))
+            return _move(r["id"], OPEN, opened_on_phone=person, note="opened on their phone") is not None
+    return False
+
+
+def _tag(rid: str) -> str:
+    return f"reminder:{rid}"
+
+
+def _rang(r: dict, now: float) -> list[str]:
+    """Whose own phones rang this one by themselves, whatever the Mac was doing."""
+    due = float(r.get("fired_for") or r["due"])
+    return [p for p in r["who"] if p == r.get("opened_on_phone") or devices.holds(p, key(r, due), due, now)]
 
 
 def _heartbeat():
@@ -418,12 +484,21 @@ def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool =
 def describe_way(r: dict) -> str:
     """Where it'll show, in words."""
     if r["scope"] == PERSONAL:
-        return "by email" if _private_way(r["who"][0]) == "email" else "to their phone"
-    copied = [p for p in r["who"] if _own_lines(p)] if r.get("by_owner") else []
+        person = r["who"][0]
+        if _private_way(person) != "email":
+            return "to their phone"
+        return "on their phone, or by email if it hasn't picked it up" if devices.of(person) else "by email"
+    copied = [p for p in r["who"] if _in_their_messages(r, p)]
     if not copied:
         return "on the Mac's screen"
     whose = " and ".join(f"{_names([p])}'s" for p in copied)
     return f"on the Mac's screen and in {whose} Messages"
+
+
+def _in_their_messages(r: dict, person: str) -> list[str]:
+    """The lines whose Messages a family reminder is copied to: a grown-up's
+    own, when the owner set it or they have a phone to see it on."""
+    return _own_lines(person) if r.get("by_owner") or devices.of(person) else []
 
 
 def _opens_seen(r: dict) -> bool:
@@ -488,6 +563,7 @@ def cancel(line: str | None, ref: str, now: float | None = None) -> str:
             r.pop("sending", None)
             _note(r, f"cancelled from {line}")
             _save(f, items, now)
+            alert_outbox.withdraw(_tag(r["id"]))
     except OSError:
         return "I can't read the reminder list right now, so nothing changed."
     return (f"Cancelled the {_clock(r['due'])} reminder: \"{r['text']}\"."
@@ -543,35 +619,60 @@ def _go(r: dict, now: float, again: str = "") -> None:
             entry = ((_row(rid) or {}).get("sent") or {}).get("mac", {}).get("message")
             _reached(rid, "mac", shown=alerts.notify(heading, r["text"] + late, entry=entry, gentle=True),
                      at=round(now, 1))
-        if r.get("by_owner"):
-            for person in r["who"]:
-                for line in _own_lines(person):
-                    if not (sent.get(line) or {}).get("message"):
-                        _reached(rid, line, message=messages.record(line, title, r["text"] + late, packet=_packet(r),
-                                                                    tag=f"reminder:{rid}"))
+        owner = household.owner()
+        for person in r["who"]:
+            _in_messages(r, _in_their_messages(r, person), title, r["text"] + late)
+            if owner and owner.id == person and devices.of(person):   # with no phone, the Mac is where it shows
+                _privately(r, person, heading, r["text"] + late, now)
+        return
+    if again:
         return
     person = r["who"][0]
-    if again or (sent.get(person) or {}).get("went"):
+    _in_messages(r, _own_lines(person), title, r["text"] + late)
+    _privately(r, person, heading, r["text"] + late, now)
+
+
+def _in_messages(r: dict, lines: list[str], title: str, text: str) -> None:
+    for line in lines:
+        if not ((r.get("sent") or {}).get(line) or {}).get("message"):
+            saved = messages.record(line, title, text, packet=_packet(r), tag=f"reminder:{r['id']}",
+                                    reminder=key(r, r.get("fired_for")))
+            _reached(r["id"], line, message=saved)
+
+
+def _privately(r: dict, person: str, heading: str, text: str, now: float) -> None:
+    """To this person alone: their phone rings it by itself if it said it holds
+    it, and otherwise it's emailed."""
+    was = (r.get("sent") or {}).get(person) or {}
+    if was.get("went") or was.get("kept"):
         return
-    way = _private_way(person)
-    for line in _own_lines(person):
-        if not (sent.get(line) or {}).get("message"):
-            _reached(rid, line, message=messages.record(line, title, r["text"] + late, packet=_packet(r),
-                                                        tag=f"reminder:{rid}"))
-    # "phone" is pushed once the phone connection is built; until then can_push is never true
-    went = way == "email" and alerts.email_owner(heading, r["text"] + late)
-    _reached(rid, person, went=bool(went), at=round(now, 1), way=way)
+    due = float(r.get("fired_for") or r["due"])
+    if person in _rang(r, now):
+        _reached(r["id"], person, went=True, at=round(now, 1), way="phone")
+        return
+    way, went, kept = _private_way(person, going=True), False, False
+    if way == "email":                        # "phone" is pushed once that's built; until then can_push is never true
+        went, kept = alerts.post(heading, text, tag=_tag(r["id"]), good_for_s=EMAIL_GOOD_S)
+    _reached(r["id"], person, went=went, kept=kept, at=round(now, 1), way=way)
+    if kept:
+        said = (f"The {_clock(due)} reminder ({'a personal one' if r['scope'] == PERSONAL else 'a family one'} for "
+                f"{_names([person])}) couldn't be emailed just now. It's tried again until it goes, for a day.")
+        alerts.on_the_mac("A reminder hasn't been emailed yet", said, tag=f"reminder-late:{r['id']}",
+                          packet=_code_packet(said))
 
 
 def _got_there(r: dict) -> bool:
     sent = r.get("sent") or {}
     if r["scope"] == FAMILY:
         return bool((sent.get("mac") or {}).get("shown"))
-    return bool((sent.get(r["who"][0]) or {}).get("went"))
+    theirs = sent.get(r["who"][0]) or {}
+    return bool(theirs.get("went") or theirs.get("kept"))
 
 
 def _opened(r: dict) -> bool:
-    """Someone read it in Messages or the alert panel."""
+    """Someone read it in Messages or the alert panel, or opened it on a phone that rang it."""
+    if r.get("opened_on_phone"):
+        return True
     lines = household.load().lines
     for where, how in (r.get("sent") or {}).items():
         line = household.MAC if where == "mac" else where
@@ -614,7 +715,8 @@ def _settle(rid: str, now: float) -> None:
             _tell(r, "A reminder didn't go out", lambda what: f"The {_clock(at)} reminder {what} didn't reach "
                   f"{where}. Please pass it on.")
         return
-    if now - at > LATE_SAYS_S and _move(rid, (FIRING,), when=lambda x: not x.get("late"), late=True):
+    if now - at > LATE_SAYS_S and _move(rid, (FIRING,), when=lambda x: not x.get("late"), late=True) \
+            and set(_rang(r, now)) != set(r["who"]):
         _tell(r, "A reminder went out late", lambda what: f"The {_clock(at)} reminder {what} went out "
               f"{int((now - at) // 60)} minutes late, because the assistant wasn't running at its time.")
     if r.get("urgent") and _opens_seen(r):
@@ -688,10 +790,15 @@ def _one(rid: str, now: float) -> None:
     if status == SCHEDULED and r["due"] <= now:
         due = r["due"]
         if now - due > LATE_OK_S:
-            if _end(rid, (SCHEDULED,), "missed", "over an hour late, so never sent", when=lambda x: x["due"] == due,
-                    now=now):
+            rang = _rang(r, now)
+            left = [p for p in r["who"] if p not in rang]
+            if not left:
+                _end(rid, (SCHEDULED,), "acknowledged" if r.get("opened_on_phone") else "sent",
+                     "their own phone rang it", when=lambda x: x["due"] == due, now=now)
+            elif _end(rid, (SCHEDULED,), "missed", "over an hour late, so never sent", when=lambda x: x["due"] == due,
+                      now=now):
                 _tell(r, "A reminder was missed", lambda what: f"The {_clock(due)} reminder {what} for "
-                      f"{_names(r['who'])} never went out: the assistant wasn't running then, and it was over an hour "
+                      f"{_names(left)} never went out: the assistant wasn't running then, and it was over an hour "
                       "late, so it wasn't sent.")
         else:
             _fire(r, now)
@@ -727,7 +834,7 @@ def tell_list_trouble(now: float | None = None) -> None:
     """A list that couldn't be read, or was put back from its last good copy,
     is told to the owner once: which list, never what's in it."""
     now = time.time() if now is None else now
-    lists = [(path(), "The reminder list")]
+    lists = [(path(), "The reminder list"), (alert_outbox.path(), "The list of alerts still to send")]
     for lid, ln in household.load().lines.items():
         lists.append((messages.path(lid), "The Mac's alert panel" if ln.person is None else f"The Messages on {ln.device}"))
     for f, name in lists:

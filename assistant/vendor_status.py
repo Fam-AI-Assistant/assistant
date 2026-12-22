@@ -40,7 +40,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from assistant import alerts, config, flight_recorder, household, json_state, messages, packets, private_logs
+from assistant import (
+    alert_outbox, alerts, config, flight_recorder, household, json_state, messages, packets, private_logs)
 from assistant.vlog import log
 
 EVERY_S = 300
@@ -293,7 +294,9 @@ def over_words(key: str, began: float, now: float) -> tuple[str, str]:
 
 def _quiet_note(title: str, text: str, tag: str) -> bool:
     """The all-clear: saved where the outage was, in its place, with no
-    notification and no email."""
+    notification and no email. News of the outage that's still on its way
+    needn't go any more."""
+    alert_outbox.withdraw(tag)
     pkt = packets.make(text, origin="code", sender="status check", source="the services' own status pages")
     ok = bool(messages.record(household.MAC, title, text, tag=tag, packet=pkt))
     for line in alerts.owners_phone_lines():
@@ -331,7 +334,7 @@ def run(now: float | None = None, *, fetch=None) -> dict:
             title, text = outage_words(key, inc)
             went = alerts.owner(title, text, tag=_tag(ikey), packet=packets.make(
                 text, origin="code", sender="status check", source="the services' own status pages"))
-            said = bool(went.get("mac") or went.get("email") or went.get("phone"))
+            said = alerts.in_hand(went)
             if said:
                 with _held() as s:
                     s["told"][ikey] = {"service": key, "seen": inc.get("seen") or now, "said": True,

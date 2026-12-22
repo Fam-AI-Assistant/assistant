@@ -37,7 +37,8 @@ Not answered yet means closed. Adding or taking someone off the household list,
 or a different owner, puts it back to closed until the owner answers again.
 Opening anything further is told to the owner as a security alert, which
 closing it on the Mac's panel doesn't clear: the owner reads and clears those
-here, at the keyboard (alerts), since no phone is a normal setup. Anyone at
+here, at the keyboard (alerts), since no phone is a normal setup, or by opening
+them on their own phone (all but the ones about the phones). Anyone at
 the keyboard could do the same, so an alert you never saw cleared is worth a
 question. Closing or a lapse also starts the Mac's conversation over, with
 nothing carried from before (brain.py).
@@ -306,7 +307,9 @@ def close() -> int:
 
 def alerts_at_the_keyboard() -> int:
     """The security alerts the owner hasn't cleared, oldest first, then one yes
-    to clear them all. With no phone this is the only place they're cleared."""
+    to clear them all, on the owner's phone too. With no phone this is the
+    only place they're cleared; a phone can clear all but the ones about the
+    phones themselves (messages.seen_by_owner)."""
     waiting = messages.waiting_for_owner()
     if not waiting:
         _say("No security alerts waiting for you.")

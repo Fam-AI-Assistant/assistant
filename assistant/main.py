@@ -94,8 +94,8 @@ from pathlib import Path
 
 from assistant import (
     backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
-    line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_door, phone_turns, pictures,
-    private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
+    line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_door, phone_feed, phone_turns,
+    pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     upkeep, usage_gate, usage_meters, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
@@ -681,7 +681,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     phones = phone_turns.Phones(conversation_tools, jobs.wake)
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
              "backups": backups.Runner(), "upkeep": upkeep.Runner(),
-             heartbeat.PHONE: phone_door.Keeper(routes=phone_door.ROUTES + phones.routes())}
+             heartbeat.PHONE: phone_door.Keeper(routes=phone_door.ROUTES + phones.routes() + phone_feed.routes())}
     tasks = {"its beat": asyncio.ensure_future(heartbeat.keep_beating(heartbeat.PROGRAM)),
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),
              "tidying": asyncio.ensure_future(keep_tidy(stop)),

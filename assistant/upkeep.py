@@ -13,6 +13,9 @@ Once a minute (main starts it, like the other loops):
     one isn't working, again after a week, and gets a quiet note once it is;
   * the restart the owner said they'd make to end setup, if they did
     (closing_check.py): whether everything came back by itself;
+  * the alerts still on their way (alert_outbox.py), each tried again when
+    it's due;
+  * the app on the owner's phone, when it's about to run out (phone_feed.py);
   * the watch for dead lines (line_watchdog.py), which watches this program
     from outside: if it has stopped, the owner hears once, and again when
     it's back. So each of the two watches the other.
@@ -25,8 +28,8 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alerts, backups, closing_check, heartbeat, json_state, messages, household, packets, private_logs
-from assistant import signin_expiry, system_check, vendor_status
+from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, messages, household, packets
+from assistant import phone_feed, private_logs, signin_expiry, system_check, vendor_status
 from assistant.vlog import log
 
 TICK_S = 60
@@ -56,12 +59,10 @@ def _packet(what: str, sender: str) -> dict:
     return packets.make(what, origin="code", sender=sender, source="the upkeep checks")
 
 
-def _told(went: dict) -> bool:
-    return bool(went.get("mac") or went.get("email") or went.get("phone"))
-
-
 def _quiet(title: str, text: str, tag: str, sender: str) -> None:
-    """A note in the alert's place, with no notification and no email."""
+    """A note in the alert's place, with no notification and no email. The
+    alert itself needn't go any more, if it was still on its way."""
+    alert_outbox.withdraw(tag)
     pkt = _packet(text, sender)
     messages.record(household.MAC, title, text, tag=tag, packet=pkt)
     for line in alerts.owners_phone_lines():
@@ -94,7 +95,7 @@ def check_disk(now: float, st: dict, free: float | None = None) -> str | None:
                 "quickest help." if what == "danger" else
                 f"The Mac is down to {free:.0f} gigabytes of free space. Below about {DANGER_GB:.0f}, the "
                 "assistant's records and notes stop saving, so it's worth clearing some room soon.")
-        if _told(alerts.owner("The Mac is low on space", text, tag=DISK_TAG, packet=_packet(text, "disk check"))):
+        if alerts.in_hand(alerts.owner("The Mac is low on space", text, tag=DISK_TAG, packet=_packet(text, "disk check"))):
             st.update(disk_told=now, disk_told_gb=round(free, 1), disk_danger=st.get("disk_danger") or
                       what == "danger")
     elif what == "clear":
@@ -112,7 +113,7 @@ def check_watchdog(now: float, st: dict) -> str | None:
     if state == heartbeat.STOPPED and not st.get("watch_told"):
         text = ("The watch that restarts the assistant if it stops isn't running, so a stop wouldn't be noticed or "
                 "fixed by itself. Running the self-check at the Mac shows more.")
-        if _told(alerts.owner("The watch for dead lines stopped", text, tag=WATCH_TAG,
+        if alerts.in_hand(alerts.owner("The watch for dead lines stopped", text, tag=WATCH_TAG,
                               packet=_packet(text, "upkeep checks"))):
             st["watch_told"] = now
         return "stopped"
@@ -135,7 +136,7 @@ def check_backups(now: float, st: dict) -> dict:
         at, said = told.get(kind) or (0, "")
         if why and (now - at >= BACKUP_AGAIN_S or why != said and backups.known(kind).get("urgent")):
             text = f"{why[0].upper()}{why[1:]}. Running the self-check at the Mac shows more."
-            if _told(alerts.owner("A backup needs you", text, tag=tag, packet=_packet(text, "backups"))):
+            if alerts.in_hand(alerts.owner("A backup needs you", text, tag=tag, packet=_packet(text, "backups"))):
                 told[kind], did[kind] = (now, why), "told"
         elif not why and told.pop(kind, None) and kind in going:
             _quiet("Backups are working again", f"The {backups.called(kind)} is working again.", tag, "backups")
@@ -162,6 +163,8 @@ def tick(now: float | None = None) -> dict:
     if now - float(st.get("backups_at") or 0) >= BACKUPS_EVERY_S - 30:
         st["backups_at"] = now
         steps.append(("backups", lambda: check_backups(now, st)))
+    # last, since a mail server that doesn't answer can take a while
+    steps += [("phone app", lambda: phone_feed.look(now)), ("alerts waiting", lambda: alert_outbox.flush(now))]
     for name, step in steps:
         try:
             did[name] = step()

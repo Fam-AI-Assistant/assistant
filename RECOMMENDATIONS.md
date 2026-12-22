@@ -201,6 +201,19 @@ own account to the same address, over an encrypted connection or not at all, and
 it's on only after a test you said arrived. Without it, an alert could go to
 somebody else, or nowhere, and nobody would know.
 
+**An alert is kept at until it has really reached you** (`alert_outbox.py`).
+Each email is written down first and tried again until your mail service takes
+it, for up to a week. One that's only saved in a list never counts as told.
+Without it, one bad minute on your internet could lose the alert that mattered.
+
+**Nothing leans on the phone app being open** (`phone_feed.py`,
+`reminders.py`). An app made with a free Apple account can't be sent alerts
+while it's closed, and it stops opening after seven days. So email carries
+every alert, and any reminder of yours your phone hasn't said it's holding,
+and you're told the day before the app runs out. Opening an alert on your
+phone clears it, but one about your phones is cleared only at the Mac, so
+whoever has a lost phone can't hide that it got in.
+
 **One way to remind anyone** (`reminders.py`). Every reminder goes through
 one runner that checks it went out. Gentle unless asked: once, and once more
 the next day if nobody opened it.

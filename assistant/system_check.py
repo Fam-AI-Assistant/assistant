@@ -26,7 +26,7 @@ import time
 
 from assistant import (
     alerts, backups, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
-    phone_door, private_logs, signin_expiry, vendor_status)
+    phone_door, phone_feed, private_logs, signin_expiry, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
          "backups", "privacy")
@@ -154,7 +154,7 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
 
 
 def reaching(now: float | None = None) -> tuple[list[str], list[str]]:
-    probs = alerts.problems()
+    probs = [*alerts.problems(), *phone_feed.problems(now)]
     return probs, ([] if probs else ["Email alerts: " + (alerts.email_problem() or "on") + "."])
 
 
@@ -273,8 +273,11 @@ def main(argv: list[str]) -> int:
     if argv == ["test-alert"]:
         went = alerts.owner("A test alert", "This is a test of every way the assistant reaches its owner. If you "
                             "can read it, this way works.")
-        for way, ok in went.items():
-            print(f"{way}: " + ("not on" if ok is None else "sent" if ok else "DIDN'T GO"))
+        print("the Mac's screen: " + ("shown" if went["mac"] else "NOT SHOWN"))
+        print("your phone's Messages: " + ("no phone yet" if went["phone"] is None else
+                                           "saved, and the app shows it while it's open" if went["phone"] else "NOT SAVED"))
+        print("email: " + ("not on" if went["email"] is None else "sent" if went["email"] else
+                           "DIDN'T GO, and it's tried again until it does" if went["kept"] else "DIDN'T GO"))
         return 0
     item = argv[0] if argv else "everything"
     if len(argv) > 1 or item not in ITEMS:

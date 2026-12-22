@@ -227,6 +227,13 @@ class Watch(UpCase):
         events = [r["event"] for r in json_state.read_log(flight_recorder.path(None))]
         self.assertIn("restarted", events)
 
+    def test_whatever_goes_wrong_waiting_alerts_are_still_tried(self):
+        with mock.patch.object(line_watchdog, "_check_program", side_effect=OSError("full")), \
+                mock.patch.object(line_watchdog.alert_outbox, "flush") as flush:
+            with self.assertRaises(OSError):
+                line_watchdog.check(NOW)
+        flush.assert_called_once_with(NOW)
+
     def test_one_only_just_started_gets_time(self):
         stale_since(NOW - 600)
         self.state["age"] = 30
@@ -795,6 +802,24 @@ class Upkeep(UpCase):
         self.assertEqual(upkeep.check_watchdog(NOW + 1001, st), "back")
         self.assertEqual(len(self.shown.seen), 1)
         self.assertEqual(len(self.mac_entries(upkeep.WATCH_TAG)), 1)
+
+    def test_one_that_reached_nobody_is_raised_again(self):
+        """Saved in a list isn't told."""
+        heartbeat.beat(heartbeat.WATCHDOG, NOW - 600)
+        saved_only = {"mac": False, "phone": True, "email": None, "kept": False}
+        with mock.patch.object(alerts, "owner", return_value=saved_only) as told:
+            st = {}
+            upkeep.check_watchdog(NOW, st)
+            upkeep.check_watchdog(NOW + 60, st)
+            self.assertEqual((told.call_count, st), (2, {}))
+            told.return_value = {**saved_only, "kept": True}                # now it's kept at until it's told
+            upkeep.check_watchdog(NOW + 120, st)
+            upkeep.check_watchdog(NOW + 180, st)
+        self.assertEqual(told.call_count, 3)
+
+    def test_the_last_things_a_round_does_are_the_ones_that_can_be_slow(self):
+        with mock.patch.object(vendor_status, "run"), mock.patch.object(signin_expiry, "run"):
+            self.assertEqual(list(upkeep.tick(NOW))[-2:], ["phone app", "alerts waiting"])
 
     def test_one_check_going_wrong_never_stops_the_rest(self):
         with mock.patch.object(vendor_status, "run", side_effect=RuntimeError("boom")), \

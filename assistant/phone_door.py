@@ -35,8 +35,8 @@ afterwards: no key ever crosses. They could also keep the door busy, so the
 phone can't get in.
 
 The door has threads of its own, so a slow phone never holds up the Mac's
-voice. What the phone asks for beyond itself (phone_turns.py) is handed in by
-the program (`Keeper(routes=...)`). Keeper runs beside the program's other loops: it opens and closes the
+voice. What the phone asks for beyond itself (phone_turns.py, phone_feed.py) is
+handed in by the program (`Keeper(routes=...)`). Keeper runs beside the program's other loops: it opens and closes the
 door as the setting says, puts `serve` in front, looks at both every minute,
 and beats while the door is switched on (heartbeat.py). If something else has
 the port, our address is taken down, so the phone's traffic doesn't go there,
@@ -110,6 +110,7 @@ class Route:
     needs: str | None = None                  # the item on the phone's menu (household.PHONE_ITEMS)
     most: int = SMALL
     last: bool = False                        # it takes the phone off, which still hears how that went
+    often: bool = False                       # asked all the time, so only what goes wrong is in the log
 
 
 def _me(asked: Asked) -> dict:
@@ -176,7 +177,7 @@ class Once:
 # ---- telling the owner about a try at the door --------------------------------------------------------
 
 def _tell(title: str, text: str, tag: str, security: bool = True) -> None:
-    alerts.owner(title, text, security=security, tag=tag,
+    alerts.owner(title, text, security=security, tag=tag, only_at_the_mac=security,
                  packet=packets.make(text, origin="code", sender="the phone's door", source="the phone's door"))
 
 
@@ -372,6 +373,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _go(self) -> None:
         name = how = ""
         status = 0
+        self.often = False
         try:
             name, how, status, what = self._through()
             self._answer(status, what)
@@ -385,7 +387,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             how = f"went wrong ({type(e).__name__})"
             with contextlib.suppress(OSError):
                 self._answer(500, {"error": "that went wrong here"})
-        if name != "alive":
+        if name != "alive" and not (self.often and status == 200):
             said = f"{name or self.doing}: {how}"
             log(f"[phone] {said}") if status == 200 else self.server.say(said)
 
@@ -426,7 +428,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return "something else", "not here", 404, NOTHING
             self._now(*((time.monotonic() + BIG_S, "") if route.last else (None, phone.id)))
             devices.saw(phone)
-            self.doing = route.name
+            self.doing, self.often = route.name, route.often
             got = route.do(Asked(phone, self.path.partition("?")[2], body))
         status, what = got if isinstance(got, tuple) else (200, got)
         return route.name, str(status), status, what

@@ -38,7 +38,8 @@ import sys
 import time
 from datetime import date, datetime, timedelta
 
-from assistant import alerts, brain, config, flight_recorder, household, json_state, packets, private_logs
+from assistant import (
+    alert_outbox, alerts, brain, config, flight_recorder, household, json_state, packets, private_logs)
 from assistant.vlog import log
 
 FIRST_DAYS, LAST_DAYS = 3, 1
@@ -145,7 +146,7 @@ def _tell(kind: str, end: datetime | None, why: str = "") -> bool:
     title, text = words(kind, end, why)
     went = alerts.owner(title, text, tag=TAG, packet=packets.make(
         text, origin="code", sender="sign-in check", source="Claude Code's own status"))
-    return bool(went.get("mac") or went.get("email") or went.get("phone"))
+    return alerts.in_hand(went)
 
 
 def run(now: float | None = None, *, dry: bool = False, reader=read) -> str:
@@ -184,6 +185,7 @@ def run(now: float | None = None, *, dry: bool = False, reader=read) -> str:
     iso = end.isoformat()
     if st.get("end") != iso:
         if (st.get("end") or st.get("out_since")) and not dry:
+            alert_outbox.withdraw(TAG)        # a warning still on its way is about the old one
             flight_recorder.record(None, "signed in again", f"it now runs out {_when(end)}")
         st = {**st, "end": iso, "sent": [], "out_told": None, "out_since": None, "out_tried": None}
     sent = [s for s in st.get("sent") or [] if s in ("first", "last")]

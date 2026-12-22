@@ -485,10 +485,12 @@ class GoingOut(RemCase):
         self.assertEqual(self.status(rid), "sent")
 
     def test_personal_email_that_fails_is_told_on_the_mac(self):
+        """It's kept and tried again (test_phone_feed.py); one that can't even be kept didn't go out."""
         self.email_on()
         rid = self.add(who=["me"], scope="personal", text="Call the vet")["id"]
         self.mailed.return_value = False
-        self.tick(self.due(rid))
+        with mock.patch.object(alerts.alert_outbox, "put", return_value=None):
+            self.tick(self.due(rid))
         self.assertEqual(self.status(rid), "failed")
         alert = self.owner_alerts()[0]
         self.assertEqual(alert["title"], "A reminder didn't go out")

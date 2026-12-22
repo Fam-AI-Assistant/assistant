@@ -44,6 +44,7 @@ from assistant.vlog import log
 TITLE = "Morning recap"
 TAG = "morning-recap"
 LATE_S = 4 * 3600
+EMAIL_GOOD_S = 6 * 3600                       # an email of it that won't go is tried this long
 NIGHT_S = 18 * 3600                           # what counts as overnight when there's no last recap
 TICK_S = 60
 _AT = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
@@ -260,7 +261,7 @@ def send(now: float | None = None) -> dict:
     emailed = None
     try:
         if settings().get("email") and alerts.email_needed() and alerts.email_ready():
-            emailed = alerts.email_owner(f"{household.assistant_name()}: {TITLE}", said)
+            emailed = alerts.email_owner(f"{household.assistant_name()}: {TITLE}", said, good_for_s=EMAIL_GOOD_S)
     except Exception as e:
         emailed = False
         log(f"[morning] the recap's email didn't go ({type(e).__name__})")

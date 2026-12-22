@@ -24,6 +24,12 @@ followed by "the backup is working again" leaves one entry, not two.
 
 The story behind a message (packets.py) is kept with it and handed only to
 its own line's conversation, never shown.
+
+An alert to the owner is saved in several lines at once, and its copies carry
+one mark ("alert"). When the owner says they've seen it, at the Mac's keyboard
+or by a tap on their own phone, every copy is cleared. An alert about the
+phones themselves clears only at the keyboard, so a phone can't hide its own
+arrival.
 """
 from __future__ import annotations
 
@@ -89,16 +95,20 @@ def _one_line(text, most: int) -> str:
 
 
 def record(line: str | None, title: str, body: str, *, packet: dict | None = None, tag: str = "",
-           security: bool = False, bound: str | None = None, now: float | None = None) -> str | None:
+           security: bool = False, bound: str | None = None, now: float | None = None, alert: str = "",
+           only_at_the_mac: bool = False, reminder: str = "") -> str | None:
     """Saves one message to this line and gives back its id, or None if it
     couldn't be saved. Never raises: a message that can't be kept is no reason
     for whatever sent it to fail. `bound` (household.binding, taken earlier)
-    keeps it with the person it was meant for if the line changed hands since."""
+    keeps it with the person it was meant for if the line changed hands since.
+    `alert` is the mark an alert's copies share, `only_at_the_mac` means a
+    phone can't clear it, and `reminder` says which reminder it is, the way a
+    phone knows it (reminders.key)."""
     try:
         entry = {"id": secrets.token_hex(6), "at": 0.0, "title": _one_line(title, TITLE_MAX) or "Message",
                  "body": str(body or "").strip()[:BODY_MAX], "read": False}
-        if security:
-            entry["security"] = True
+        entry.update({k: v for k, v in (("security", bool(security)), ("alert", str(alert)), ("reminder", str(reminder)),
+                                        ("only_at_the_mac", bool(only_at_the_mac))) if v})
         if packet is not None:
             kept, why = packets.check(packet)
             if kept:
@@ -200,30 +210,63 @@ def waiting_for_owner(line: str = household.MAC) -> list[dict]:
     """Security alerts on this line the owner hasn't cleared yet, oldest first.
     Closing one on the screen doesn't take it off, and no conversation clears
     one, since anybody could be talking. The owner clears them at the Mac's
-    keyboard, in a Terminal window (python -m assistant.mac_use alerts). Like
-    every message, one goes after 30 days."""
+    keyboard, in a Terminal window (python -m assistant.mac_use alerts), or by
+    a tap on their own phone. Like every message, one goes after 30 days."""
     return [m for m in reversed(all_of(line)) if m.get("security") and not m.get("cleared")]
+
+
+def _clear(line: str, fits, bound: str | None = None, *, strict: bool = False, only_read: bool = False) -> list[dict]:
+    """Marks what fits read, and clears the security alerts among it unless
+    `only_read`. What it found, as it is now. A list that can't be read or
+    saved gives none, or raises if `strict`."""
+    try:
+        with _held(line, bound) as f:
+            items = json_state.load_list(f)
+            hit = [m for m in items if fits(m)]
+            for m in hit:
+                m["read"] = True
+                if m.get("security") and not m.get("cleared") and not only_read:
+                    m["cleared"] = time.strftime("%Y-%m-%d %H:%M")
+            if hit:
+                json_state.save_list(f, items)
+            return [_shown(m) for m in hit]
+    except OSError as e:
+        log(f"[messages] couldn't clear the owner's alerts ({type(e).__name__})")
+        if strict:
+            raise
+        return []
+
+
+def _clear_copies(marks: set[str], but: str, strict: bool = False) -> None:
+    for lid, ln in household.load().lines.items():
+        if marks and lid != but and (lid == household.MAC or ln.person and ln.person.tier == household.OWNER):
+            _clear(lid, lambda m: m.get("alert") in marks, strict=strict)
 
 
 def clear_for_owner(ids: list[str], line: str = household.MAC) -> list[str]:
     """Takes these security alerts off the owner-hasn't-seen list (and marks
-    them read). Only mac_use's keyboard command calls this. Gives back the ids
-    that changed; a list that can't be read or saved changes nothing."""
+    them read), and their copies on the owner's phone with them. Only mac_use's
+    keyboard command calls this. Gives back the ids that changed; a list that
+    can't be read or saved changes nothing."""
     wanted = {str(i) for i in ids}
-    changed = []
-    try:
-        with _held(line) as f:
-            items = json_state.load_list(f)
-            for m in items:
-                if m.get("id") in wanted and m.get("security") and not m.get("cleared"):
-                    m["cleared"], m["read"] = time.strftime("%Y-%m-%d %H:%M"), True
-                    changed.append(m["id"])
-            if changed:
-                json_state.save_list(f, items)
-    except OSError as e:
-        log(f"[messages] couldn't clear the owner's alerts ({type(e).__name__})")
-        return []
-    return changed
+    done = _clear(line, lambda m: m.get("id") in wanted and m.get("security") and not m.get("cleared"))
+    _clear_copies({m["alert"] for m in done if m.get("alert")}, line)
+    return [m["id"] for m in done]
+
+
+def seen_by_owner(line: str, ids: list[str], bound: str) -> list[str]:
+    """A tap on the owner's own phone: these are read there, and an alert among
+    them is cleared everywhere. Only phone_feed.py calls this, never a
+    conversation. Gives back the ones that still have to be cleared at the
+    Mac, because they're about the phones. OSError if a list can't be read or
+    saved: then the phone tries again, and doing it twice is the same as once."""
+    wanted = {str(i) for i in ids}            # by its own id: one that took its place since they haven't seen
+    owners = bound == household.binding(line) and household.tier(line) == household.OWNER
+    done = _clear(line, lambda m: m.get("id") in wanted and owners and not m.get("only_at_the_mac"), bound, strict=True)
+    rest = _clear(line, lambda m: m.get("id") in wanted and not (owners and not m.get("only_at_the_mac")), bound,
+                  strict=True, only_read=True)
+    _clear_copies({m["alert"] for m in done if m.get("alert")}, line, strict=True)
+    return [m["id"] for m in rest if owners and not m.get("cleared")]
 
 
 # ---- told at the line's next turn -----------------------------------------------------------------

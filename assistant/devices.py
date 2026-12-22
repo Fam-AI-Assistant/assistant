@@ -33,6 +33,10 @@ ordinary base64. Its id is the first 20 hex digits of those bytes' SHA-256.
 
 A file that can't be read lets nobody in, and isn't written over: see
 start_over().
+
+What a phone's app says about itself is kept beside that list, one small file
+each: the reminders it holds and will ring by itself, and when the app runs
+out. Nothing there lets anybody in either.
 """
 from __future__ import annotations
 
@@ -198,6 +202,7 @@ def remove(device: str) -> bool:
         gone = phones.pop(device, None)
         if gone:
             _write(phones)
+            _notes_path(device).unlink(missing_ok=True)
     return gone is not None
 
 
@@ -231,3 +236,51 @@ def saw(phone: Phone, now: float | None = None) -> None:
             phones = _read()
             if phone.id in phones:            # not taken off meanwhile
                 _write({**phones, phone.id: replace(phones[phone.id], seen=now)})
+
+
+def of(person: str) -> list[Phone]:
+    """This person's phones that would be let in right now. None if the list can't be used."""
+    try:
+        return [p for p in every() if p.person == person and standing(p.id)[1]]
+    except Damaged:
+        return []
+
+
+# ---- what a phone's app has said about itself ---------------------------------------------------------
+
+HOLDS_GOOD_S = 3 * 86400                      # one not heard from for longer may not have the app any more
+
+
+def _notes_path(device: str) -> Path:
+    if not _ID.fullmatch(device):
+        raise ValueError("that isn't a phone's id")
+    return folder() / "notes" / f"{device}.json"
+
+
+def notes(device: str) -> dict:
+    """{"holds": [reminder keys], "held_at", "ends": when the app runs out, or
+    0, "told": the "ends" the owner was warned of, "shown": [message ids]}."""
+    got = json_state.read(_notes_path(device), {})
+    return got if isinstance(got, dict) else {}
+
+
+def note(device: str, **now) -> None:
+    """Changes these. Not for one that was taken off meanwhile."""
+    with held():
+        if device in _read():
+            json_state.write(_notes_path(device), {**notes(device), **now})
+
+
+def number(value) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def holds(person: str, key: str, due: float, now: float) -> bool:
+    """One of this person's phones has said it holds this reminder, for that
+    time, and will still be able to ring it."""
+    for phone in of(person):
+        got = notes(phone.id)
+        ends, at = number(got.get("ends")), number(got.get("held_at"))
+        if key in (got.get("holds") or ()) and now - at <= HOLDS_GOOD_S and (not ends or ends > due):
+            return True
+    return False

@@ -46,8 +46,9 @@ above as well.
 
 - The weather, for the town you name (never your address).
 - The teams, news and stocks you pick, for the cards and the morning briefing.
-- Alerts by email, from your own mail account to yourself. Setup sends you a
-  test first, and they're on once you say it arrived.
+- Alerts by email, from your own mail account to yourself, each one tried again
+  until it goes. Setup sends you a test first, and they're on once you say it
+  arrived.
 - A morning recap: a few sentences at the time you pick, on the Mac if you
   opened the briefing there, by email if that's on, or both.
 - A premium voice from ElevenLabs, on your own account with them. What it says

@@ -255,7 +255,7 @@ class Window:
 
 
 def _tell(title: str, text: str, tag: str) -> None:
-    alerts.owner(title, text, security=True, tag=tag,
+    alerts.owner(title, text, security=True, tag=tag, only_at_the_mac=True,
                  packet=packets.make(text, origin="code", sender="phone pairing", source="pairing a phone"))
 
 
