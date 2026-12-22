@@ -47,6 +47,23 @@ class Words(unittest.TestCase):
             for s in said:
                 self.assertEqual(console.match(s), verb, s)
 
+    def test_the_orbs_panels(self):
+        for verb, said in {
+            "show:conversation": ("Show the conversation.", "open the chat", "bring up the conversation"),
+            "close:": ("Close that.", "hide this", "put that away", "take that down", "close the panel"),
+            "close:document": ("close the document",), "close:conversation": ("Hide the conversation.", "put away the chat"),
+            "bigger:": ("make that bigger", "make this larger"), "smaller:document": ("make the document smaller",),
+            "move:": ("move that to the other screen", "put this on the other screen"),
+            "back:": ("put that back", "put that back beside the orb"),
+        }.items():
+            for s in said:
+                self.assertEqual(console.match(s), f"panel:{verb}", s)
+                do, which = verb.split(":")
+                self.assertTrue(do in orb_controls.PANEL_DOES and which in ("", *orb_controls.PANELS))
+        for s in ("close the door", "make that bigger tomorrow", "show the document", "close", "put that on the list",
+                  "move that to friday", "take that down to the basement"):
+            self.assertIsNone(console.match(s), s)
+
     def test_a_name_and_manners_around_it(self):
         for s in ("Hey Juniper, go deep.", "Juniper go deep please", "okay, go deep now", "Please go deep, Juniper"):
             self.assertEqual(console.match(s, "Juniper"), "deep", s)
@@ -457,6 +474,49 @@ class AtTheMac(LineCase):
         self.assertTrue(await self.line.tell_finished())
         await self.settle()
         self.assertEqual(self.did, [])
+
+
+class PanelsAtTheMac(LineCase):
+    """Said out loud about one of the orb's panels."""
+
+    def there(self, may=True, told=True):
+        p = mock.patch.object(orb_controls, "may_tell", return_value=may), \
+            mock.patch.object(orb_controls, "tell_panel", return_value=told)
+        for one in p:
+            one.start()
+            self.addCleanup(one.stop)
+        return orb_controls.tell_panel
+
+    async def test_its_done_without_a_word_and_without_the_model(self):
+        tell = self.there()
+        await self.line.heard("Close that.")
+        await self.settle()
+        tell.assert_called_once_with("close", "")
+        self.assertEqual((self.line.desk.asked, self.mouth.said), ([], []))
+
+    async def test_with_no_panel_its_for_the_conversation(self):
+        tell = self.there(may=False)
+        await self.line.heard("Close that.")
+        await self.settle()
+        tell.assert_not_called()
+        self.assertEqual(self.line.desk.asked, ["Close that."])
+
+    async def test_an_answer_being_made_goes_on(self):
+        self.there()
+        self.line.desk.hang = asyncio.Event()
+        await self.line.heard("tell me a story")
+        await asyncio.sleep(0.05)
+        await self.line.heard("make that bigger")
+        self.assertFalse(self.line.task.done())
+        self.assertEqual(self.line.desk.brain.interrupted, 0)
+        self.line.desk.hang.set()
+        await self.settle()
+
+    async def test_one_that_couldnt_be_passed_on_is_said(self):
+        self.there(told=False)
+        await self.line.heard("make that bigger")
+        await self.settle()
+        self.assertEqual(self.mouth.said, [("aside", console.SORRY)])
 
 
 class TheMeters(unittest.TestCase):

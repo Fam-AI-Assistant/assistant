@@ -88,12 +88,11 @@ MENU = {
                  "back.", "Nothing more.", "on",
                  "Jobs run unattended and use your plan's limits, anyone at the Mac can start one, and what a job "
                  "brings back from the web is treated as outside text."),
-    "documents": Item("documents on screen", "Makes documents for the Mac's screen and keeps them. Nothing "
-                      "draws them on the screen yet, so for now it reads them out when asked.", "Nothing more.", "on",
+    "documents": Item("documents on screen", "Makes documents, puts them up beside the orb and keeps "
+                      "them.", "Nothing more.", "on",
                       "Whatever goes up is visible to whoever's in the room."),
-    "briefing": Item("the morning briefing", "Puts together a morning briefing when asked: headlines, the "
-                     "markets, your teams and reminders. Nothing draws it on the screen yet, so for now it reads it "
-                     "out.", "Nothing more.", "on",
+    "briefing": Item("the morning briefing", "Puts together a morning briefing and shows it beside the orb when "
+                     "asked: the weather, headlines, the markets, your teams and reminders.", "Nothing more.", "on",
                      "It shows your day on the shared screen."),
     "upkeep": Item("the self-check by voice", "Says whether it's working and which services and keys are set up.",
                    "Nothing more.", "on", "It shows which services and keys are set up, nothing secret."),

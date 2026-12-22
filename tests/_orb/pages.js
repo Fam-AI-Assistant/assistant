@@ -48,6 +48,7 @@ const fs = {
     if (fs.full) throw Object.assign(new Error("full"), { code: "ENOSPC" });
     files.set(f, text);
   },
+  unlinkSync(f) { if (!files.delete(f)) missing(); },
   renameSync(a, b) { files.set(b, files.get(a) ?? missing()); files.delete(a); },
   appendFileSync: (f, text) => { files.set(f, (files.get(f) || "") + text); },
   readdirSync: (d) => {
@@ -85,6 +86,10 @@ let theWindow = null;                         // the orb's
 const theCards = [];                          // each window made for the alerts
 const theInstalls = [];                       // and for the install
 const theSetups = [];                         // and for setup
+const thePanels = [];                         // and for a panel
+const screens = [{ id: 1, workArea: area }];  // a test may add another
+const copied = [];                            // what was put on the clipboard
+const edits = [];                             // the usual keys, as the page got them
 const appMenus = [];                          // each menu put on the menu bar, null for none
 const spawned = [];                           // every program it started: what, its words, how
 class BrowserWindow {
@@ -94,7 +99,9 @@ class BrowserWindow {
     this.focused = false;
     Object.assign(this, hears(), { how, bounds: { x: how.x, y: how.y, width: how.width, height: how.height } });
     this.webContents = { ...hears(), forcefullyCrashRenderer: () => this.webContents.say("render-process-gone", {}, { reason: "killed" }),
+      ...Object.fromEntries(["copy", "paste", "cut", "selectAll", "undo", "redo"].map((k) => [k, () => { edits.push(k); }])),
       send: (what, now) => {
+        if (what === "panel") this.shows = now;
         if (this === theWindow) { told.push(now); page.say(what, {}, now); } else this.page.say(what, {}, now);
       } };
   }
@@ -105,15 +112,17 @@ class BrowserWindow {
     if (url.endsWith("/alert.html")) { theCards.push(this); openCards(this, url); }
     if (url.endsWith("/installer.html")) { theInstalls.push(this); openInstall(this, url); }
     if (url.endsWith("/setup.html")) { if (!theSetups.includes(this)) theSetups.push(this); openSetupPage(this, url); this.say("ready-to-show"); }
+    if (url.endsWith("/panel.html")) { thePanels.push(this); openPanelPage(this, url); }
     this.webContents.say("did-finish-load");
     return { catch() {} };
   }
   isVisible() { return this.shown; }
   destroy() { if (!this.gone) { this.gone = true; this.say("closed"); } }
   close() { this.destroy(); }
-  show() { this.shown = this.focused = true; }
-  isFocused() { return this.focused; }
-  setAlwaysOnTop() {}
+  show() { this.shown = this.focused = true; this.say("focus"); }
+  moveTop() { this.tops = (this.tops || 0) + 1; }
+  isFocused() { return this.focused && this.how.type !== "panel"; }      // macOS never says one of those is
+  setAlwaysOnTop(on) { this.over = on; }
   setVisibleOnAllWorkspaces() {}
   setContentProtection() {}
   showInactive() { this.shown = true; }
@@ -125,7 +134,12 @@ const electron = {
   Menu: { setApplicationMenu: (menu) => { appMenus.push(menu && menu.items); },
     buildFromTemplate: (items) => ({ items, popup: () => menus.push(items) }) },
   protocol: { registerSchemesAsPrivileged() {} },
-  screen: { ...hears(), getPrimaryDisplay: () => ({ workArea: area }), getDisplayNearestPoint: () => ({ workArea: area }),
+  clipboard: { writeText: (t) => { copied.push(t); } },
+  screen: { ...hears(), getPrimaryDisplay: () => screens[0], getAllDisplays: () => screens,
+    getDisplayNearestPoint: ({ x, y }) => screens.map((s) => {
+      const a = s.workArea;
+      return [Math.hypot(x - Math.min(Math.max(x, a.x), a.x + a.width), y - Math.min(Math.max(y, a.y), a.y + a.height)), s];
+    }).sort((m, n) => m[0] - n[0])[0][1],
     getCursorScreenPoint: () => ({ ...pointer }) },
   session: { defaultSession: { ...hears(), protocol: { handle() {} }, webRequest: { onBeforeRequest() {} },
     setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {} } },
@@ -172,6 +186,15 @@ function point(what, x, y, more = {}) {
     clientX: x, clientY: y, screenX: pointer.x, screenY: pointer.y, preventDefault() {}, ...more });
 }
 
+// As in Electron, the way in between runs before there's any page to find things in.
+function notYet(page) {
+  const early = {};
+  for (const find of ["getElementById", "querySelector", "querySelectorAll"]) {
+    if (page[find]) early[find] = (...how) => { if (!page.made) return find === "querySelectorAll" ? [] : null; return page[find](...how); };
+  }
+  return new Proxy(page, { get: (p, what) => early[what] || p[what] });
+}
+
 // The alerts' page: the real way in between, and the real page.
 const HIGH = 100;                             // each card is this high
 function openCards(which, url) {
@@ -187,9 +210,10 @@ function openCards(which, url) {
   }, getElementById: () => list, querySelectorAll: () => list.children.filter((c) => "alert" in c.dataset) };
   const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
   Object.assign(which, { page: inside, list, inside: its_window });
-  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+  run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
     require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
       ipcRenderer: { on: inside.on, send } }) });
+  its_document.made = true;
   run(SOURCES["alert.js"], { document: its_document, assistant: its.assistant });
 }
 const cardsNow = () => theCards.filter((c) => !c.gone).at(-1) || null;
@@ -205,9 +229,10 @@ function openInstall(which, url) {
   const its_document = { createElement: element, getElementById: (id) => bits[id] };
   const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
   Object.assign(which, { page: inside, bits, inside: its_window });
-  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+  run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
     require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
       ipcRenderer: { on: inside.on, send } }) });
+  its_document.made = true;
   run(SOURCES["installer.js"], { document: its_document, assistant: its.assistant });
 }
 const installNow = () => theInstalls.filter((c) => !c.gone).at(-1) || null;
@@ -229,9 +254,10 @@ function openSetupPage(which, url) {
     getElementById: (id) => bits[id] || all().find((e) => e.id === id) || null };
   const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
   Object.assign(which, { page: inside, bits, inside: its_window, root: its_document.documentElement });
-  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+  run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
     require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
       ipcRenderer: { on: inside.on, send } }) });
+  its_document.made = true;
   run(SOURCES["setup.js"], { document: its_document, assistant: its.assistant });
 }
 const setupNow = () => theSetups.filter((c) => !c.gone).at(-1) || null;
@@ -246,6 +272,65 @@ function clickSetup(text, more = {}) {
   inside.say("click", { isTrusted: true, target, ...more });
 }
 const heard = () => behind().said.join("").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+
+// A panel's page, the same way. Its date is the made-up Mac's.
+class Today extends Date { constructor(...when) { super(...(when.length ? when : [clock.now])); } }
+function openPanelPage(which, url) {
+  const inside = hears();
+  const bits = Object.fromEntries(["title", "what", "doing", "about", "quote", "drop", "field", "send", "top", "grip", "copy", "close"]
+    .map((id) => [id, element()]));
+  Object.assign(bits.field, { value: "", readOnly: false });
+  Object.assign(bits.what, { scrollTop: 0, clientHeight: 100 });
+  Object.defineProperty(bits.what, "scrollHeight", { get: () => 50 * bits.what.children.length });
+  Object.defineProperty(bits.what, "innerText", { get: () => bits.what.all().map((e) => e.textContent).filter(Boolean).join("\n") });
+  bits.top.dataset.hold = "move";
+  bits.grip.dataset.hold = "size";
+  for (const b of ["send", "copy", "close"]) bits[b].dataset.do = b;
+  const its = {};
+  const its_window = element();
+  const root = Object.assign(element(), { style: {} });
+  const its_document = { createElement: element, documentElement: root, getElementById: (id) => bits[id] };
+  const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
+  Object.assign(which, { page: inside, bits, inside: its_window, root, picked: "" });
+  run(SOURCES["preload.js"], { window: its_window, document: notYet(its_document), location: { pathname: url.slice("orb://app".length) },
+    getSelection: () => which.picked,
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
+      ipcRenderer: { on: inside.on, send } }) });
+  its_document.made = true;
+  run(`${SOURCES["cards.js"]}\n${SOURCES["panel.js"]}`, { document: its_document, assistant: its.assistant, Date: Today });
+}
+const panel = (which) => thePanels.find((p) => !p.gone && p.shows && p.shows.which === which) || null;
+const use = (p) => {                          // the pointer over it, and pressed
+  const b = p.getBounds();
+  Object.assign(pointer, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+  p.webContents.say("before-mouse-event", {}, { type: "mouseDown" });
+};
+const clickPanel = (p, target, more = {}) => {
+  target.say("click", {});                    // what the page itself does about it comes first
+  p.inside.say("click", { isTrusted: true, target, ...more });
+};
+const type = (p, text, over = false) => {     // `over`: with everything in the box picked first
+  const { field } = p.bits;
+  Object.assign(field, { selectionStart: over ? 0 : field.value.length, selectionEnd: field.value.length });
+  p.inside.say("beforeinput", { isTrusted: true, target: field });
+  field.value = text;
+  p.inside.say("input", { isTrusted: true, target: field });
+};
+const key = (p, k, more = {}) => {
+  p.webContents.say("before-input-event", { preventDefault() {} }, { type: "keyDown", key: k });
+  p.inside.say("keydown", { isTrusted: true, key: k, target: p.bits.field, preventDefault() {}, ...more });
+};
+const typedFiles = () => [...files.keys()].filter((f) => f.startsWith(`${HOME}/state/typed/`));
+function drag(p, target, dx, dy) {            // takes hold of it, moves it, lets go
+  const at = (what, buttons) => p.inside.say(what, { isTrusted: true, target, pointerId: 3, button: 0, buttons });
+  const b = p.getBounds();
+  Object.assign(pointer, target === p.bits.grip ? { x: b.x + b.width - 2, y: b.y + b.height - 2 } : { x: b.x + 20, y: b.y + 10 });
+  at("pointerdown", 1);
+  pointer.x += dx;
+  pointer.y += dy;
+  at("pointermove", 1);
+  at("pointerup", 0);
+}
 
 // A click on the button in the alerts' window with that text.
 function clickCard(text, more = {}) {

@@ -1,0 +1,32 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Project Maintainers
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<!-- A panel beside the orb: the document that's up, or the conversation. It's
+     moved by its top and sized by its corner. What's typed at the bottom goes
+     to the assistant. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Assistant</title>
+<link rel="stylesheet" href="panel.css">
+<script src="cards.js" defer></script>
+<script src="panel.js" defer></script>
+</head>
+<body>
+<header data-hold="move">
+<h1 id="title"></h1>
+<button type="button" data-do="copy">Copy</button>
+<button type="button" data-do="close">Close</button>
+</header>
+<main id="what" tabindex="-1"></main>
+<p id="doing" role="status" hidden></p>
+<div id="about" hidden><span id="quote"></span><button id="drop" type="button">Never mind</button></div>
+<footer>
+<textarea id="field" rows="1" maxlength="4000" aria-label="Reply"></textarea>
+<button id="send" type="button" data-do="send">Send</button>
+</footer>
+<div id="grip" data-hold="size" aria-hidden="true"></div>
+</body>
+</html>

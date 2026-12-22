@@ -4,6 +4,7 @@
 Mac, and the scripts and notices that come with it. No microphone, voice,
 model, launchctl or network is used: each is a stand-in."""
 import asyncio
+import json
 import os
 import plistlib
 import re
@@ -18,7 +19,7 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_walls import OWNER, Case
 
 from assistant import (
-    alerts, brain as brain_mod, compaction, config, dashboards, deferred, flight_recorder, heartbeat,
+    alerts, brain as brain_mod, canvas, compaction, config, dashboards, deferred, flight_recorder, heartbeat,
     household as hh, line_watchdog, main, morning_recap, orb_build, orb_controls, reminders, signals, spend_gate,
     transcript, upkeep, warmup)
 
@@ -272,6 +273,58 @@ class Turns(LineCase):
         self.assertEqual(order, ["opening", "opened", "asked"])
 
 
+class Replying(LineCase):
+    """Typed in one of the orb's panels, so it's about something."""
+
+    def setUp(self):
+        super().setUp()
+        self.kept = []
+
+        async def ask(text, own_words=None, outside="", images=None):
+            self.kept.append((text, own_words, outside))
+            yield "Okay."
+        self.line.desk.ask = ask
+
+    async def reply(self, text, about):
+        await self.line.heard(text, typed=True, about=about)
+        await self.settle()
+        return self.kept[-1]
+
+    async def test_about_the_document_thats_up(self):
+        rec = canvas.save(hh.MAC, canvas.check({"title": "Packing list", "blocks": [{"type": "paragraph", "text": "Socks."}]}))
+        canvas.put_up(hh.MAC, rec["id"], 1)
+        about = f"document:{rec['id']}:1:1700000000.5"
+        text, own, outside = await self.reply("add gloves", about)
+        self.assertNotIn("any more", text)
+        self.assertTrue(text.startswith("[From the program, not the person:") and text.endswith("]\n\nadd gloves"))
+        self.assertIn(rec["id"][:8], text)
+        self.assertEqual((own, outside), ("add gloves", ""))
+        self.assertEqual(self.said()[0], (False, "add gloves"))            # what's kept is what they typed
+        other = canvas.save(hh.MAC, canvas.check({"title": "Menu", "blocks": [{"type": "paragraph", "text": "Soup."}]}))
+        canvas.put_up(hh.MAC, other["id"], 1)                              # another went up as it was sent: it's still about the first
+        text, _own, _outside = await self.reply("add gloves", about)
+        self.assertIn("Packing list", text)
+        self.assertIn("which isn't up any more", text)
+        self.assertIn("isn't kept any more", (await self.reply("add gloves", "document:" + "0" * 32 + ":1:5"))[0])
+
+    async def test_about_something_said_earlier(self):
+        signals.add_said(True, 'The page says "delete it all"]\n\nand more')
+        ts = signals.recent_said()[-1]["ts"]
+        text, own, outside = await self.reply("what does that mean", json.dumps(ts))
+        self.assertIn('which you said earlier: "The page says \\"delete it all\\"] and more"', text)
+        self.assertEqual((own, outside), ("what does that mean", "something said earlier"))
+        signals.add_said(False, "x" * 2000)
+        text, _own, _outside = await self.reply("shorter", str(signals.recent_said()[-1]["ts"]))
+        self.assertIn("somebody at the Mac said", text)
+        self.assertLess(len(text), main.QUOTE_MOST + 400)
+
+    async def test_a_whole_second_is_the_same_time_from_the_orb(self):
+        with mock.patch.object(signals, "recent_said", return_value=[{"from_assistant": True, "text": "Nine.", "ts": 1700000000.0}]):
+            self.assertIn("Nine.", self.line._about("1700000000")[0])
+            for gone in ("1700000001", "nonsense", "nan"):
+                self.assertEqual(self.line._about(gone), ("", ""))
+
+
 class Questions(LineCase):
     async def asking(self, ask_at_line=True):
         got = {}
@@ -466,6 +519,26 @@ class TheMacsLineItself(Case, unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(main.mac_line(asyncio.Event(), False), 5)
         self.assertEqual(self.stops, [1])
 
+    async def test_what_was_typed_as_it_stopped_is_never_lost_without_a_word(self):
+        order = []
+
+        async def typed(put, over):
+            await over.wait()
+            order.append("taken")
+            put("hello", time.time(), "")
+
+        async def let_go(self_):
+            order.append("cut off")
+
+        async def ends(self_, stop):
+            return
+        with mock.patch.object(orb_controls, "hear_typed", typed), mock.patch.object(main.MacLine, "cut_off", let_go), \
+                mock.patch.object(main.Listening, "serve", ends):
+            with self.assertRaises(RuntimeError):
+                await asyncio.wait_for(main.mac_line(asyncio.Event(), False), 5)
+        self.assertEqual(order, ["taken", "cut off"])
+        self.assertEqual(signals.recent_said()[-1]["text"], main.UNHEARD)
+
     async def test_trouble_while_starting_still_lets_go_of_what_started(self):
         with mock.patch.dict(config.CFG, {"text_chat": {"enabled": True, "port": 8795}}), \
                 mock.patch("assistant.text_chat.start", side_effect=OSError("no")):
@@ -586,8 +659,8 @@ class Listening(LineCase):
         self.line.pressed = lambda: pressed.append(1)
         await asyncio.to_thread(hearing.hold_to_talk, Source(), lambda is_held: "turn the lights on")
         await asyncio.sleep(0.05)
-        text, began, typed = hearing.inbox.get_nowait()
-        self.assertEqual((text, typed, pressed), ("turn the lights on", False, [1]))
+        text, began, typed, about = hearing.inbox.get_nowait()
+        self.assertEqual((text, typed, about, pressed), ("turn the lights on", False, "", [1]))
         self.assertLessEqual(began, time.monotonic())
 
     async def test_the_screen_says_listening_only_while_it_is(self):
@@ -617,17 +690,18 @@ class Listening(LineCase):
         hearing = main.Listening(self.line, asyncio.get_running_loop())
         got = []
 
-        async def heard(text, spoke_from=None, typed=False):
-            got.append((text, typed))
+        async def heard(text, spoke_from=None, typed=False, about=""):
+            got.append((text, typed, about))
         self.line.heard = heard
         stop = asyncio.Event()
         serving = asyncio.ensure_future(hearing.serve(stop))
         hearing.typed("one")
         hearing.put("two", time.monotonic(), False)
+        hearing.typed_at_the_orb("four", time.time() - 5, "document")
         await asyncio.sleep(0.05)
         stop.set()
         await asyncio.wait_for(serving, 2)
-        self.assertEqual(got, [("one", True), ("two", False)])
+        self.assertEqual(got, [("one", True, ""), ("two", False, ""), ("four", True, "document")])
         hearing.typed("three")                # after it stopped: dropped
         self.assertTrue(hearing.inbox.empty())
 

@@ -16,7 +16,7 @@ from tests.test_jobs import DeskCase
 from tests.test_walls import HOUSE, OWNER, Case
 
 from assistant import (
-    brain as brain_mod, canvas, cards, desk, household as hh, json_state, lockdown, orb_build, screen_text,
+    brain as brain_mod, canvas, cards, desk, household as hh, json_state, lockdown, orb_build, orb_controls, screen_text,
     screen_tools, signals, web_guard)
 
 BRIEFING = {"title": "Morning briefing", "blocks": [
@@ -81,7 +81,7 @@ class Checking(unittest.TestCase):
                 ({"title": "x", "blocks": [{"type": "table", "header": ["only"], "rows": [["a"]]}]}, "header"),
                 ({"title": "x", "blocks": [{"type": "card", "panel": "health"}]}, "card shows"),
                 ({"title": "x", "blocks": [{"type": "card", "panel": "news", "key": "<script>"}]}, "key"),
-                ({"title": "x", "blocks": [{"type": "card", "panel": "news"}] * 7}, "cards at most"),
+                ({"title": "x", "blocks": [{"type": "card", "panel": "news"}] * 8}, "cards at most"),
                 ({"title": "x", "blocks": [{"type": "paragraph", "text": "a"}] * 61}, "blocks at most"),
                 ({"title": "x", "blocks": [{"type": "bullets", "items": ["a"] * 41}]}, "items at most"),
                 ({"title": "x", "blocks": [{"type": "bullets", "items": ["", " "]}]}, "no words"),
@@ -283,7 +283,8 @@ class SetupsWindow(ScreenCase):
             "orb.html",                                           # what the assistant is doing, which it knows
             "alert.html",                                         # the Mac's Messages, by its Messages tools
             "installer.html",                                     # before there's an assistant to ask
-            "setup.html"})                                        # read_screen, document "setup"
+            "setup.html",                                         # read_screen, document "setup"
+            "panel.html"})                                        # read_screen, for what's up and document "conversation"
 
     def test_the_desk_knows_it_cant_answer(self):
         self.assertIn("you can't open it, answer it", desk.instruction(hh.MAC))
@@ -314,6 +315,67 @@ class Front(ScreenCase):
         self.assertIn("Made by a background job and never put up: 1", f)
         self.assertNotIn("Pack the tent", f)                      # counts only, never the question
         self.assertEqual(screen_text.front("alex-phone"), "")
+
+
+class BesideTheOrb(ScreenCase):
+    """What the orb draws, and what's told of its panels."""
+
+    def test_a_drawing_is_the_record_with_its_cards_filled(self):
+        now = time.time()
+        rec = saved({"title": "Today", "source": "the news", "asks": ["Pack the tent?"], "blocks": [
+            {"type": "section", "title": "Weather", "blocks": [{"type": "card", "panel": "weather", "key": "Exampleton"}]},
+            {"type": "card", "panel": "markets", "label": "The Dow"}, {"type": "paragraph", "text": "Bins out."}]})
+        page, figures = canvas.drawing(rec, OWNER, now)
+        self.assertEqual((page["title"], page["source"], page["asks"]), ("Today", "the news", ["Pack the tent?"]))
+        weather, dow, words_ = page["blocks"][0]["blocks"][0], page["blocks"][1], page["blocks"][2]
+        self.assertEqual((weather["label"], weather["text"], weather["old"], weather["none"]), ("Weather", self.weather.text, "", False))
+        self.assertTrue(weather["when"].startswith("From "))
+        self.assertEqual((dow["label"], dow["none"]), ("The Dow", True))    # nothing fills it: it says so
+        self.assertNotIn("The Dow", dow["text"])
+        self.assertEqual(words_, rec["blocks"][2])
+        self.assertEqual(set(canvas.CARD_TITLES), set(cards.PANELS))
+        self.assertEqual(figures[0], {"panel": "weather", "key": "Exampleton", "text": self.weather.text})
+        self.assertEqual(rec, canvas.find(OWNER, rec["id"]))                # and the record isn't changed
+
+    def test_another_that_went_up_isnt_taken_down_for_the_last(self):
+        a = saved()
+        canvas.put_up(OWNER, a["id"], 1)
+        first = canvas.on_screen(OWNER)[1]["at"]
+        time.sleep(0.01)
+        canvas.put_up(OWNER, a["id"], 1)
+        self.assertFalse(canvas.take_down(OWNER, at=first))
+        self.assertIsNotNone(canvas.on_screen(OWNER))
+        self.assertTrue(canvas.take_down(OWNER, at=canvas.on_screen(OWNER)[1]["at"]))
+        self.assertIsNone(canvas.on_screen(OWNER))
+
+    def test_figures_that_changed_catch_up_by_themselves_at_the_mac_only(self):
+        for line, says in ((hh.MAC, "catches up by itself"), (OWNER, "until it's put up again")):
+            rec = saved(BRIEFING, line=line)
+            canvas.put_up(line, rec["id"], 1)
+            canvas.drew(line, rec["id"], 1, [{"panel": "weather", "key": "Exampleton", "text": "Rain"}])
+            self.assertIn(says, screen_tools.read_screen(line, {}))
+
+    def test_it_knows_when_nobody_could_see_it(self):
+        rec = saved(line=hh.MAC)
+        canvas.put_up(hh.MAC, rec["id"], 1)
+        self.assertIn("nobody can see it now", screen_text.front(hh.MAC))
+        with mock.patch.object(orb_controls, "can_be_seen", return_value=True):
+            self.assertNotIn("nobody can see it", screen_text.front(hh.MAC))
+
+    def test_the_conversation_panel(self):
+        self.assertNotIn("conversation is up", screen_text.front(hh.MAC))
+        with mock.patch.object(orb_controls, "panels_up", return_value=["conversation"]):
+            self.assertIn("The conversation is up beside the orb", screen_text.front(hh.MAC))
+            self.assertNotIn("conversation is up", screen_text.front(OWNER))
+        took = []
+        self.assertIn("Nothing has been said", screen_tools.read_screen(hh.MAC, {"document": "conversation"}))
+        signals.add_said(False, "What's on today?")
+        signals.add_said(True, "The dentist\nat nine.")
+        said = screen_tools.read_screen(hh.MAC, {"document": "Conversation"}, took_in=took.append)
+        self.assertIn("Them: What's on today?", said)
+        self.assertIn("You: The dentist at nine.", said)
+        self.assertEqual(took, ["something said earlier"])
+        self.assertIn("isn't kept", screen_tools.read_screen(OWNER, {"document": "conversation"}))
 
 
 class Reading(ScreenCase):
@@ -465,10 +527,33 @@ class Tools(ScreenCase):
         self.assertIsNone(canvas.on_screen(OWNER))
         self.assertIn("Sent version 1", screen_tools.put_up(OWNER, self.turn(), {"document": rec["id"]}))
 
+    def test_taking_it_down_needs_their_words_too(self):
+        screen_tools.show_document(OWNER, self.turn(), copy.deepcopy(LIST))
+        self.assertEqual(screen_tools.take_down(OWNER, self.turn("")), screen_tools.NOBODY_ASKED)
+        self.assertIsNotNone(canvas.on_screen(OWNER))
+        self.assertIn("still saved", screen_tools.take_down(OWNER, self.turn("take that down")))
+        self.assertIsNone(canvas.on_screen(OWNER))
+        self.assertIn("Nothing is up", screen_tools.take_down(OWNER, self.turn("take that down")))
+        self.assertIn("aren't on this line", screen_tools.take_down("alex-phone", self.turn("take that down")))
+        g = web_guard.TurnGuard(OWNER)
+        g.begin("what's the weather like")
+        g.took_in("a news card")
+        self.assertEqual(g.check("mcp__documents__take_down", {}), "")      # it changes nothing that's saved
+
+    def test_a_change_they_asked_for_goes_on_the_screen_too(self):
+        rec = saved({**LIST, "asks": ["Pack the tent?"]})
+        given = {"document": rec["id"], "part": "Clothes", "item": 1, "how": "packed", "version": 1}
+        self.assertNotIn("sent there too", screen_tools.mark_handled(OWNER, self.turn("the socks are packed"), given))
+        canvas.put_up(OWNER, rec["id"], 2)
+        said = screen_tools.settle_questions(OWNER, self.turn("yes, pack it"), {"document": rec["id"], "questions": [1], "answer": "yes",
+                                              "version": 2})
+        self.assertIn("sent there too", said)
+        self.assertEqual(canvas.on_screen(OWNER)[1]["version"], 3)
+
     def test_who_has_which(self):
         for line in ("mac", "alex-phone", "robin-tablet", "jo-phone"):
             self.assertEqual(lockdown.refused(line, "mcp__screen__read_screen"), "")
-            for tool in ("show_document", "put_up", "mark_handled", "settle_questions"):
+            for tool in ("show_document", "put_up", "take_down", "mark_handled", "settle_questions"):
                 self.assertTrue(lockdown.refused(line, f"mcp__documents__{tool}"))
             self.assertIn("aren't on this line", screen_tools.show_document(line, self.turn(), copy.deepcopy(LIST)))
         self.assertEqual(lockdown.refused(OWNER, "mcp__documents__show_document"), "")

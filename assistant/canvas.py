@@ -36,6 +36,9 @@ Beside the records, per line:
                figures each card showed (the screen tells this, when it has
                a way to: the phone connection and the Mac's own windows do)
 
+At the Mac the orb draws it, from `drawing`: the same record laid out for its
+page, with the cards already filled, so the page fetches and decides nothing.
+
 The Mac's own windows that aren't documents keep their saved record
 elsewhere: the alert panel and a reminder on the Mac are the Mac line's
 Messages (messages.py), read with its Messages tools, and what setup's window
@@ -66,7 +69,7 @@ CAPS = {"title": 120, "source": 160, "heading": 120, "paragraph": 1200, "item": 
 LIST_TYPES = ("bullets", "numbered", "steps", "checklist")
 BLOCK_TYPES = ("heading", "paragraph", *LIST_TYPES, "table", "card")
 SECTION = "section"
-ITEMS_MOST, BLOCKS_MOST, SECTIONS_MOST, CARDS_MOST = 40, 60, 12, 6
+ITEMS_MOST, BLOCKS_MOST, SECTIONS_MOST, CARDS_MOST = 40, 60, 12, 7
 TABLE_COLS, TABLE_ROWS = (2, 5), 12
 CHARS_MOST = 24000
 ID = re.compile(r"[0-9a-f]{32}")
@@ -402,10 +405,15 @@ def put_up(line: str | None, doc_id: str, version: int, bound: str | None = None
                                             "sent": sent})
 
 
-def take_down(line: str | None, bound: str | None = None) -> None:
+def take_down(line: str | None, bound: str | None = None, at: float | None = None) -> bool:
+    """Nothing is up on the line's screen now. With `at`, only if what's up is
+    still what was sent then: another may have gone up since. Whether it did."""
     with _held(line, bound) as here:
         got = _up(here)
+        if at is not None and (got.get("up") or {}).get("at") != at:
+            return False
         json_state.write(here / "up.json", {"up": None, "sent": got.get("sent") or {}})
+        return True
 
 
 def on_screen(line: str | None, bound: str | None = None) -> tuple[dict, dict] | None:
@@ -454,6 +462,35 @@ def drawn(line: str | None, doc_id: str, bound: str | None = None) -> dict | Non
         return None
     rec = got.get(str(doc_id or "")) if isinstance(got, dict) else None
     return rec if isinstance(rec, dict) else None
+
+
+CARD_TITLES = {"weather": "Weather", "scores": "Scores", "news": "Headlines", "markets": "Markets"}    # with no label of its own
+
+
+def _laid(b: dict, fill, now: float, filled: list[dict]) -> dict:
+    if b.get("type") == SECTION:
+        return {**b, "blocks": [_laid(x, fill, now, filled) for x in b.get("blocks") or [] if isinstance(x, dict)]}
+    if b.get("type") != "card":
+        return b
+    got, panel, key = fill(b), str(b.get("panel") or ""), str(b.get("key") or "")
+    filled.append({"panel": panel, "key": key, "text": got["text"]})
+    label = str(b.get("label") or "") or CARD_TITLES.get(panel, panel)
+    text = got["text"]
+    if got.get("unavailable") and text.startswith(f"{b.get('label') or cards.PANELS.get(panel)}: "):
+        text = text.partition(": ")[2]        # the label is over it already
+        text = text[:1].upper() + text[1:]
+    return {"type": "card", "panel": panel, "key": key, "label": label, "text": text,
+            "when": f"From {clock(got['as_of'], now)}" if got.get("as_of") else "",
+            "old": str(got.get("stale_note") or "") if got.get("stale") else "", "none": bool(got.get("unavailable"))}
+
+
+def drawing(rec: dict, line: str | None, now: float | None = None) -> tuple[dict, list[dict]]:
+    """(what the orb's page draws, the cards' figures in it, as `drew` keeps them)."""
+    now = time.time() if now is None else now
+    filled: list[dict] = []
+    blocks = [_laid(b, lambda c: cards.fill(c, line, now), now, filled) for b in rec["blocks"]]
+    return {"title": rec["title"], "source": rec.get("source") or "", "when": f"Updated {clock(float(rec['saved']), now)}",
+            "blocks": blocks, "asks": [str(a.get("q") or "") for a in open_asks(rec)]}, filled
 
 
 # ---- questions a document waits on ----------------------------------------------------------------

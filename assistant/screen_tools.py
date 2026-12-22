@@ -5,8 +5,8 @@
   screen     read_screen and list_documents. Every line has them, for its own
              screen only: the model never names a line, so another line's
              documents are never found.
-  documents  show_document, put_up, mark_handled and settle_questions, on a
-             line with documents switched on. Each needs the person's own
+  documents  show_document, put_up, take_down, mark_handled and
+             settle_questions, on a line with documents switched on. Each needs the person's own
              words in this turn, taken from the conversation by the program;
              after outside text they also need words asking for something on
              the screen (web_guard.py, the "screen" kind).
@@ -42,7 +42,7 @@ _BLOCKS = {
         "What it says, in order. Each block is one of: {type: heading, text}; {type: paragraph, text}; {type: "
         "bullets|steps, items: [text]}; {type: numbered, items: [{name, text}]}; {type: checklist, items: [{text, "
         "done}]}; {type: table, header: [2 to 5 names], rows: [[cells]]}; {type: card, panel: weather|scores|news|"
-        "markets, key: which team, topic or ticker, label}; {type: section, title, blocks: [any of those]}. Plain "
+        "markets, key: which team, topic or ticker (week for the weather's days ahead), label}; {type: section, title, blocks: [any of those]}. Plain "
         "words only: no links, file paths or formatting."),
     "items": {"type": "object"}}
 
@@ -70,6 +70,11 @@ def read_screen(line: str | None, given: dict, took_in=None) -> str:
         return "This line has no screen."
     if str(given.get("document") or "").strip().lower() == "setup":
         return screen_text.setup(line) or "Setup's window isn't open here."
+    if str(given.get("document") or "").strip().lower() == "conversation":
+        said = screen_text.conversation(line)
+        if said and took_in:
+            took_in("something said earlier")
+        return said or "The conversation isn't kept for a screen here."
     rec, sent = _which(line, given)
     if rec is None and not given.get("document") and screen_text.setup(line):
         return screen_text.setup(line)
@@ -155,6 +160,17 @@ def put_up(line: str | None, turn, given: dict) -> str:
     return f"Sent version {rec['version']} of it to their screen. It's up once the screen draws it."
 
 
+def take_down(line: str | None, turn) -> str:
+    if lockdown.refused(line, "mcp__documents__take_down"):
+        return "Documents aren't on this line."
+    if not _asked(turn):
+        return NOBODY_ASKED
+    if canvas.on_screen(line) is None:
+        return "Nothing is up on their screen."
+    canvas.take_down(line)
+    return "Taken off their screen. It's still saved."
+
+
 def mark_handled(line: str | None, turn, given: dict) -> str:
     if lockdown.refused(line, "mcp__documents__mark_handled"):
         return "Documents aren't on this line."
@@ -162,7 +178,7 @@ def mark_handled(line: str | None, turn, given: dict) -> str:
         return NOBODY_ASKED
     rec, said = screen_text.handled(line, given.get("document"), given.get("part"), given.get("item"),
                                     given.get("how"), given.get("version"))
-    return said + (_still_up(line, rec) if rec else "")
+    return said + (_up_too(line, rec) if rec else "")
 
 
 def settle_questions(line: str | None, turn, given: dict) -> str:
@@ -172,13 +188,15 @@ def settle_questions(line: str | None, turn, given: dict) -> str:
         return NOBODY_ASKED
     rec, said = canvas.settle(line, given.get("document"), given.get("questions"), given.get("answer"),
                               given.get("version"))
-    return said + (_still_up(line, rec) if rec else "")
+    return said + (_up_too(line, rec) if rec else "")
 
 
-def _still_up(line, rec: dict) -> str:
+def _up_too(line, rec: dict) -> str:
+    """The change they asked for goes on the screen too, if that's what's up."""
     up = canvas.on_screen(line)
     if up and up[0]["id"] == rec["id"]:
-        return " The screen still shows the version before until it's put up again (put_up)."
+        canvas.put_up(line, rec["id"], rec["version"])
+        return " It's what's on their screen, so the new version was sent there too; it's up once the screen draws it."
     return ""
 
 
@@ -222,7 +240,8 @@ def servers(line: str | None, turn, took_in=None, *, job: bool = False) -> dict:
           "the cards' figures right now. Call it before saying anything about what's on the screen.", {
               "type": "object", "properties": {
                   "document": {"type": "string", "description":
-                               "A saved document's id, or setup for what setup's window is asking; leave out for what's up"},
+                               "A saved document's id, setup for what setup's window is asking, or conversation for the "
+                               "last lines said, as the panel shows them; leave out for what's up"},
                   "part": {"type": "string", "description": "One part, by its number or title"}}})
     async def read_tool(given):
         return _reply(await asyncio.to_thread(read_screen, line, given or {}, took_in))
@@ -251,6 +270,11 @@ def servers(line: str | None, turn, took_in=None, *, job: bool = False) -> dict:
     async def up_tool(given):
         return _reply(await asyncio.to_thread(put_up, line, turn, given or {}))
 
+    @tool("take_down", "Take what's up off their screen, when they ask. It stays saved.",
+          {"type": "object", "properties": {}})
+    async def down_tool(_given):
+        return _reply(await asyncio.to_thread(take_down, line, turn))
+
     @tool("mark_handled", "Mark one line of a document handled when they say it's dealt with: the part and the line's "
           "[number] as read_screen shows them, the version you read, and how in a few of their words.", {
               "type": "object", "required": ["document", "part", "item", "how", "version"], "properties": {
@@ -268,7 +292,7 @@ def servers(line: str | None, turn, took_in=None, *, job: bool = False) -> dict:
         return _reply(await asyncio.to_thread(settle_questions, line, turn, given or {}))
 
     out["documents"] = create_sdk_mcp_server(name="documents", version="1.0.0",
-                                             tools=[show_tool, up_tool, handled_tool, settle_tool])
+                                             tools=[show_tool, up_tool, down_tool, handled_tool, settle_tool])
     return out
 
 

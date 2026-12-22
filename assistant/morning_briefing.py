@@ -12,7 +12,8 @@ by itself: the line in front of every turn says it's ready, and it goes up
 when they ask.
 
 What's in it, each part short, any part with nothing to say left out:
-  Weather          the weather card, filled when it's read or drawn
+  Weather          the weather cards, now and the days ahead, filled when
+                   they're read or drawn
   Your teams       the first two teams with a game this week as scores cards,
                    the rest a line each
   Markets          the S&P 500, Dow and Nasdaq cards (their futures before
@@ -124,7 +125,8 @@ def compose(line: str | None, now: float | None = None, details: list[dict] | No
     now = time.time() if now is None else now
     parts = []
     if weather_here.home():
-        parts.append((WEATHER, [{"type": "card", "panel": "weather", "key": "home", "label": "Weather"}]))
+        parts.append((WEATHER, [{"type": "card", "panel": "weather", "key": "home", "label": "Weather"},
+                                {"type": "card", "panel": "weather", "key": "week", "label": "The days ahead"}]))
     for title, make in ((TEAMS, _teams), (MARKETS, _markets), (HEADLINES, _headlines)):
         try:
             got = make(now)

@@ -18,9 +18,13 @@
 // Setup's page (setup.html): it says which button was clicked and what was
 // typed or picked, on which screen, and that the screen is drawn.
 //
+// A panel's page (panel.html): it says which button was clicked, that it's
+// being moved or sized, what was typed and when that was begun, what's in the
+// box so far, and which document is drawn.
+//
 // main.js looks at where the pointer really is, so nothing here can say. In
-// setup's window, which a keyboard works too, it looks at whether that's the
-// window being used.
+// setup's window and the panels, which a keyboard works too, it looks at
+// whether that's the window being used.
 "use strict";
 
 const { contextBridge, ipcRenderer } = require("electron");
@@ -209,7 +213,81 @@ function theSetup() {
   });
 }
 
+// ---- a panel's page ---------------------------------------------------------------------------
+
+function thePanel() {
+  const box = () => document.getElementById("field");      // looked for each time: this runs before there's a page
+  let began = 0;                              // when what's in the box was begun: a question asked since isn't answered by it
+  let held = null;                            // {id, what} while it's being moved or sized
+  let waiting = false;                        // for how the last words went
+  const send = () => {
+    const field = box();
+    if (waiting || document.getElementById("send").disabled || !field.value.trim()) return;
+    ipcRenderer.send("panel-send", field.value, field.dataset.about || "", began / 1000);
+  };
+  const end = () => {
+    if (held) ipcRenderer.send("panel-hold", held.what, "end");
+    held = null;
+  };
+  const seen = (now) => ipcRenderer.send("panel-drawn", now.key, now.go);
+  let afresh = false;                         // everything in the box is about to be typed over
+  const draft = () => ipcRenderer.send("panel-draft", box().value, box().dataset.about || "", began / 1000);
+  hear(window, "beforeinput", () => { afresh = box().selectionStart === 0 && box().selectionEnd === box().value.length; });
+  hear(window, "input", () => {
+    began = box().value ? (!afresh && began) || Date.now() : 0;
+    draft();
+  });
+  hear(window, "keydown", (e) => {            // Return sends; with Shift it's a new line
+    if (e.key !== "Enter" || e.shiftKey || e.isComposing || e.target !== box()) return;
+    e.preventDefault();
+    if (!e.repeat) send();
+  });
+  hear(window, "click", (e) => {
+    const b = button(e, "do");
+    if (!b && box().value) draft();           // it may be a Reply, and then it's about something else
+    if (!b || b.disabled) return;
+    if (b.dataset.do === "send") send();
+    else ipcRenderer.send("panel-do", b.dataset.do,
+      b.dataset.do === "copy" ? String(getSelection()) || document.getElementById("what").innerText : "");
+  });
+  hear(window, "pointerdown", (e) => {
+    const b = button(e, "hold");
+    if (!b || e.button !== 0 || button(e, "do")) return;
+    end();
+    held = { id: e.pointerId, what: b.dataset.hold };
+    b.setPointerCapture(e.pointerId);
+    ipcRenderer.send("panel-hold", held.what, "hold");
+  });
+  hear(window, "pointermove", (e) => {
+    if (!held || e.pointerId !== held.id) return;
+    if (e.buttons & 1) ipcRenderer.send("panel-hold", held.what, "on");
+    else end();
+  });
+  hear(window, "pointerup", end);
+  hear(window, "pointercancel", end);
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show, went, back) => {
+      ipcRenderer.on("panel", (_e, now) => {
+        show(now);                            // one it can't draw stops here, and isn't said to be
+        if (now.key) requestAnimationFrame(() => requestAnimationFrame(() => seen(now)));
+      });
+      ipcRenderer.on("panel-went", (_e, how) => {
+        waiting = how === "sending";
+        if (how === "sent") began = 0;
+        went(how);
+      });
+      ipcRenderer.on("panel-back", (_e, d) => {     // typed in one that's gone since, and not sent
+        began = began || d.began * 1000 || Date.now();
+        back(d);
+        draft();
+      });
+      ipcRenderer.on("panel-type", () => box().focus());
+    },
+  });
+}
+
 if (location.pathname === "/alert.html") theAlerts();
+else if (location.pathname === "/panel.html") thePanel();
 else if (location.pathname === "/setup.html") theSetup();
 else if (location.pathname === "/installer.html") theInstall();
 else theOrb();

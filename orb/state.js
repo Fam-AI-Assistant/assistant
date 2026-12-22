@@ -4,6 +4,7 @@
 // What the assistant is doing, read from the small files it leaves for a
 // screen (assistant/signals.py), as the few things the orb's page shows, and
 // how far its install is (assistant/install_steps.py), as a card beside it.
+// Also the document that's up and the last of the conversation, for the panels.
 // Any of them may be missing, half true or nonsense: then there's simply less
 // to show.
 "use strict";
@@ -12,7 +13,9 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const BIGGEST = 64 * 1024;                    // none of these is ever near this
+const BIGGEST = 64 * 1024;                    // the small ones are never near this
+const BIGGEST_PAPER = 1024 * 1024;            // nor a document this (canvas.py, CHARS_MOST)
+const BIGGEST_SAID = 4 * 1024 * 1024;         // the last thirty lines, each as long as one may be
 const MOODS = { idle: "", listening: "Listening", thinking: "Thinking", speaking: "Speaking" };
 const DOING = { running: "", waiting: "waiting", paused: "paused" };      // the jobs worth a line, and what it adds
 const MOST_JOBS = 3;
@@ -22,17 +25,17 @@ const WAVE_POINTS = 64;
 const HEARD_BY_S = 1.5;                       // held this long, it's listening or it isn't going to
 const BEAT_STALE_S = 150;                     // heartbeat.py's own limit for the program's beat
 
-function text(file) {
+function text(file, biggest = BIGGEST) {
   try {
-    return fs.statSync(file).size > BIGGEST ? "" : fs.readFileSync(file, "utf8");
+    return fs.statSync(file).size > biggest ? "" : fs.readFileSync(file, "utf8");
   } catch {
     return "";
   }
 }
 
-function json(file) {
+function json(file, biggest) {
   try {
-    const got = JSON.parse(text(file));
+    const got = JSON.parse(text(file, biggest));
     return got && typeof got === "object" ? got : {};
   } catch {
     return {};
@@ -192,4 +195,29 @@ function look(home, name, held, now = Date.now() / 1000, alert = false, woke = f
     jobs: jobs(state), can };
 }
 
-module.exports = { look, card, json, setUp, setupLine, NOTHING };
+// ---- the panels -----------------------------------------------------------------------------
+
+const KEY = /^[0-9a-f]{32}:\d+:[\d.]+$/;       // the document, its version, and when it was sent (orb_controls.py)
+const MOST_LINES = 30;
+
+// The document that's up, as orb_controls.py laid it out for the page, or null.
+function paper(home) {
+  const d = json(path.join(home, "state", "document.json"), BIGGEST_PAPER);
+  if (!KEY.test(words(d.key, 100)) || !words(d.go, 40) || !words(d.title, 200) || !Array.isArray(d.blocks)) return null;
+  return { key: d.key, go: d.go, title: words(d.title, 200), source: words(d.source, 200), when: words(d.when, 80),
+    blocks: d.blocks, asks: (Array.isArray(d.asks) ? d.asks : []).filter((q) => typeof q === "string") };
+}
+
+// The last lines said, oldest first, and what it's doing now.
+function conversation(home, now = Date.now() / 1000) {
+  const state = path.join(home, "state");
+  const { entries } = json(path.join(state, "said.json"), BIGGEST_SAID);
+  const lines = (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && typeof e.text === "string" && e.text && Number.isFinite(e.ts))
+    .slice(-MOST_LINES).map((e) => ({ its: e.from_assistant === true, text: e.text, at: e.ts }));
+  if (!running(home, now)) return { lines, doing: "" };
+  const mood = text(path.join(state, "voice_state")).trim();
+  return { lines, doing: controls(state).asking ? "Waiting for your answer" : Object.hasOwn(MOODS, mood) ? MOODS[mood] : "" };
+}
+
+module.exports = { look, card, json, setUp, setupLine, running, paper, conversation, NOTHING };

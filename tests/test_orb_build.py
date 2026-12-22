@@ -149,17 +149,18 @@ class TheWindow(unittest.TestCase):
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 11)
+        self.assertEqual(len(heard), 16)
         for one in heard:
             self.assertTrue(any(check in one for check in ("fromTheOrb(e)", "from(e, cards, CARDS_PAGE)",
                                                            "from(e, install, INSTALL_PAGE)",
-                                                           "from(e, setup.win, SETUP_PAGE)")), one[:80])
+                                                           "from(e, setup.win, SETUP_PAGE)", "panelOf(e)")), one[:80])
+        self.assertIn("find(([, p]) => from(e, p.win, PANEL_PAGE))", main)
         preload = (ORB / "preload.js").read_text()
         said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
         # Each page is given one thing: a way to hear what to show. It can't say anything.
         given = [g[:g.index("\n  });")] for g in preload.split("contextBridge.exposeInMainWorld")[1:]]
-        self.assertEqual(len(given), 4)
+        self.assertEqual(len(given), 5)
         for one in given:
             self.assertEqual(re.findall(r"^    (\w+):", one, re.M), ["hear"])
             self.assertNotIn(".send(", one)

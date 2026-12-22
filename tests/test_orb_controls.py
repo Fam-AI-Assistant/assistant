@@ -1,9 +1,10 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the orb's buttons ask for, and the alerts it shows, from the
+"""What the orb's buttons ask for, the alerts it shows and its panels, from the
 assistant's side. The orb's own side is in test_orb_pages.py, which also checks
 the two agree. Nothing is shown or said."""
 import asyncio
+import copy
 import json
 import os
 import threading
@@ -14,7 +15,7 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 from tests.test_walls import Case
 
-from assistant import household as hh, json_state, messages, orb_controls as orb, private_logs, signals
+from assistant import canvas, cards, household as hh, json_state, messages, orb_controls as orb, private_logs, signals
 
 A, B = "a" * 12, "b" * 12
 
@@ -126,6 +127,201 @@ class Asked(Case, unittest.IsolatedAsyncioTestCase):
         for odd in ("{", "[]", '{"muted": "yes"}'):
             private_logs.write(private_logs.HOME / "orb" / "muted.json", odd)
             self.assertFalse(orb.was_muted(), odd)
+
+
+class Panels(Case):
+    """The document that's up, what's typed in a panel, and what's said about one."""
+    DOC = {"title": "Packing list", "blocks": [{"type": "card", "panel": "weather"}, {"type": "paragraph", "text": "Take socks."}]}
+
+    def setUp(self):
+        super().setUp()
+        self.weather = "Sunny"
+        cards.register("weather", lambda _card, _line, now: {"text": self.weather, "as_of": 1_700_000_000})
+        self.addCleanup(cards.unregister, "weather")
+        patch = mock.patch.object(hh, "may", return_value=True)            # the owner lets the Mac have documents
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.now = time.time()
+        self.paper = orb.Paper()
+
+    def up(self):
+        rec = canvas.save(hh.MAC, canvas.check(copy.deepcopy(self.DOC)))
+        canvas.put_up(hh.MAC, rec["id"], rec["version"])
+        return rec
+
+    def file(self, name):
+        return json_state.read(signals.folder() / name, None)
+
+    def says(self, name, **what):
+        json_state.write(signals.folder() / name, what)
+
+    def orb_up(self, *panels, seen=True):
+        folder = private_logs.HOME / "orb" / "window"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "beat.json").write_text(json.dumps(
+            {"at": time.time(), "pid": os.getpid(), "seen": seen, "panels": list(panels)}))
+
+    def test_what_is_up_is_laid_out_for_the_orb(self):
+        self.paper.look(self.now)
+        self.assertIsNone(self.file("document.json"))
+        rec = self.up()
+        self.paper.look(self.now)
+        laid = self.file("document.json")
+        self.assertRegex(laid["key"], rf"^{rec['id']}:1:[\d.]+$")
+        self.assertEqual((laid["title"], laid["blocks"][0]["text"], laid["blocks"][1]["text"]), ("Packing list", "Sunny", "Take socks."))
+        canvas.take_down(hh.MAC)
+        self.paper.look(self.now)
+        self.assertIsNone(self.file("document.json"))
+
+    def test_its_figures_are_looked_at_again(self):
+        self.up()
+        self.paper.look(self.now)
+        first, self.weather = self.file("document.json"), "Rain"
+        self.paper.look(self.now + orb.CARDS_EVERY_S - 1)
+        self.assertEqual(self.file("document.json"), first)
+        self.paper.look(self.now + orb.CARDS_EVERY_S)
+        later = self.file("document.json")
+        self.assertEqual((later["key"], later["blocks"][0]["text"]), (first["key"], "Rain"))
+        self.assertNotEqual(later["go"], first["go"])
+
+    def test_drawn_only_when_the_orb_says_that_very_drawing_is(self):
+        self.up()
+        self.paper.look(self.now)
+        laid = self.file("document.json")
+
+        def drawn():
+            return canvas.drawn(hh.MAC, canvas.on_screen(hh.MAC)[0]["id"])
+        for wrong in ({"key": laid["key"], "go": "another"}, {"key": "another", "go": laid["go"]}):
+            self.says("document_drawn.json", **wrong, at=self.now)
+            self.paper.look(self.now)
+            self.assertIsNone(drawn())
+        self.says("document_drawn.json", key=laid["key"], go=laid["go"], at=self.now + 1)
+        self.paper.look(self.now + 1)
+        self.assertEqual((drawn()["version"], drawn()["cards"]), (1, [{"panel": "weather", "key": "", "text": "Sunny"}]))
+
+    def test_closed_there_it_comes_down_and_another_stays(self):
+        self.up()
+        self.paper.look(self.now)
+        old = self.file("document.json")["key"]
+        self.says("document_closed.json", key=old)
+        self.up()                             # went up just as the first was closed
+        self.paper.look(self.now)
+        self.assertIsNotNone(canvas.on_screen(hh.MAC))
+        self.says("document_closed.json", key=self.file("document.json")["key"])
+        self.paper.look(self.now)
+        self.assertIsNone(canvas.on_screen(hh.MAC))
+        self.assertIsNone(self.file("document.json"))
+
+    def test_one_nobody_closes_leaves_after_a_day(self):
+        self.up()
+        self.paper.look(self.now + orb.DOCUMENT_KEPT_S - 60)
+        self.assertIsNotNone(self.file("document.json"))
+        self.paper.look(self.now + orb.DOCUMENT_KEPT_S + 60)
+        self.assertIsNone(canvas.on_screen(hh.MAC))
+
+    def test_changed_since_it_was_sent_the_drawing_stays_as_it_was(self):
+        rec = self.up()
+        self.paper.look(self.now)
+        laid = self.file("document.json")
+        canvas.save(hh.MAC, canvas.check({**copy.deepcopy(self.DOC), "title": "Changed"}), update=rec["id"])
+        self.paper.look(self.now + 60)
+        self.assertEqual(self.file("document.json"), laid)
+        orb.Paper().look(self.now + 61)       # and after a restart
+        self.assertEqual(self.file("document.json"), laid)
+        (signals.folder() / "document.json").unlink()
+        orb.Paper().look(self.now + 62)       # what was sent is gone: nothing, rather than what wasn't sent
+        self.assertIsNone(self.file("document.json"))
+
+    def test_a_line_without_documents_has_none_there(self):
+        self.up()
+        self.paper.look(self.now)
+        with mock.patch.object(hh, "may", return_value=False):
+            self.paper.look(self.now)
+        self.assertIsNone(self.file("document.json"))
+
+    def typed(self, name, **what):
+        folder = signals.folder() / "typed"
+        folder.mkdir(parents=True, exist_ok=True)
+        json_state.write(folder / f"{name}.json", {"text": "hello", "about": "", "began": self.now - 1, "ts": self.now, **what})
+
+    def test_what_is_typed_is_taken_once_in_order(self):
+        self.typed("a2", text="second", about="document")
+        self.typed("b1", text="first", ts=self.now - 1, began=self.now - 3)
+        self.assertEqual([(d["text"], d["about"], d["began"]) for d in orb.take_typed(self.now)],
+                         [("first", "", self.now - 3), ("second", "document", self.now - 1)])
+        self.assertEqual(orb.take_typed(self.now), [])
+        self.assertEqual(list((signals.folder() / "typed").glob("*.json")), [])
+
+    def test_old_ones_and_nonsense_are_dropped(self):
+        self.typed("a1", ts=self.now - orb.TYPED_KEPT_S - 1)
+        self.typed("a2", text="  ")
+        self.typed("a3", text=5)
+        self.typed("a4", ts="now")
+        (signals.folder() / "typed" / "a5.json").write_text("{")
+        self.assertEqual(orb.take_typed(self.now), [])
+        self.assertEqual(list((signals.folder() / "typed").glob("*.json")), [])
+        self.typed("late", ts=self.now - orb.ASK_FRESH_S - 1)              # the Mac slept: the orb takes it back and says so
+        self.assertEqual(orb.take_typed(self.now), [])
+        (signals.folder() / "typed" / "late.json").unlink()
+        self.typed("a6", began=self.now + 50, text="x" * 9000)             # begun after it was sent: when it was sent
+        (one,) = orb.take_typed(self.now)
+        self.assertEqual((one["began"], len(one["text"])), (self.now, orb.TYPED_MOST))
+
+    def test_one_the_orb_took_back_first_isnt_acted_on(self):
+        self.typed("a1")
+        path = signals.folder() / "typed" / "a1.json"
+        real = json_state.read
+
+        def read(p, *rest):
+            got = real(p, *rest)
+            if p == path:
+                path.unlink()                 # the orb's side, in between
+            return got
+        with mock.patch.object(json_state, "read", side_effect=read):
+            self.assertEqual(orb.take_typed(self.now), [])
+
+    def test_only_a_panel_thats_there_is_told_anything(self):
+        self.assertFalse(orb.may_tell("show"))
+        self.orb_up()
+        self.assertEqual((orb.may_tell("show", "conversation"), orb.may_tell("close")), (True, False))
+        self.orb_up("document", "nonsense")
+        self.assertEqual(orb.panels_up(), ["document"])
+        self.assertTrue(orb.may_tell("close") and orb.may_tell("bigger", "document"))
+        self.assertFalse(orb.may_tell("close", "conversation"))
+        self.orb_up("document", seen=False)
+        self.assertFalse(orb.may_tell("close") or orb.may_tell("show"))
+        self.assertTrue(orb.tell_panel("close", "document"))
+        got = self.file("panel.json")
+        self.assertEqual((got["do"], got["which"]), ("close", "document"))
+        self.assertFalse(orb.tell_panel("explode") or orb.tell_panel("close", "the orb"))
+
+
+class HearsWhatIsTyped(Case, unittest.IsolatedAsyncioTestCase):
+    async def test_and_goes_on_after_trouble(self):
+        got, stop = [], asyncio.Event()
+        rounds = [OSError("boom"), [{"text": "hello", "began": 5.0, "about": "document"}]]
+
+        def take():
+            r = rounds.pop(0) if rounds else []
+            if isinstance(r, Exception):
+                raise r
+            return r
+        with mock.patch.object(orb, "take_typed", side_effect=take):
+            task = asyncio.ensure_future(orb.hear_typed(lambda *a: got.append(a), stop, every_s=0.005))
+            await asyncio.sleep(0.05)
+            stop.set()
+            await asyncio.wait_for(task, 5)
+        self.assertEqual(got, [("hello", 5.0, "document")])
+
+    async def test_a_document_that_wont_lay_out_is_noted_once(self):
+        stop = asyncio.Event()
+        with mock.patch.object(orb.Paper, "look", side_effect=OSError("boom")) as look, mock.patch.object(orb, "log") as log:
+            task = asyncio.ensure_future(orb.keep_paper(stop, every_s=0.005))
+            await asyncio.sleep(0.05)
+            stop.set()
+            await asyncio.wait_for(task, 5)
+        self.assertGreater(look.call_count, 1)
+        self.assertEqual(log.call_count, 1)
 
 
 class Alerts(Case):

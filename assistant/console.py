@@ -15,6 +15,10 @@ page, an email or a job's report can set it off:
   usage report            how much of the Claude plan is used
   mute yourself, unmute yourself, say that again, stop talking
                           the same as the orb's buttons (main.MacLine)
+  show the conversation, hide the conversation, close that, make that bigger
+  or smaller, move that to the other screen, put that back beside the orb
+                          the orb's panels, at the Mac, while one's there. With
+                          none, it's for the conversation like anything else
 
 A model or an effort chosen this way lasts for the day's conversation, never
 longer, and changes no setting: a new day, someone else's line or a restart is
@@ -51,6 +55,16 @@ _PHRASES = {verb: re.compile(p) for verb, p in {
     "replay": r"(?:say|repeat|replay) that again|(?:repeat|replay) that",
     "stop": r"stop talking",
 }.items()}
+_THAT = r"(?P<which>that|this|the (?:document|conversation|chat|panel))"
+_PANELS = {do: re.compile(p) for do, p in {
+    "show": r"(?:show|open|bring up|pull up)(?: me)? (?P<which>the (?:conversation|chat))",
+    "close": rf"(?:close|hide|put away) {_THAT}|(?:put|take) (?P<that>that|this) (?:away|down)",
+    "bigger": rf"make {_THAT} (?:bigger|larger)",
+    "smaller": rf"make {_THAT} smaller",
+    "move": rf"(?:move|put) {_THAT} (?:to|on|onto) the other screen",
+    "back": rf"put {_THAT} back(?: (?:beside|by|next to) the orb)?",
+}.items()}
+_WHICH = {"the document": "document", "the conversation": "conversation", "the chat": "conversation"}
 _EFFORT = re.compile(rf"set (?:the |your )?effort to ({'|'.join(EFFORTS)}|normal)")
 BUTTONS = ("mute", "unmute", "replay", "stop")    # done by the line itself, as the orb's buttons are
 # Cut off partway, these are dropped. The rest take a moment and are finished first: half
@@ -72,7 +86,8 @@ def _plain(text) -> str:
 def match(text: str, name: str = "") -> str | None:
     """Which command this is, or None. Only the phrase by itself counts, with
     at most a hey, a please or the assistant's name around it. "effort:high"
-    is a level, "effort:" is back to normal."""
+    is a level, "effort:" is back to normal; "panel:close:document" is one of
+    the orb's panels, "panel:close:" the last one used."""
     whole, called = _plain(text), _plain(name)
     around = "hey|okay|ok|please|now" + (f"|{re.escape(called)}" if called else "")
     begun = re.sub(rf"^(?:(?:{around}) )+", "", whole)
@@ -80,6 +95,9 @@ def match(text: str, name: str = "") -> str | None:
         for verb, phrase in _PHRASES.items():
             if phrase.fullmatch(said):
                 return verb
+        for do, phrase in _PANELS.items():
+            if m := phrase.fullmatch(said):
+                return f"panel:{do}:{_WHICH.get(m['which'], '')}"
         if level := _EFFORT.fullmatch(said):
             return f"effort:{'' if level[1] == 'normal' else level[1]}"
     return None
@@ -98,9 +116,14 @@ def about(line: str | None) -> str:
     return ("A few exact phrases, said on their own, are done by the program before you hear them: \"clear the "
             "session\", \"compact the session\", \"go fast\", \"usage report\", \"mute yourself\", \"say that again\""
             + (", \"go deep\" (the model for harder work), \"set effort to high\" (or low, medium, max, normal)" if more
+               else "")
+            + (", and for the panels beside the orb \"show the conversation\", \"close that\", \"make that bigger\" (or "
+               "smaller), \"move that to the other screen\", \"put that back beside the orb\"" if line == household.MAC
                else "") + ". You can't do any of them yourself: if they ask for one another way, tell them the phrase, "
-            "and never say it's done." + ("" if more else " Switching to the deep model or another effort isn't open "
-                                          "here; it's the owner's."))
+            "and never say it's done."
+            + (" Taking a document off the screen is the exception: take_down does that."
+               if line == household.MAC and household.may(line, "documents") else "")
+            + ("" if more else " Switching to the deep model or another effort isn't open here; it's the owner's."))
 
 
 # ---- how much of the plan is used --------------------------------------------------------------------

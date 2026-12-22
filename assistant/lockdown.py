@@ -72,7 +72,7 @@ SERVERS = {
     # screen_tools.py. A read marks the turn itself when what it read may be somebody else's words, so the server
     # doesn't; putting something on the screen or changing a document is its own kind of action.
     "screen": Server("screen", outside=False),
-    "documents": Server("documents", outside=False, acts="screen"),
+    "documents": Server("documents", outside=False, acts="screen", looks=re.compile(r"take_down")),   # it changes nothing saved
     "drafts": Server("documents", outside=False),     # a background job's: saves a document, never puts it up
     # panel_tools.py. The forecast is numbers and the weather service's own short words, cleaned; building the
     # briefing saves a document of the program's own, whose outside parts are marked when it's read.

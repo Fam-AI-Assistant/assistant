@@ -314,17 +314,19 @@ def _clock(ts: float) -> str:
 
 
 def fill(card: dict, line: str | None, now: float) -> dict:
-    """The weather card, from what's kept only (cards.fill calls it)."""
+    """The weather card, from what's kept only (cards.fill calls it): now and
+    what's next, or with the key "week", the days ahead."""
     spot = home()
     if not spot:
         return {"unavailable": "home isn't set yet, so there's no forecast"}
     got = saved(now)
     if not got:
         return {"unavailable": "no forecast has come in yet"}
-    said = sentence(got["data"], celsius())
+    ahead = str(card.get("key") or "").strip().lower() == "week"
+    said = (week_sentence if ahead else sentence)(got["data"], celsius())
     if not said:
         return {"unavailable": "the forecast kept can't be read"}
-    out = {"text": f"At home: {said}", "as_of": got["at"], "place": spot["place"] or got["data"].get("town") or ""}
+    out = {"text": said if ahead else f"At home: {said}", "as_of": got["at"], "place": spot["place"] or got["data"].get("town") or ""}
     if got["stale"]:
         out["stale_note"] = f"it couldn't be refreshed; this is the forecast from {_clock(got['at'])}"
     return out

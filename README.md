@@ -15,7 +15,8 @@ or two. If you hit one, see "If something isn't working" below.
 - Talking and typing at the Mac. It keeps the day's conversation in mind and
   starts fresh the next day.
 - The orb (see "The orb" below): a small circle that floats on the Mac's screen,
-  shows what the assistant is doing, and shows its alerts.
+  shows what the assistant is doing, shows its alerts, and opens the
+  conversation beside it, where you can type.
 - Family reminders, shown on the Mac's screen. A reminder goes once, and once
   more the next day if nobody opened it. Ask for an urgent one and it comes
   back every five minutes until somebody opens it, six times at most.
@@ -32,8 +33,7 @@ shows nothing.
 - Its notes: reading them, or reading and writing them. Until you open them it
   can't see its own notes folder.
 - Background jobs ("look into this and get back to me").
-- Documents and a morning briefing, made when you ask. Nothing draws them on
-  the screen yet, so it reads them out to you.
+- Documents and a morning briefing, made when you ask and shown beside the orb.
 - Asking it out loud whether it's working, saying yes to a paid search, and
   letting background jobs read the Mac's files.
 
@@ -212,8 +212,9 @@ with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 
 - **Talk:** hold your talk key, speak, and let go. Pressing it while the
   assistant is talking cuts it off.
-- **Type:** open http://127.0.0.1:8795/ on the same Mac while it's running.
-  Answers show there, and are spoken too when the voice is on.
+- **Type:** press **Chat** on the orb, or open http://127.0.0.1:8795/ on the
+  same Mac while it's running. Answers show there, and are spoken too when the
+  voice is on.
 - **Things to try:** "Remind the family at 6:30 to feed the dog." "What
   reminders are waiting?" With both search keys: "Look up how long to boil an
   egg." With background jobs open: "Look into gutter guards and get back to
@@ -235,6 +236,8 @@ middle of a longer sentence they're just words.
 | "Set effort to high" | How hard it thinks: low, medium, high or max. "Set effort to normal" undoes it |
 | "Usage report" | How full your plan's five-hour window and week are |
 | "Say that again", "Mute yourself", "Unmute yourself", "Stop talking" | The same as the orb's buttons |
+| "Show the conversation", "Hide the conversation" | Opens or closes that panel beside the orb |
+| "Close that", "Make that bigger", "Make that smaller", "Move that to the other screen", "Put that back beside the orb" | Does it to the panel you used last. With no panel up, they're just words |
 
 "Go deep" and an effort level last for that day's conversation, or until the
 assistant is started again. They use your plan faster, so at the Mac they work
@@ -265,6 +268,18 @@ beside the orb offers to change it: press **Change it**. In Terminal, in the
   When the orb isn't open, or the screen is locked, you get the Mac's own
   notification instead, and the card is there when you're back. Closing a
   security alert doesn't clear it from your list.
+- **The conversation** opens beside it when you press Chat, or from its
+  right-click menu: the last thirty lines said, what it's doing, and a box to
+  type in. Press Reply under a line to answer that one.
+- **Documents,** if you opened them for the Mac in setup, go up beside it when
+  you ask for one, the morning briefing too. The scores, prices and weather on
+  one keep up to date while it's there. Reply about it in the box underneath.
+  Close it and it's still saved: ask for it again. One nobody closes comes down
+  after a day.
+- **Moving a panel:** drag it by its top, and size it by its bottom corner. It
+  stays where you put it, until you say "put that back beside the orb". Copy
+  takes the words you picked, or all of them. If what you typed didn't reach the
+  assistant, the panel says so and keeps your words.
 - **Setup** is in its right-click menu: "Set it up..." until you've been all the
   way through, then "Change how it's set up...". While that window is open you can
   ask the assistant what a question means, once it's running. It can't answer one

@@ -68,7 +68,7 @@ ORB = REPO / "orb"
 # What goes in the sealed archive, with built.json. main.js says which of them the page may load.
 PAGES = ("main.js", "state.js", "preload.js", "orb.html", "orb.css", "orb.js", "face.js", "noise.js", "alert.html",
          "alert.css", "alert.js", "installer.html", "installer.js", "setup.html", "setup.css",
-         "setup.js")
+         "setup.js", "panel.html", "panel.css", "panel.js", "cards.js")
 FOLDER = private_logs.HOME / "orb"
 CERTIFICATE = "Assistant, made on this Mac"
 LOGIN_KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"

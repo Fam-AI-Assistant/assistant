@@ -19,7 +19,7 @@ import numpy as np
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals, setup_window)
+    canvas, click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals, setup_window)
 
 ORB = orb_build.ORB
 FILES = {name: (ORB / name).read_text(encoding="utf-8") for name in orb_build.PAGES}
@@ -441,6 +441,419 @@ class ItsButtons(Orb):
         self.assertEqual(self.do(at), [88, True, 0])
         self.do("fs.full = true; pass(60000);")
         self.assertEqual(self.do("return files.get(`${HOME}/orb/window/orb.log`).match(/beat couldn't be saved/g).length;"), 1)
+
+
+class Panels(Orb):
+    """The document that's up and the conversation, beside the orb."""
+    KEY = "ab" * 16 + ":1:1700000000.5"
+
+    def setUp(self):
+        super().setUp()
+        self.do('beat(); put("state/voice_state", "idle"); start(); pass(50);')
+
+    def paper(self, key=KEY, go="g1", **more):
+        what = {"key": key, "go": go, "title": "Packing list", "source": "a job", "when": "Updated 9:00 AM",
+                "blocks": [{"type": "paragraph", "text": "Take socks."}], "asks": [], **more}
+        self.do(f'put("state/document.json", {json.dumps(what)}); pass(1100);')
+
+    def lines(self, *lines):
+        entries = [{"from_assistant": its, "text": text, "ts": at} for its, text, at in lines]
+        self.do(f'put("state/said.json", {json.dumps({"entries": entries})}); pass(1100);')
+
+    def chat(self):
+        """Opened with its button on the orb."""
+        self.do("""point("pointermove", 150, 150);
+            window.say("click", { isTrusted: true, target: Object.assign(element(), { dataset: { ask: "chat" } }) }); pass(100);""")
+
+    def tell(self, do, which=""):
+        self.told = getattr(self, "told", 0) + 1
+        self.do(f'put("state/panel.json", {{ id: "t{self.told}", do: "{do}", which: "{which}", ts: clock.now / 1000 }}); pass(1100);')
+
+    def up(self):
+        return self.do("return thePanels.filter((p) => !p.gone).map((p) => p.shows && p.shows.which);")
+
+    def words(self, which="document"):
+        return self.do(f'return panel("{which}").bits.what.all().map((e) => e.textContent).filter(Boolean);')
+
+    def place(self, which="document"):
+        b = self.do(f'return panel("{which}").getBounds();')
+        return b["x"], b["y"], b["width"], b["height"]
+
+    def file(self, name):
+        return self.do(f'return read("{name}");')
+
+    def typed(self):
+        return self.do("return typedFiles().map((f) => JSON.parse(files.get(f)));")
+
+    # ---- the document
+
+    def test_a_document_opens_beside_the_orb_and_is_said_to_be_drawn(self):
+        self.paper()
+        self.assertEqual(self.up(), ["document"])
+        self.assertEqual(self.words(), ["Take socks.", "From a job. Updated 9:00 AM"])
+        self.assertEqual(self.do('return panel("document").bits.title.textContent;'), "Packing list")
+        said = self.file("state/document_drawn.json")
+        self.assertEqual((said["key"], said["go"]), (self.KEY, "g1"))
+        self.assertEqual(self.file("orb/window/beat.json")["panels"], ["document"])
+        self.assertEqual(self.place(), (HERE - 8 - 440, 25 + 32, 440, 560))
+        self.assertFalse(self.do('return panel("document").focused;'))          # it never takes the keyboard by itself
+        self.paper(go="g2")                   # its figures changed
+        self.assertEqual(self.file("state/document_drawn.json")["go"], "g2")
+        self.assertEqual(self.do("return thePanels.length;"), 1)
+        self.do('files.delete(`${HOME}/state/document.json`); pass(1100);')
+        self.assertEqual(self.up(), [])
+        self.assertEqual(self.file("orb/window/beat.json")["panels"], [])
+
+    def test_never_said_to_be_drawn_when_it_wasnt(self):
+        self.do("""put("state/document.json", { key: "nonsense", go: "g", title: "x", blocks: [] }); pass(1100);""")
+        self.assertEqual(self.up(), [])
+        with self.assertRaises(AssertionError):                 # a block the page has no way to draw stops it there
+            self.paper(blocks=[{"type": "film", "text": "x"}])
+        self.do("pass(1100);")
+        self.assertIsNone(self.file("state/document_drawn.json"))
+
+    def test_behind_a_lock_it_isnt_drawn_and_after_it_it_is(self):
+        self.do('powerMonitor.say("lock-screen");')
+        self.paper()
+        self.assertIsNone(self.file("state/document_drawn.json"))
+        self.do('powerMonitor.say("unlock-screen"); beat(); pass(1100);')
+        self.assertEqual(self.file("state/document_drawn.json")["go"], "g1")
+        drawn = """const p = panel("document"); files.delete(`${HOME}/state/document_drawn.json`);
+            const say = (key, go) => ipcMain.say("panel-drawn",
+              { sender: p.webContents, senderFrame: { url: "orb://app/panel.html" } }, key, go);"""
+        self.do(f'{drawn} say("{self.KEY}", "g0"); say("another", "g1");')
+        self.assertIsNone(self.file("state/document_drawn.json"))          # what's up now is another drawing
+        self.do(f'{drawn} say("{self.KEY}", "g1");')
+        self.assertIsNotNone(self.file("state/document_drawn.json"))
+        self.do(f'{drawn} powerMonitor.say("lock-screen"); say("{self.KEY}", "g1");')
+        self.assertIsNone(self.file("state/document_drawn.json"))
+        self.do('powerMonitor.say("unlock-screen"); beat(); pass(1100);')
+        self.assertIsNotNone(self.file("state/document_drawn.json"))       # drawn again, so it's said again
+
+    def test_every_kind_of_block_and_card_is_drawn(self):
+        for kind in (*canvas.BLOCK_TYPES, canvas.SECTION):
+            self.assertRegex(FILES["cards.js"], rf"(?m)^  {kind}[:,]", kind)
+        self.paper(asks=["Which day?"], blocks=[
+            {"type": "heading", "text": "Head"}, {"type": "bullets", "items": ["one"]}, {"type": "steps", "items": ["two"]},
+            {"type": "numbered", "items": [{"name": "Name", "text": "three"}, {"name": "", "text": "four"}]},
+            {"type": "checklist", "items": [{"text": "five", "done": True}, {"text": "six", "done": False}]},
+            {"type": "table", "header": ["Day", "Who"], "rows": [["Mon", "Sam"]]},
+            {"type": "section", "title": "Part", "blocks": [
+                {"type": "card", "panel": "news", "key": "", "label": "Headlines", "text": "a; b", "when": "From 9:00 AM",
+                 "old": "it couldn't be refreshed", "none": False},
+                {"type": "card", "panel": "weather", "key": "week", "label": "Ahead", "text": "Wed 60; Thu 61", "when": "",
+                 "old": "", "none": False},
+                {"type": "card", "panel": "scores", "key": "x", "label": "Owls", "text": "No games; none soon", "when": "",
+                 "old": "", "none": True}]}])
+        self.assertEqual(self.words(), [
+            "Head", "one", "two", "Name", " three", "four", "five", "six", "Day", "Who", "Mon", "Sam", "Part",
+            "Headlines", "a", "b", "Out of date: it couldn't be refreshed", "From 9:00 AM", "Ahead", "Wed 60", "Thu 61", "Owls",
+            "No games; none soon", "Waiting for your answer", "Which day?", "From a job. Updated 9:00 AM"])
+        self.assertEqual(self.do("""return panel("document").bits.what.all().map((e) => e.attributes["aria-label"]).filter(Boolean);"""),
+                         ["Done: five", "Not done: six"])
+
+    def test_closed_by_hand_it_stays_closed_until_its_shown_again(self):
+        self.paper()
+        self.do('const p = panel("document"); clickPanel(p, p.bits.close); pass(1100);')
+        self.assertEqual(self.up(), ["document"])               # not the window that's being used
+        self.do('const p = panel("document"); use(p); clickPanel(p, p.bits.close); pass(3000);')
+        self.assertEqual(self.up(), [])
+        self.assertEqual(self.file("state/document_closed.json"), {"key": self.KEY})
+        newer = "ab" * 16 + ":2:1700000009.5"
+        self.paper(key=newer)
+        self.assertEqual(self.up(), ["document"])
+        last = "cd" * 16 + ":1:1700000010.5"  # another goes up just as this one's closed: it's this one that was
+        self.do(f"""const d = read("state/document.json"); put("state/document.json", {{ ...d, key: "{last}" }});
+            const p = panel("document"); use(p); clickPanel(p, p.bits.close);""")
+        self.assertEqual(self.file("state/document_closed.json"), {"key": newer})
+        self.do("pass(1100);")
+        self.assertEqual(self.do('return panel("document").shows.key;'), last)
+
+    def test_one_closed_stays_closed_when_the_orb_starts_again(self):
+        Orb.setUp(self)
+        self.do(f'put("state/document_closed.json", {{ key: "{self.KEY}" }}); beat(); start(); pass(50);')
+        self.paper()
+        self.assertEqual(self.up(), [])
+
+    def test_copying_whats_picked_or_all_of_it(self):
+        self.paper()
+        self.do("""const p = panel("document"); clickPanel(p, p.bits.copy); use(p); clickPanel(p, p.bits.copy);
+            p.picked = "socks"; clickPanel(p, p.bits.copy);""")
+        self.assertEqual(self.do("return copied;"), ["Take socks.\nFrom a job. Updated 9:00 AM", "socks"])
+
+    def test_a_key_counts_as_using_it_wherever_the_pointer_is(self):
+        self.paper()
+        self.chat()
+        self.do("""const p = panel("conversation"); pointer.x = pointer.y = 0; type(p, "Hello"); clickPanel(p, p.bits.send); pass(1);""")
+        self.assertEqual(self.typed(), [])                      # no pointer on it and no key pressed: nobody did that
+        self.do('key(panel("conversation"), "Enter"); pass(1);')
+        self.assertEqual([t["text"] for t in self.typed()], ["Hello"])
+        self.do('const p = panel("document"); key(p, "Tab"); pass(2000); clickPanel(p, p.bits.close); pass(1100);')
+        self.assertEqual(self.up(), ["document", "conversation"])                  # that key was a while ago
+        self.do('const p = panel("document"); key(p, " "); clickPanel(p, p.bits.close); pass(1100);')
+        self.assertEqual(self.up(), ["conversation"])
+
+    def test_that_is_the_one_last_used(self):
+        for use in ("use(p);", 'key(p, "Tab");'):
+            with self.subTest(use):
+                Orb.setUp(self)
+                self.do('beat(); put("state/voice_state", "idle"); start(); pass(50);')
+                self.paper()
+                self.chat()
+                self.do('const p = panel("document"); ' + use)
+                self.tell("bigger")
+                self.assertEqual(self.do('return panel("document").root.style.fontSize;'), "16px")
+
+    def test_the_usual_keys(self):
+        self.paper()
+        self.do("""const p = panel("document"); use(p);
+            const press = (key, more = {}) => p.webContents.say("before-input-event", { preventDefault() {} },
+              { type: "keyDown", key, meta: true, control: false, alt: false, shift: false, ...more });
+            for (const k of ["c", "V", "x", "a", "z", "q", "constructor"]) press(k);
+            press("z", { shift: true }); press("c", { meta: false }); press("c", { type: "keyUp" }); press("v", { alt: true });
+            press("w"); pass(1100);""")
+        self.assertEqual(self.do("return edits;"), ["copy", "paste", "cut", "selectAll", "undo", "redo"])
+        self.assertEqual(self.up(), [])
+
+    # ---- the conversation
+
+    def test_the_conversation_opens_and_closes_with_its_button(self):
+        self.lines((False, "What's on today?", 1_700_000_000 - 90000), (True, "The dentist at nine.", 1_700_000_000))
+        self.assertEqual(self.up(), [])
+        self.chat()
+        self.assertEqual(self.up(), ["conversation"])
+        got = self.words("conversation")
+        self.assertRegex(got[0], r"^\w+day, November 1\d$")
+        self.assertRegex(got[2], r"^You, \d+:\d\d")
+        self.assertRegex(got[6], r"^Juniper, \d+:\d\d")
+        self.assertEqual([got[1], *got[3:6], got[7]], ["What's on today?", "Reply", "Today", "The dentist at nine.", "Reply"])
+        self.assertTrue(self.do('return panel("conversation").focused && element.focused === panel("conversation").bits.field;'))
+        self.do('put("state/voice_state", "thinking"); pass(1100);')
+        self.assertEqual(self.do('return panel("conversation").bits.doing.textContent;'), "Thinking")
+        self.chat()
+        self.assertEqual(self.up(), [])
+
+    def test_a_second_press_while_its_opening_doesnt_close_it(self):
+        self.do("""const load = BrowserWindow.prototype.loadURL; let late;
+            BrowserWindow.prototype.loadURL = function (url) { late = () => load.call(this, url); return { catch() {} }; };
+            const press = () => { point("pointermove", 150, 150);
+              window.say("click", { isTrusted: true, target: Object.assign(element(), { dataset: { ask: "chat" } }) }); };
+            press(); press(); BrowserWindow.prototype.loadURL = load; late(); pass(1100);""")
+        self.assertEqual(self.up(), ["conversation"])
+
+    def test_it_follows_whats_said_unless_they_scrolled_up(self):
+        self.lines(*[(True, f"Line {i}", 1_700_000_000 + i) for i in range(5)])
+        self.chat()
+        self.assertEqual(self.do('return panel("conversation").bits.what.scrollTop;'), 300)
+        self.do('panel("conversation").bits.what.scrollTop = 20;')
+        self.lines(*[(True, f"Line {i}", 1_700_000_000 + i) for i in range(6)])
+        self.assertEqual(self.do('return panel("conversation").bits.what.scrollTop;'), 20)
+
+    # ---- typing in one
+
+    def test_what_is_typed_stays_until_the_assistant_has_it(self):
+        self.lines((True, "The dentist at nine.", 1_700_000_000.25))
+        self.chat()
+        self.do("""const p = panel("conversation");
+            clickPanel(p, p.bits.what.all().find((e) => e.textContent === "Reply"));
+            type(p, "Move it"); clock.now += 2000; type(p, " Move it to ten "); key(p, "Enter", { shiftKey: true });""")
+        self.assertEqual(self.do('return panel("conversation").bits.quote.textContent;'), "Replying to: The dentist at nine.")
+        self.assertEqual(self.typed(), [])
+        began = self.do("return clock.now / 1000 - 2;")
+        self.do('key(panel("conversation"), "Enter"); key(panel("conversation"), "Enter");')
+        (one,) = self.typed()
+        self.assertEqual((one["text"], one["about"], one["began"]), ("Move it to ten", "1700000000.25", began))
+        box = 'const b = panel("conversation").bits; return [b.field.value, b.field.readOnly, b.about.hidden, b.doing.textContent];'
+        self.assertEqual(self.do(box), [" Move it to ten ", True, False, ""])
+        self.do("files.delete(typedFiles()[0]); pass(200);")    # the assistant took it
+        self.assertEqual(self.do(box), ["", False, True, ""])
+
+    def test_what_nobody_takes_is_taken_back_and_said_not_to_be_sent(self):
+        self.paper()
+        self.do("""const p = panel("document"); use(p); type(p, "Add gloves"); clickPanel(p, p.bits.send); pass(2900);""")
+        self.assertEqual([(t["text"], t["about"]) for t in self.typed()], [("Add gloves", f"document:{self.KEY}")])
+        self.do("pass(400);")
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.do('const b = panel("document").bits; return [b.field.value, b.field.readOnly];'), ["Add gloves", False])
+        self.assertIn("didn't reach it", self.do('return panel("document").bits.doing.textContent;'))
+        self.do('const p = panel("document"); clickPanel(p, p.bits.send); files.delete(typedFiles()[0]); pass(200);')
+        self.assertEqual(self.do('const b = panel("document").bits; return [b.field.value, b.doing.textContent];'), ["", ""])
+        self.do('fs.full = true; const p = panel("document"); type(p, "Hats"); clickPanel(p, p.bits.send); fs.full = false;')
+        self.assertIn("didn't reach it", self.do('return panel("document").bits.doing.textContent;'))
+
+    def box(self, which="document"):
+        return self.do(f'const p = panel("{which}"); return p && [p.bits.field.value, p.bits.quote.textContent, p.bits.doing.textContent];')
+
+    def test_words_not_sent_are_there_again_in_the_next_one(self):
+        self.lines((True, "The dentist at nine.", 1_700_000_000.25))
+        self.chat()
+        self.do("""const p = panel("conversation"); use(p); type(p, "Move it");
+            clickPanel(p, p.bits.what.all().find((e) => e.textContent === "Reply")); clickPanel(p, p.bits.close); pass(1100);""")
+        self.assertEqual(self.up(), [])
+        self.chat()
+        self.assertEqual(self.box("conversation"), ["Move it", "Replying to: The dentist at nine.", ""])
+        self.do('const p = panel("conversation"); use(p); type(p, "", true); clickPanel(p, p.bits.close); pass(1100);')
+        self.chat()
+        self.assertEqual(self.box("conversation")[0], "")
+        self.paper()                          # it comes down by itself, and an hour later the words are old
+        self.do('type(panel("document"), "Add gloves"); files.delete(`${HOME}/state/document.json`); pass(1100);')
+        self.paper()
+        self.assertEqual(self.box()[0], "Add gloves")
+        self.do("""files.delete(`${HOME}/state/document.json`); pass(1100); clock.now += 3601000; beat();""")
+        self.paper()
+        self.assertEqual(self.box()[0], "")
+
+    def test_closed_with_words_on_their_way(self):
+        """Taken: gone for good. Not taken: back in the box, and said so."""
+        self.chat()
+        send = """const p = panel("conversation"); use(p); type(p, "Hello", true); clickPanel(p, p.bits.send); clickPanel(p, p.bits.close);
+            pass(200);"""
+        self.do(send)
+        self.assertEqual(len(self.typed()), 1)
+        self.do("files.delete(typedFiles()[0]); pass(200);")
+        self.chat()
+        self.assertEqual(self.box("conversation"), ["", "", ""])
+        self.do(send + "pass(4000); beat();")
+        self.assertEqual(self.typed(), [])
+        self.chat()
+        self.assertEqual(self.box("conversation")[0], "Hello")
+        self.assertIn("didn't reach it", self.box("conversation")[2])
+        self.do(send)                         # and opened again before anyone knew
+        self.chat()
+        self.assertEqual(self.box("conversation")[0], "")
+        self.do('type(panel("conversation"), "And more"); pass(4000);')
+        self.assertEqual(self.box("conversation")[0], "Hello\nAnd more")
+
+    def test_an_answer_typed_over_old_words_was_begun_then(self):
+        """A question asked in between is answered by it."""
+        self.paper()
+        self.do("""const p = panel("document"); use(p); type(p, "Old words"); clock.now += 60000; beat(); type(p, "Old words now");
+            type(p, "yes", true); clock.now += 1000; clickPanel(p, p.bits.send);""")
+        (one,) = self.typed()
+        self.assertEqual((one["text"], round(one["ts"] - one["began"], 3)), ("yes", 1))
+
+    def test_one_left_on_its_way_by_the_last_orb_goes(self):
+        Orb.setUp(self)
+        self.do('put("state/typed/ab12.json", { text: "x", about: "", began: 1, ts: 1 }); beat(); start(); pass(50);')
+        self.assertEqual(self.typed(), [])
+
+    def test_nothing_is_sent_from_a_panel_nobody_is_using(self):
+        self.paper()
+        send = 'const p = panel("document"); type(p, "Add gloves"); clickPanel(p, p.bits.send);'
+        self.do(send)
+        self.assertEqual(self.typed(), [])
+        self.do('use(panel("document")); powerMonitor.say("lock-screen");' + send)
+        self.assertEqual(self.typed(), [])
+        self.do("""powerMonitor.say("unlock-screen"); const p = panel("document"); type(p, "Add gloves");
+            p.inside.say("click", { isTrusted: false, target: p.bits.send });
+            ipcMain.say("panel-send", { sender: p.webContents, senderFrame: { url: "orb://app/alert.html" } }, "x", "", 0);
+            ipcMain.say("panel-send", { sender: theWindow.webContents, senderFrame: { url: "orb://app/panel.html" } }, "x", "", 0);
+            key(p, "Enter", { isComposing: true }); type(p, "   "); key(p, "Enter");""")
+        self.assertEqual(self.typed(), [])
+        self.do("clock.now += 200000; pass(1100);")             # the assistant stopped
+        self.do(send)
+        self.assertEqual(self.typed(), [])
+        self.assertEqual(self.do('return panel("document").bits.field.placeholder;'), "Juniper isn't running")
+
+    # ---- where they are
+
+    def test_they_keep_clear_of_each_other_and_follow_the_orb(self):
+        self.paper()
+        self.chat()
+        a, b = self.place(), self.place("conversation")
+        self.assertEqual(b[0] + b[2], a[0] - 8)
+        self.do("""point("pointerdown", 150, 150); pointer.x -= 1000;
+            window.say("pointermove", { isTrusted: true, pointerId: 1, buttons: 1, screenX: pointer.x, screenY: pointer.y });
+            window.say("pointerup", { isTrusted: true }); pass(1100);""")
+        orb = self.do("return theWindow.getBounds();")
+        a, b = self.place(), self.place("conversation")
+        self.assertEqual((a[0], b[0]), (orb["x"] + 308, orb["x"] + 308 + 448))
+
+    def test_on_a_small_screen_they_never_hide_the_orb_or_each_other(self):
+        self.do("Object.assign(area, { width: 800, height: 600 }); theWindow.setBounds({ x: 400, y: 57, width: 300, height: 384 }); theWindow.shown = true;")
+        self.paper()
+        self.chat()
+        self.assertNotEqual(self.place()[:2], self.place("conversation")[:2])
+        self.assertTrue(self.do("return theWindow.tops > 0;"))
+        for x, y, w, h in (self.place(), self.place("conversation")):
+            self.assertTrue(0 <= x <= 800 - w and 25 <= y <= 625 - h)
+
+    def test_never_over_setups_window(self):
+        self.paper()
+        self.assertTrue(self.do('return panel("document").over !== false;'))
+        self.do("""window.say("contextmenu", { isTrusted: true, clientX: 150, clientY: 150, preventDefault() {} });
+            menus.at(-1).find((m) => (m.label || "").startsWith("Set it up")).click(); pass(100);""")
+        self.assertFalse(self.do('return panel("document").over;'))
+        self.assertTrue(self.do("return theWindow.over;"))
+        self.chat()
+        self.assertFalse(self.do('return panel("conversation").over;'))
+        self.do("setupNow().close(); pass(100);")
+        self.assertTrue(self.do('return panel("document").over && panel("conversation").over;'))
+
+    def test_moved_by_hand_it_stays_there_and_its_kept(self):
+        self.paper()
+        x, y, w, h = self.place()
+        self.do('const p = panel("document"); drag(p, p.bits.top, 0, 0); pass(1100);')
+        self.assertIsNone(self.file("orb/window/panels.json"))  # a click on its top isn't a move
+        self.do('const p = panel("document"); drag(p, p.bits.top, -200, 40); pass(1100);')
+        self.assertEqual(self.place(), (x - 200, y + 40, w, h))
+        self.do('const p = panel("document"); drag(p, p.bits.grip, 60, -1000); pass(1100);')
+        self.assertEqual(self.place(), (x - 200, y + 40, w + 60, 240))
+        self.assertEqual(self.file("orb/window/panels.json")["document"],
+                         {"width": w + 60, "height": 240, "scale": 1, "at": {"x": x - 200, "y": y + 40}})
+        self.tell("back")
+        self.assertEqual(self.place(), (HERE - 8 - w - 60, 57, w + 60, 240))
+
+    def test_where_it_was_kept(self):
+        """Even if the file makes no sense."""
+        usual = (HERE - 8 - 440, 57, 440, 560)
+        for kept, place in (("[]", usual), ('{"document": 5}', usual),
+                            ('{"document": {"width": 500, "height": 300, "at": {"x": 10, "y": 90}}}', (10, 90, 500, 300)),
+                            ('{"document": {"width": "wide", "height": -4, "scale": 40, "at": {"x": 1e9, "y": 0}}}',
+                             (1000, 25, 440, 240))):
+            with self.subTest(kept):
+                Orb.setUp(self)               # one that hasn't started yet
+                self.do(f"put('orb/window/panels.json', {json.dumps(kept)}); beat(); start(); pass(50);")
+                self.paper()
+                self.assertEqual(self.place(), place)
+
+    # ---- asked for out loud
+
+    def test_what_is_said_out_loud(self):
+        self.tell("show", "conversation")
+        self.assertEqual(self.up(), ["conversation"])
+        self.assertFalse(self.do('return panel("conversation").focused;'))
+        self.paper()
+        self.tell("bigger")                   # the last to come up
+        self.assertEqual(self.place()[2:], (528, 672))
+        self.assertEqual(self.do('return panel("document").root.style.fontSize;'), "16px")
+        self.tell("smaller", "conversation")
+        self.assertEqual(self.place("conversation")[2:], (323, 442))
+        self.tell("close")
+        self.assertEqual(self.up(), ["document"])
+        self.tell("close", "document")
+        self.assertEqual(self.up(), [])
+        self.tell("close")                    # nothing there: nothing happens
+        self.do('put("state/panel.json", { id: "late", do: "show", which: "conversation", ts: clock.now / 1000 - 20 }); pass(1100);')
+        self.assertEqual(self.up(), [])
+
+    def test_the_other_screen(self):
+        self.paper()
+        before = self.place()
+        self.tell("move")
+        self.assertEqual(self.place(), before)                  # there's only the one
+        self.do("screens.push({ id: 2, workArea: { x: 1440, y: 0, width: 1920, height: 1080 } });")
+        self.tell("move")
+        self.assertGreaterEqual(self.place()[0], 1440)
+        self.tell("move")
+        self.assertLess(self.place()[0], 1440)
+
+    def test_one_that_breaks_comes_back(self):
+        self.paper()
+        self.do('panel("document").webContents.forcefullyCrashRenderer(); pass(1100);')
+        self.assertEqual(self.up(), [])
+        self.do("beat(); pass(10000);")
+        self.assertEqual(self.up(), ["document"])
 
 
 class Alerts(Orb):

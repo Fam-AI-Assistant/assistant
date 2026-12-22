@@ -394,7 +394,7 @@ class Briefing(MorningCase):
         self.assertEqual(titles, ["Weather", "Your teams", "Markets", "Headlines", "This week"])
         self.assertEqual(rec["outside_parts"], list(morning_briefing.OUTSIDE_PARTS))
         cards_in = [x for b in rec["blocks"] for x in b["blocks"] if x["type"] == "card"]
-        self.assertEqual([c["panel"] for c in cards_in], ["weather", "scores", "markets", "markets", "markets"])
+        self.assertEqual([c["panel"] for c in cards_in], ["weather", "weather", "scores", "markets", "markets", "markets"])
         self.assertIsNone(canvas.on_screen(OWNER))                         # saved, not put up
         read = screen_text.read(rec, OWNER, now=NOW)
         self.assertIn("Headlines", read.outside)

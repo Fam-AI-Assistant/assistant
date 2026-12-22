@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the orb's buttons ask for, and the alerts the orb shows.
+"""What the orb's buttons ask for, the alerts it shows, and its panels.
 
 The orb and the assistant are two programs that leave each other small files,
 so either can stop without the other (signals.py has the rest of them).
@@ -9,12 +9,27 @@ so either can stop without the other (signals.py has the rest of them).
                       mute or unmute. The newest one is the one that counts.
   orb/muted.json      whether it's muted, kept through a restart: a voice
                       that comes back by itself at night is the wrong surprise
-  orb/window/beat.json {"at", "pid", "seen"}: the orb is up, and whether
-                      anybody could see it (not behind a lock, say)
+  state/document.json the document that's up on the Mac's screen, laid out for
+                      the orb to draw: "key" is this showing of it, "go"
+                      changes with anything in it (a card's figures, say)
+  state/document_drawn.json {"key", "go", "at"}: the orb has it on the screen
+  state/document_closed.json {"key"}: somebody closed it there
+  state/typed/        what was typed in a panel, a file each: {"text",
+                      "about", "began", "ts"}. Whoever removes one has it: the
+                      assistant to act on it, or the orb to say it wasn't sent.
+                      An old one is the orb's
+  state/panel.json    {"id", "do", "which", "ts"}: something about a panel said
+                      out loud (console.py), for the orb to do
+  orb/window/beat.json {"at", "pid", "seen", "panels"}: the orb is up, whether
+                      anybody could see it (not behind a lock, say), and which
+                      panels are open
   orb/alerts/         one file for each alert on the orb:
     <id>.json         what it says, left by whichever program had the alert
     <id>.shown        the orb has it on the screen (the "go" it was sent with)
     <id>.closed       somebody closed it there
+
+A document counts as drawn once the orb says that very drawing is on the
+screen, never because it was sent.
 
 An alert only counts as shown once the orb says so. If the orb isn't up, or
 nobody could see it, or it doesn't say so in a few seconds, alerts.py goes on
@@ -30,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -37,7 +53,7 @@ import secrets
 import sys
 import time
 
-from assistant import household, json_state, messages, private_logs, secret_shapes, signals
+from assistant import canvas, household, json_state, messages, private_logs, secret_shapes, signals
 from assistant.vlog import log
 
 ASKS = ("stop", "replay", "mute", "unmute")
@@ -49,6 +65,14 @@ SWEEP_EVERY_S = 2
 KEPT_S = 24 * 3600                            # an alert nobody closed leaves the orb; it's still in Messages
 MOST = 20
 TITLE_MAX, TEXT_MAX = 100, 600
+PANELS = ("document", "conversation")
+PANEL_DOES = ("show", "close", "bigger", "smaller", "move", "back")
+PANELS_EVERY_S = 0.5
+CARDS_EVERY_S = 30                            # how often the figures on a document that's up are looked at again
+DOCUMENT_KEPT_S = 24 * 3600                   # nobody closed it, and it leaves the screen; it's still saved
+TYPED_MOST, ABOUT_MOST = 4000, 120
+TYPED_KEPT_S = 24 * 3600                      # one no orb came back for
+_TYPED = re.compile(r"[0-9a-z]{1,64}")
 _ID = re.compile(r"[0-9a-f]{12}")
 _said_trouble = False
 
@@ -158,6 +182,159 @@ def up(now: float | None = None) -> bool:
 def can_be_seen(now: float | None = None) -> bool:
     d = beat()
     return bool(d and d.get("seen") is True and up(now))
+
+
+# ---- the panels ------------------------------------------------------------------------------------------
+
+def panels_up() -> list[str]:
+    """Which panels are open on a screen somebody could see."""
+    d = beat()
+    open_now = d.get("panels") if d else None
+    return [p for p in PANELS if p in open_now] if isinstance(open_now, list) and can_be_seen() else []
+
+
+def may_tell(do: str, which: str = "") -> bool:
+    """Whether the orb would do this just now."""
+    if do == "show":
+        return can_be_seen()
+    there = panels_up()
+    return which in there if which else bool(there)
+
+
+def tell_panel(do: str, which: str = "") -> bool:
+    """Has the orb do something about a panel. `which` is "" for the last one used."""
+    if do not in PANEL_DOES or which not in ("", *PANELS):
+        return False
+    try:
+        private_logs.owner_only(signals.folder())
+        json_state.write(signals.folder() / "panel.json",
+                         {"id": secrets.token_hex(8), "do": do, "which": which, "ts": time.time()})
+        return True
+    except (OSError, ValueError) as e:
+        log(f"[orb] the orb couldn't be told about a panel ({type(e).__name__})")
+        return False
+
+
+def take_typed(now: float | None = None) -> list[dict]:
+    """What was typed in the panels since the last look, oldest first:
+    [{"text", "about", "began"}]. Removing the file is what makes it ours; one
+    the orb took back first was told to be not sent, so it isn't acted on."""
+    now = time.time() if now is None else now
+    try:
+        there = [p for p in (signals.folder() / "typed").glob("*.json") if _TYPED.fullmatch(p.stem)]
+    except OSError:
+        return []
+    got = []
+    for path in there:
+        d = json_state.read(path, None)
+        if isinstance(d, dict) and ASK_FRESH_S < abs(now - _number(d.get("ts"))) < TYPED_KEPT_S:
+            continue                          # too late (the Mac slept, say): the orb takes it back and says so
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        if not isinstance(d, dict) or not isinstance(d.get("text"), str) or not d["text"].strip():
+            continue
+        ts, began = _number(d.get("ts")), _number(d.get("began"))
+        if abs(now - ts) > ASK_FRESH_S:
+            continue
+        got.append({"text": d["text"][:TYPED_MOST], "about": str(d.get("about") or "")[:ABOUT_MOST],
+                    "began": began if 0 < began <= ts else ts, "ts": ts})
+    return sorted(got, key=lambda d: d["ts"])
+
+
+def _number(value) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+async def hear_typed(put, stop: asyncio.Event, every_s: float = LOOK_EVERY_S) -> None:
+    """Hands on what's typed in a panel: `put(text, began, about)`."""
+    while not stop.is_set():
+        try:
+            for d in await asyncio.to_thread(take_typed):
+                put(d["text"], d["began"], d["about"])
+        except Exception as e:
+            log(f"[orb] what was typed at the orb wasn't taken ({type(e).__name__})")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), every_s)
+
+
+class Paper:
+    """The document that's up at the Mac, kept where the orb draws it from,
+    and what the orb says about it kept in the line's records."""
+
+    def __init__(self, line: str | None = household.MAC):
+        self.line = line
+        self._laid: dict | None = None        # what's in document.json: {"key", "go", ...}
+        self._cards: list[dict] = []          # the figures in it
+        self._filled_at = 0.0
+        self._drawn = ""                      # the last drawing already in the records
+
+    @staticmethod
+    def _file(name: str):
+        return signals.folder() / name
+
+    def _clear(self) -> None:
+        self._laid, self._cards = None, []
+        self._file("document.json").unlink(missing_ok=True)
+
+    def look(self, now: float | None = None) -> None:
+        """Once round. Blocking."""
+        now = time.time() if now is None else now
+        up = canvas.on_screen(self.line) if household.may(self.line, "documents") else None
+        if up is None:
+            self._clear()
+            return
+        rec, sent = up
+        key = f"{rec['id']}:{int(sent.get('version') or 0)}:{sent.get('at')}"
+        closed = json_state.read(self._file("document_closed.json"), None)
+        if isinstance(closed, dict) and closed.get("key") == key or now - _number(sent.get("at")) > DOCUMENT_KEPT_S:
+            canvas.take_down(self.line, at=sent.get("at"))
+            self._clear()
+            return
+        if int(sent.get("version") or 0) != int(rec["version"]):
+            # It changed since it was sent, and what was sent isn't kept: the
+            # drawing of it stays, if there is one, until it's put up again.
+            if self._laid is None:
+                was = json_state.read(self._file("document.json"), None)
+                self._laid = was if isinstance(was, dict) and was.get("key") == key else None
+            if self._laid is None or self._laid.get("key") != key:
+                self._clear()
+            return
+        if self._laid is None or self._laid.get("key") != key or not 0 <= now - self._filled_at < CARDS_EVERY_S:
+            page, figures = canvas.drawing(rec, self.line, now)
+            go = hashlib.sha256(json.dumps(page, sort_keys=True).encode()).hexdigest()[:16]
+            if self._laid is None or (self._laid.get("key"), self._laid.get("go")) != (key, go):
+                private_logs.owner_only(signals.folder())
+                laid = {"key": key, "go": go, **page}
+                json_state.write(self._file("document.json"), laid)
+                self._laid, self._cards = laid, figures
+            self._filled_at = now
+        self._note_drawn(rec, sent)
+
+    def _note_drawn(self, rec: dict, sent: dict) -> None:
+        told = json_state.read(self._file("document_drawn.json"), None)
+        mark = json.dumps(told, sort_keys=True) if isinstance(told, dict) else ""
+        if not mark or mark == self._drawn or (told.get("key"), told.get("go")) != (self._laid["key"], self._laid["go"]):
+            return
+        canvas.drew(self.line, rec["id"], rec["version"], self._cards,
+                    now=max(_number(told.get("at")), _number(sent.get("at"))))
+        self._drawn = mark
+
+
+async def keep_paper(stop: asyncio.Event, every_s: float = PANELS_EVERY_S) -> None:
+    """Keeps what the orb draws the same as what's up."""
+    paper, trouble = Paper(), ""
+    while not stop.is_set():
+        try:
+            await asyncio.to_thread(paper.look)
+            trouble = ""
+        except Exception as e:
+            if type(e).__name__ != trouble:   # once, not twice a second
+                trouble = type(e).__name__
+                log(f"[orb] the document that's up couldn't be laid out for the orb ({trouble})")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), every_s)
 
 
 # ---- alerts on the orb --------------------------------------------------------------------------------
