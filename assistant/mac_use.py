@@ -16,6 +16,8 @@ pick. Typed by the owner at the Mac's keyboard, in a Terminal window:
 It only runs in a real Terminal window, so no conversation or background job
 can answer it (and the hooks refuse the command there too).
 
+Setup asks them too, all of them or one item opened by itself (./setup.sh open).
+
 The menu, item by item (household.MAC_ITEMS): each shows what it does, what it
 takes, our recommendation and the risk in plain words, then does what the
 owner picks. Whether others use the Mac changes only our recommendation and
@@ -44,17 +46,14 @@ Everything here is our recommendation, and the owner's to change.
 """
 from __future__ import annotations
 
-import json
 import os
 import sys
 import time
 from dataclasses import dataclass
 
-from assistant import alerts, choices, household, json_state, messages
+from assistant import alerts, household, json_state, messages, setup_engine
 
 OFF, READ, CHANGE, ON = household.OFF, household.READ, household.CHANGE, household.ON
-_YES = {"y", "yes", "yeah", "yep", "sure"}
-_NO = {"n", "no", "nope"}
 SHARED_RISK = "Others use this Mac: anyone in the room, children included, could ask for this."
 
 
@@ -111,29 +110,14 @@ MENU = {
                   "and the assistant's own folder, where these choices live, stays closed to it, reading included; "
                   "those checks go by patterns, though, and a clever command could find a way they don't name."),
 }
+# What each is called when it's opened by itself (setup_steps.py).
+SHORT = {"mail": "mail", "calendar": "calendar", "notes": "notes", "jobs": "background jobs", "documents": "documents",
+         "briefing": "morning briefing", "upkeep": "self-check", "paid": "paid searches", "files": "shell and files"}
 _RANK = {OFF: 0, READ: 1, ON: 2, CHANGE: 2}
 
 
 def _say(text: str = "") -> None:
     print(text)
-
-
-def _ask(question: str, answers: dict[str, str]) -> str:
-    """Asks until one of the answers' keys is typed. Ctrl-C or the end of input stops everything."""
-    while True:
-        got = input(question + " ").strip().lower()
-        if got in answers:
-            return answers[got]
-        _say("Type one of: " + ", ".join(sorted(a for a in answers if a)) + (", or press Return" if "" in answers
-                                                                              else "") + ".")
-
-
-def _yes_no(question: str, keep: bool | None = None) -> bool:
-    hint = "(yes or no)" if keep is None else "(YES or no)" if keep else "(yes or NO)"
-    answers = {**{w: "yes" for w in _YES}, **{w: "no" for w in _NO}}
-    if keep is not None:
-        answers[""] = "yes" if keep else "no"
-    return _ask(f"{question} {hint}", answers) == "yes"
 
 
 def _level_words(what: str, level: str) -> str:
@@ -167,13 +151,15 @@ def describe(house: household.Household | None = None) -> list[str]:
     return out
 
 
-def _raw() -> dict:
-    text = household.path().read_text(encoding="utf-8")
-    return json_state.strict(text)
-
-
-def _save(answer: dict) -> None:
-    household.save(_raw(), mac_use=answer)
+def _save(answer: dict, was: dict | None = None) -> None:
+    """`was`: the answer these questions started from. If it's another one by
+    now (closed from another window, say), nothing is saved over it."""
+    def same(data: dict) -> dict:
+        there = data.get("mac_use")
+        if was is not None and (there if isinstance(there, dict) else {}) != was:
+            raise household.Problem("how this Mac is used was changed somewhere else while you were answering")
+        return data
+    household.change(same, mac_use=answer)
     try:                                      # made here, at the keyboard, and told here (_tell): not told twice
         json_state.write(household.folder(household.MAC) / "mac-told.json", {"state": household.mac_state()})
     except OSError:
@@ -195,90 +181,109 @@ def _tell(before: dict[str, str], after: dict[str, str]) -> None:
                      "that wasn't you, run python -m assistant.mac_use close there.", security=True)
 
 
-def _how_far(what: str, level: str) -> str:
+def how_far(what: str, level: str) -> str:
     """A level in the menu's own words."""
     return {OFF: "closed", READ: "reading only", CHANGE: f"reading and {MENU[what].acting}", ON: "on"}[level]
 
 
-def _pick(what: str, others: bool, now: str = OFF) -> str:
-    """One item on the menu: its card, then the owner's pick. Return keeps it as
-    it is `now`, so going through the questions again changes nothing by itself."""
+def _pick(what: str, others: bool, now: str = OFF):
+    """One item on the menu: its card, then the owner's pick. No answer keeps it
+    as it is `now`, so going through the questions again changes nothing by itself."""
     item = MENU[what]
     levels = household.MAC_ITEMS[what]
-    recommended = "closed, since others use this Mac" if others else item.alone
-    risk = f"{SHARED_RISK} {item.risk}" if others else item.risk
-    _say("")
-    for line in choices.card(f"{item.name[0].upper()}{item.name[1:]}", item.what, item.needs, recommended, risk):
-        _say(line)
-    left = "leaves it closed" if now == OFF else f"keeps it as it is, {_how_far(what, now)}"
-    answers = {"": now, "closed": OFF, "close": OFF, "off": OFF, "no": OFF}
+    name = f"{item.name[0].upper()}{item.name[1:]}"
+    picks = [setup_engine.Pick(OFF, "closed", also=("close", "off", "no"))]
     if CHANGE in levels:
-        answers.update({"read": READ, "reading": READ, item.acting: CHANGE, "both": CHANGE})
-        question = f"{item.name[0].upper()}{item.name[1:]} here: closed, reading only, or reading and {item.acting}? " \
-                   f"(closed / read / {item.acting}; Return {left})"
+        ask = f"{name} here: closed, reading only, or reading and {item.acting}?"
+        picks += [setup_engine.Pick(READ, "read", also=("reading",)),
+                  setup_engine.Pick(CHANGE, item.acting, also=("both",))]
     else:
-        answers.update({"on": ON, "yes": ON, "open": ON})
-        question = f"{item.name[0].upper()}{item.name[1:]} here: on or closed? (on / closed; Return {left})"
-    level = _ask(question, answers)
-    if level == CHANGE:
-        _say(f"Before {item.acting} anything it asks yes or no out loud (unless you turn off Ask before "
-             "acting), and whoever is at the Mac can answer.")
+        ask = f"{name} here: on or closed?"
+        picks.insert(0, setup_engine.Pick(ON, "on", also=("yes", "open")))
+    level = yield setup_engine.Question(
+        f"the Mac.{what}", ask, setup_engine.ONE_OF, title=name, picks=tuple(picks), keep=now,
+        card=setup_engine.card(item.what, item.needs, "closed, since others use this Mac" if others else item.alone,
+                               f"{SHARED_RISK} {item.risk}" if others else item.risk),
+        keep_says="leaves it closed" if now == OFF else f"keeps it as it is, {how_far(what, now)}")
     return level
 
 
-def interview() -> int:
+def questions(say, part: str = ""):
+    """The questions, one at a time (setup_engine.py). `part`: only that item,
+    if the rest of the owner's answer still stands. If it doesn't, they're all
+    asked. Nothing is saved until the last one."""
     house = household.load()
     if house.problem:
-        _say(f"The household file can't be used yet ({house.problem}). Finish setting up the household first.")
-        return 1
+        say(f"The household file can't be used yet ({house.problem}). Finish setting up the household first.")
+        return False
     before = _open_now()                      # all closed when an old answer no longer stands
-    was_only_owner = house.mac_use.get("only_owner") if household.mac_answered() else None
-    _say("A few questions about this Mac. Nothing is decided for you, and you can run this again any time.")
-    _say("")
-    _say("The assistant at the Mac answers whoever is talking to it. It can't tell voices apart, so anything it can")
-    _say("reach here, anyone at the Mac can ask about.")
-    _say("")
-    others = _yes_no("Does anyone besides you ever use this Mac or talk to the assistant here, even now and then "
-                     "(family, guests, a sitter)?", None if was_only_owner is None else not was_only_owner)
-    if not others:
-        named = [p.name for p in house.people.values() if p.tier != household.OWNER]
-        if named:
-            others = not _yes_no("Your household list also has " + ", ".join(named)
-                                 + ". To be sure: none of them use this Mac or talk to the assistant here?",
-                                 was_only_owner or None)
-    answer = {"only_owner": not others, "people": sorted(house.people), "owner": household.owner().id,
-              "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: OFF for what in household.AT_THE_MAC}}
-    _say("")
-    opened = [f"{MENU[w].name} ({_how_far(w, before[w])})" for w in household.AT_THE_MAC if before[w] != OFF]
-    if others and opened:
-        _say("Open here now: " + ", ".join(opened) + ".")
-        _say("On a Mac others use we recommend closing it all: anyone in the room, children included, could ask")
-        _say("for it. It's your call, though. Say no to go through them one at a time; Return keeps each as it is.")
-        # The Mac was theirs alone when they opened these, so it takes a typed answer, not Return.
-        ask = not _yes_no("Close everything private to you here, as we recommend?", None if was_only_owner else False)
-    elif others:
-        _say("Then we recommend keeping everything private to you closed here: anyone in the room, children")
-        _say("included, could ask for it. It's your call, though. Your things are on your own phone if you set the")
-        _say("app up.")
-        ask = not _yes_no("Keep everything private to you closed here, as we recommend?", True)
+    stands = household.mac_answered()
+    was_only_owner = house.mac_use.get("only_owner") if stands else None
+    if part and not stands:
+        say("How this Mac is used hasn't been answered since the household was last changed, so all of it is asked.")
+        part = ""
+    if part:
+        others, asked = not was_only_owner, (part,)
     else:
-        _say("Then you choose what of yours the assistant may reach here. Remember: if anyone else ever does sit")
-        _say("down or talk to it here, they could ask about it too. Return leaves an item the way it is now.")
-        ask = True
-    if ask:
-        for what in household.AT_THE_MAC:
-            answer[what] = _pick(what, others, before[what])
+        others = yield from _who(say, house, was_only_owner)
+        asked = household.AT_THE_MAC if (yield from _open_any(say, others, was_only_owner, before)) else ()
+    levels = dict(before) if part else {what: OFF for what in household.AT_THE_MAC}
+    for what in asked:
+        levels[what] = yield from _pick(what, others, before[what])
+        if levels[what] == CHANGE:
+            say(f"Before {MENU[what].acting} anything it asks yes or no out loud (unless you turn off Ask before "
+                "acting), and whoever is at the Mac can answer.")
     later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
-    if later:
-        _say("")
-        _say("Not offered here yet, so closed: " + ", ".join(later) + ".")
-    _save(answer)
+    if later and not part:
+        say("Not offered here yet, so closed: " + ", ".join(later) + ".")
+    _save({"only_owner": not others, "people": sorted(house.people), "owner": household.owner().id,
+           "answered": time.strftime("%Y-%m-%d %H:%M"), **levels}, was=house.mac_use)
     _tell(before, _open_now())
-    _say("")
-    _say("Saved. Here's what's open now:")
+    say("")
+    say("Saved. Here's what's open now:")
     for line in describe():
-        _say("  " + line)
-    return 0
+        say("  " + line)
+    return True
+
+
+def _who(say, house: household.Household, was_only_owner: bool | None):
+    """Whether anyone but the owner uses this Mac."""
+    others = yield setup_engine.yes_no(
+        "the Mac.others", "Does anyone besides you ever use this Mac or talk to the assistant here, even now and then "
+        "(family, guests, a sitter)?", None if was_only_owner is None else not was_only_owner,
+        about=("A few questions about this Mac. Nothing is decided for you, and you can change your answers any time.",
+               "The assistant at the Mac answers whoever is talking to it. It can't tell voices apart, so anything it "
+               "can reach here, anyone at the Mac can ask about.",
+               "Saying \"go deep\" or setting an effort level uses your plan faster, so those work here only while "
+               "nobody but you uses this Mac."))
+    named = [p.name for p in house.people.values() if p.tier != household.OWNER]
+    if not others and named:
+        others = not (yield setup_engine.yes_no(
+            "the Mac.sure", "Your household list also has " + ", ".join(named) + ". To be sure: none of them use this "
+            "Mac or talk to the assistant here?", was_only_owner or None))
+    return others
+
+
+def _open_any(say, others: bool, was_only_owner: bool | None, before: dict[str, str]):
+    """Whether to go through the items. If not, they're all closed."""
+    opened = [f"{MENU[w].name} ({how_far(w, before[w])})" for w in household.AT_THE_MAC if before[w] != OFF]
+    if not others:
+        say("Then you choose what of yours the assistant may reach here. Remember: if anyone else ever does sit "
+            "down or talk to it here, they could ask about it too. No answer leaves an item the way it is now.")
+        return True
+    if opened:
+        # When the Mac was theirs alone when they opened these, it takes a real answer, not just Return.
+        return not (yield setup_engine.yes_no(
+            "the Mac.close", "Close everything private to you here, as we recommend?", None if was_only_owner else False,
+            about=("Open here now: " + ", ".join(opened) + ".",
+                   "On a Mac others use we recommend closing it all: anyone in the room, children included, could ask "
+                   "for it. It's your call, though. Say no to go through them one at a time; each stays as it is "
+                   "unless you change it.")))
+    return not (yield setup_engine.yes_no(
+        "the Mac.closed", "Keep everything private to you closed here, as we recommend?", True,
+        about=("Then we recommend keeping everything private to you closed here: anyone in the room, children "
+               "included, could ask for it. It's your call, though. Your things are on your own phone if you set the "
+               "app up.",)))
 
 
 def close() -> int:
@@ -288,7 +293,7 @@ def close() -> int:
     house = household.load()
     owner = household.owner()
     try:
-        data = _raw()
+        data = household.raw()
         people = sorted(data.get("people") or {}) if isinstance(data.get("people"), dict) else []
         _save({"only_owner": False, "people": people, "owner": owner.id if owner else None,
                "answered": time.strftime("%Y-%m-%d %H:%M"), **{what: OFF for what in household.MAC_ITEMS}})
@@ -318,7 +323,14 @@ def alerts_at_the_keyboard() -> int:
     _say("")
     _say("If any of these wasn't you, look into it before clearing: python -m assistant.mac_use show says what's")
     _say("open now, and python -m assistant.mac_use close closes it all.")
-    if not _yes_no("Clear these now that you've seen them?", False):
+    clear = setup_engine.yes_no("alerts.clear", "Clear these now that you've seen them? (yes or NO)", False)
+    while True:
+        try:
+            yes = clear.read(input(clear.ask + " "))
+            break
+        except setup_engine.DoesntFit as e:
+            _say(str(e))
+    if not yes:
         _say("Left as they are.")
         return 0
     done = messages.clear_for_owner([m["id"] for m in waiting if m.get("id")])
@@ -340,12 +352,15 @@ def main(argv: list[str]) -> int:
         print("This is the owner's own answer, so it only runs in a Terminal window at the Mac, typed by them, "
               "never from Claude Code.")
         return 1
+    if cmd == "ask":
+        from assistant import setup           # it asks these too, so it comes the other way round
+        return setup.one("the Mac")
     try:
-        return {"ask": interview, "close": close, "alerts": alerts_at_the_keyboard}[cmd]()
+        return {"close": close, "alerts": alerts_at_the_keyboard}[cmd]()
     except (EOFError, KeyboardInterrupt):
         print("\nStopped. Nothing changed.")
         return 1
-    except (OSError, ValueError, household.Problem, json.JSONDecodeError) as e:
+    except (OSError, ValueError) as e:
         print(f"That couldn't be saved ({type(e).__name__}). Nothing changed.")
         return 1
 

@@ -33,13 +33,19 @@ someone else was the owner, everything stays closed. Saving the file keeps
 whatever answer is already on disk unless mac_use.py hands in a new one, so
 nothing else that saves the file can open it.
 
+One save at a time, across windows and programs (household.lock). change() reads
+the file and saves what's made of it with nobody else's save in between.
+
 Anything that doesn't make sense counts as the least it could mean. A file that
 can't be read leaves nobody as the owner, every line a guest's and every switch
 off, until it's mended. An unknown line, person or tier is a guest.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, time
@@ -222,17 +228,42 @@ def load() -> Household:
 _KEEP = object()
 
 
+@contextlib.contextmanager
+def _alone():
+    private_logs.owner_only(private_logs.HOME)
+    with open(os.open(private_logs.HOME / "household.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def raw() -> dict:
+    """What's written in the file, good or not; {} if it can't be read."""
+    try:
+        got = json_state.strict(path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
 def save(data: dict, mac_use=_KEEP) -> Household:
     """Checks it first, so what's on disk was always good when it was written.
     Only setup and the owner's approved changes call this. The owner's answer
     about the Mac is kept as it is on disk (none, if the file can't be read)
     unless `mac_use` is given, which only mac_use.py does."""
+    with _alone():
+        return _save(data, mac_use)
+
+
+def change(what, mac_use=_KEEP) -> Household:
+    """Saves what `what` makes of the file as it stands right now."""
+    with _alone():
+        return _save(what(raw()), mac_use)
+
+
+def _save(data: dict, mac_use) -> Household:
     data = {k: v for k, v in data.items() if k != "mac_use"}
     if mac_use is _KEEP:
-        try:
-            mac_use = json_state.strict(path().read_text(encoding="utf-8")).get("mac_use")
-        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-            mac_use = None
+        mac_use = raw().get("mac_use")
     if isinstance(mac_use, dict):
         data["mac_use"] = mac_use
     text = json.dumps(data, indent=1, ensure_ascii=False)

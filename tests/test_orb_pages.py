@@ -792,7 +792,7 @@ class TheInstall(Orb):
         self.assertEqual(self.there(), ["Installing the assistant", *install_steps.CARD, "0.4 of about 1.7 GB so far.", "Hide"])
         self.assertLess(install_steps.BEAT_S * 3, int(re.search(r"RECORD_STALE_S = (\d+)", FILES["state.js"])[1]))
         self.assertIn(f"MAY_START = {json.dumps(['again', 'rename'])};", FILES["main.js"])
-        self.assertIn("start", setup.STEPS)
+        self.assertIn("start", [s.name for s in setup.STEPS])
         self.assertEqual(json_state.read(install_steps._path(), {})["what"], "install")
 
 

@@ -316,7 +316,7 @@ class OnlyTheOwnerAtTheKeyboard(Case):
         answer(mail="read")
         code, said, _ = self.run_it([], ["yes", ""])                    # Return alone isn't an answer here
         self.assertEqual(code, 1)
-        self.assertIn("Type one of", said)
+        self.assertIn("Type yes or no.", said)
         self.assertEqual(hh.mac_level("mail"), hh.READ)                  # stopped, so nothing changed
         self.run_it([], ["yes", "yes"])
         self.assertEqual(hh.mac_level("mail"), hh.OFF)

@@ -144,7 +144,7 @@ Terminal (in Applications, Utilities) and type each command.
 3. **Set it up.** `./setup.sh` asks one question at a time. Type it yourself;
    it won't run from Claude Code. Stop any time: `./setup.sh` again picks up
    where it stopped, and `./setup.sh again` goes through every step with your
-   answers kept.
+   answers kept. Later, `./setup.sh open` changes just one thing.
 4. **Start it.** If you had it start when you log in, it's already running.
    If not, `./run.sh` starts it in that window (`./run.sh --no-voice` for
    typing only), and Ctrl-C stops it.
@@ -170,7 +170,7 @@ tell them to open Terminal and type it.
 | Talk key | Which key you hold to talk. The right Option key is a good choice on a laptop |
 | The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. Return leaves an item as it is, which is closed until you open it |
 | Mail and calendar | Only if you opened them in the step before: how to connect them, and a check that it worked |
-| Choices | Clean language, asking before acting, open mic, and how it treats what it reads |
+| Choices | Clean language, asking before acting, open mic, how it treats what it reads, and whether the Mac shows how full your plan is |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 
 **The first time it listens,** macOS asks to let it use the microphone; say
@@ -210,10 +210,8 @@ middle of a longer sentence they're just words.
 "Go deep" and an effort level last for that day's conversation, or until the
 assistant is started again. They use your plan faster, so at the Mac they work
 only if you told setup that nobody else uses it. The usage report is yours too:
-the Mac says it only if you turn on `show_usage`. To do that, open Claude Code
-in the `assistant-app` folder and ask it, "Turn on show_usage in this
-assistant's settings, using the change function in `assistant/config.py`."
-Anyone at the Mac can hear it then.
+the Mac says it only if you turn on "Plan usage at the Mac", one of setup's
+choices (`./setup.sh open plan usage`). Anyone at the Mac can hear it then.
 
 ## The orb
 
@@ -276,11 +274,17 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Add a key, or change anything else in setup | `./setup.sh again` |
+| Change one thing from setup: its name, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which |
+| The same, when you know its name | `./setup.sh open talk key` |
+| Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
 
+Opened by itself, a thing asks only its own questions. Return keeps it as it
+is. If the assistant has to start again for the change to take hold, setup does
+that at a quiet moment.
+
 Adding or removing someone in the household closes everything of yours at the
-Mac until you answer that step again.
+Mac until you answer that step again, so setup asks it right after.
 
 Every other rule is written down in `RECOMMENDATIONS.md`, with why we
 recommend it and what turning it off risks. Your own Claude Code can change
@@ -321,7 +325,7 @@ if you left them out on purpose.
 | Nothing happens when you hold the talk key | Input Monitoring, as above, then start it again. The typing page works meanwhile |
 | It hears the key but not you | System Settings, Privacy & Security, Microphone |
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
-| Web search finds nothing | Both keys have to be saved: `./setup.sh again` |
+| Web search finds nothing | Both keys have to be saved: `./setup.sh open keys` |
 | It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
 | It doesn't talk | It may be muted: press Unmute on the orb, or `.venv/bin/python -m assistant.orb_controls unmute` |
 | The orb is gone | It was quit. Open it from the Applications folder in your home folder |

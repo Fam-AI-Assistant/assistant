@@ -7,6 +7,8 @@
 # Terminal window, after ./start.sh. Stopping halfway keeps what's done.
 #   ./setup.sh           start, or pick up where it stopped
 #   ./setup.sh again     every step again, keeping what's saved unless you change it
+#   ./setup.sh open      change just one thing: lists them, how each is set now, and asks which
+#   ./setup.sh open talk key   (or any other by its name)
 #   ./setup.sh show      what's set up and what's left
 set -euo pipefail
 cd "$(dirname "$0")"

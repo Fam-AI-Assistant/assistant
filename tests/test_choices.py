@@ -98,7 +98,9 @@ class TheOtherSwitches(Case):
         self.assertTrue(after_a_page().check("mcp__browser__browser", {"action": "press"}))   # a button that counts
 
     def test_choices_are_never_changed_from_a_conversation(self):
-        for cmd in ("python -c 'from assistant import choices; choices.save({\"ask_first\": \"off\"})'",):
+        for cmd in ("python -c 'from assistant import choices; choices.save({\"ask_first\": \"off\"})'",
+                    "python -c 'from assistant import config; config.change(mic_mode=\"open\")'",
+                    "python -c 'from assistant import config; config.apply(mic_mode=\"open\")'"):
             self.assertEqual(hooks.check("Bash", {"command": cmd}, str(self.notes)), hooks.CHOICES)
         self.assertEqual(hooks.check("Write", {"file_path": str(config.HOME / "settings.json"), "content": "{}"},
                                      str(self.notes)), hooks.PRIVATE)

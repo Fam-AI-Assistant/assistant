@@ -3,6 +3,8 @@
 """Who lives here and what each line may do, above all when the file is wrong."""
 import copy
 import json
+import threading
+import time
 import unittest
 from datetime import datetime
 
@@ -167,6 +169,35 @@ class ABadFile(Case):
         with self.assertRaises(hh.Problem):
             hh.save(change(["people", "sam"], None))
         self.assertEqual(hh.owner().id, "sam")
+
+    def test_what_is_written_is_there_to_mend_even_when_it_makes_no_sense(self):
+        self.assertEqual(hh.raw(), {})
+        for text, there in (("{", {}), ("[]", {}), ('{"people": 3}', {"people": 3})):
+            self.write(text)
+            self.assertEqual(hh.raw(), there)
+
+    def test_changes_at_the_same_moment_all_count(self):
+        hh.save(copy.deepcopy(GOOD))
+
+        def add(n):
+            def new(data):
+                time.sleep(0.01)                                           # long enough for the others to read too
+                return {**data, "people": {**data["people"], f"guest-{n}": {"name": f"Guest {n}", "tier": "guest"}}}
+            hh.change(new)
+        together = [threading.Thread(target=add, args=(n,)) for n in range(8)]
+        for t in together:
+            t.start()
+        for t in together:
+            t.join()
+        self.assertEqual(len(hh.load().people), len(GOOD["people"]) + 8)
+
+    def test_a_change_that_makes_no_sense_leaves_the_good_one_and_lets_go(self):
+        hh.save(copy.deepcopy(GOOD))
+        with self.assertRaises(hh.Problem):
+            hh.change(lambda data: {**data, "people": {}})
+        self.assertEqual(hh.load().problem, "")
+        hh.change(lambda data: {**data, "assistant": "Rowan"})
+        self.assertEqual(hh.assistant_name(), "Rowan")
 
     def test_it_sits_in_the_assistants_own_folder(self):
         self.assertEqual(hh.path().parent, config.HOME)

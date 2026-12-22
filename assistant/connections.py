@@ -25,7 +25,7 @@ import os
 import sys
 import time
 
-from assistant import config, private_logs
+from assistant import config, private_logs, setup_engine
 
 # What Claude Code calls them, and what we call them.
 NAMES = {"mail": "claude.ai Gmail", "calendar": "claude.ai Google Calendar"}
@@ -112,6 +112,27 @@ def check(wait_s: float = WAIT_S) -> dict[str, str]:
 
 def describe(got: dict[str, str], which=tuple(NAMES)) -> list[str]:
     return [f"Your {what}: {SAID.get(got.get(what, UNKNOWN), SAID[UNKNOWN])}." for what in which]
+
+
+def questions(say, opened: list[str]):
+    """Setup's part (setup_engine.py): how to connect what the owner `opened` at
+    the Mac, and checking until it's there, or left for later, or kept as it is."""
+    say(HOW)
+    while True:
+        say("Checking (a few seconds; nothing is read from them)...")
+        got = check()
+        found = describe(got, opened)
+        if all(got.get(what) == CONNECTED for what in opened):
+            for line in found:
+                say("  " + line)
+            return True
+        said = yield setup_engine.Question(
+            "connections.now", "What now?", setup_engine.ONE_OF, about=tuple(found),
+            picks=(setup_engine.Pick("again", says="Check again."),
+                   setup_engine.Pick("later", says="Leave this step for later."),
+                   setup_engine.Pick("done", says="Keep it as it is.")))
+        if said != "again":
+            return said == "done"
 
 
 def main(argv: list[str]) -> int:

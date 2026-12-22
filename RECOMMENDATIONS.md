@@ -21,8 +21,10 @@ hiding what they're doing; at the Mac nothing has a shell that could try.)
 | Open mic (always listening) | the same | Off: hold the talk key |
 | Outside text is data | the same | On |
 | After outside text, acting needs fresh words (your own, asking for it) | the same | On |
+| Plan usage at the Mac: how full your Claude plan is, on the screen and said when asked | the same | Off |
 
-`./setup.sh again` asks all of them again. Each one shows what it does, what
+`./setup.sh open` changes one of them by itself, and `./setup.sh again` goes
+through all of setup. Each one shows what it does, what
 it takes and the risk before you answer. `show` after either command says
 what's chosen now.
 
@@ -108,8 +110,8 @@ everybody's, or go back to the everyday model. Without it, anyone in the room
 can spend your week's plan on the bigger model.
 
 **Your plan's numbers aren't said at the Mac** (`console.py`, `usage_gate.py`)
-unless you turn on `show_usage`, and then only how full it is, never who used
-it. Without it, whoever is in the room can ask.
+unless you turn on "Plan usage at the Mac" above, and then only how full it is,
+never who used it. Without it, whoever is in the room can ask.
 
 **Quiet hours: no background jobs overnight** (`household.py`). We
 recommend 9:30 PM to 7 AM. Setup doesn't ask for them yet, so there are none

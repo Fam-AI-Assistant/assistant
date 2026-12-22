@@ -303,4 +303,18 @@ def change(**values) -> None:
         private_logs.write(HOME / "settings.json", json.dumps(user, indent=1, ensure_ascii=False) + "\n")
 
 
+def apply(**values) -> None:
+    """change(), and the rest of this run sees it."""
+    change(**values)
+    again()
+
+
+def again() -> None:
+    """Reads the settings into CFG again. The program itself never does: it
+    reads them once, when it starts."""
+    now = load()
+    CFG.clear()
+    CFG.update(now)
+
+
 CFG = load()

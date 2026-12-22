@@ -4,9 +4,10 @@
 
 Everything the installer, the orb's builder and setup add outside this folder
 or beside it gets one line here: folders, apps, tools, the programs macOS is
-set to start, and what's in the Keychain (its name, never what it holds). It's
-for taking the assistant off again, or mending it, without guessing, and for
-leaving alone whatever was there before it.
+set to start, the notes folder, the owner's saved keys and what's in the
+Keychain (their names, never what they hold). It's for taking the assistant off
+again, or mending it, without guessing, and for leaving alone whatever was
+there before it.
 
 It's a list nobody could make again, so it's kept twice (json_state.py). Not
 being able to write it never stops an install: it's said, and the install goes
@@ -29,7 +30,7 @@ from assistant import json_state, private_logs
 from assistant.config import REPO
 
 KINDS = {"folder": "Folders", "app": "Apps", "tool": "Tools", "service": "Started by macOS",
-         "keychain": "In the Keychain"}
+         "keychain": "In the Keychain", "key": "Saved keys, by name"}
 # Tools the assistant uses or might be taken for having brought.
 OTHERS = {"Claude Code": "claude", "GitHub's own tool": "gh", "uv": "uv", "Homebrew": "brew"}
 

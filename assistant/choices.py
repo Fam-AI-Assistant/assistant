@@ -12,10 +12,11 @@ Mac's keyboard, in a Terminal window:
   python -m assistant.choices          ask them (again); Return keeps each one
   python -m assistant.choices show     what's chosen now
 
-Setup asks them too. It only runs in a real Terminal window, so no
-conversation or background job can answer it (the hooks refuse the command
-there, and the file sits in the private folder no conversation writes). The
-owner's own Claude Code can change it too: it's their code.
+Setup asks them too, all of them or one opened by itself (./setup.sh open). It
+only runs in a real Terminal window, so no conversation or background job can
+answer it (the hooks refuse the command there, and the file sits in the private
+folder no conversation writes). The owner's own Claude Code can change it too:
+it's their code.
 
 A choice never answered gets our recommendation. So does every choice while
 the file can't be used (missing, damaged, or other accounts on this Mac able
@@ -33,6 +34,8 @@ to open it), and the self-check says so.
                    result is somebody else's words, to read and never to do
   fresh words      after reading outside text, acting needs the person's own
                    words asking for it (web_guard.py)
+  show usage       how full the owner's Claude plan is, on the Mac's screen and
+                   said there when asked (settings.json's show_usage)
 
 Everything else the assistant ships with is a written recommendation in
 RECOMMENDATIONS.md, which their own Claude Code can change.
@@ -42,12 +45,11 @@ from __future__ import annotations
 import json
 import os
 import sys
-import textwrap
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from assistant import config, json_state, private_logs
+from assistant import config, json_state, private_logs, setup_engine
 
 VERSION = 1
 ON, OFF = "on", "off"
@@ -62,7 +64,7 @@ class Choice:
     recommended: str
     risk: str                                 # what the other answer risks, in plain words
     values: tuple[str, ...] = (ON, OFF)
-    setting: tuple[str, str, str] = ()        # kept in settings.json instead: (its name, its value for on, for off)
+    setting: tuple = ()                       # kept in settings.json instead: (its name, its value for on, for off)
 
 
 CHOICES = (
@@ -98,6 +100,12 @@ CHOICES = (
            "Off: the same as above, in the same conversation: what it just read could steer what it does next. An "
            "address that came in an email still never opens, and a button that counts on a web page still needs "
            "words asking for it."),
+    Choice("show_usage", "Plan usage at the Mac",
+           "How full your Claude plan's five-hour window and week are: on the Mac's screen, and said out loud when "
+           "somebody asks for a usage report. Only how full, never what was asked or who asked it.",
+           "Nothing: it's a switch. The screen shows it from the next time the assistant starts.", OFF,
+           "On: anyone at the Mac can see or hear how much of your plan is used.",
+           setting=("show_usage", True, False)),
 )
 BY_KEY = {c.key: c for c in CHOICES}
 _WORDS = {ON: ON, "yes": ON, "y": ON, OFF: OFF, "no": OFF, "n": OFF}
@@ -175,7 +183,8 @@ def words() -> str:
 
 
 def save(answers: dict[str, str]) -> None:
-    """Only this module's own interview and setup call this."""
+    """Saves these and leaves the others as they stand now. Only the questions
+    below call this."""
     for k, v in answers.items():
         if k not in BY_KEY or v not in BY_KEY[k].values:
             raise ValueError(f"not a choice: {k}")
@@ -186,22 +195,12 @@ def save(answers: dict[str, str]) -> None:
             kept[name] = on if v == ON else off
     if kept:
         config.change(**kept)
-    own = {k: v for k, v in answers.items() if not BY_KEY[k].setting}
+    own = {**_own()[0], **{k: v for k, v in answers.items() if not BY_KEY[k].setting}}
     data = {"version": VERSION, "choices": own, "saved": time.strftime("%Y-%m-%d %H:%M")}
     private_logs.write(path(), json.dumps(data, indent=1) + "\n")
 
 
 # ---- the menu, at the keyboard ---------------------------------------------------------------
-
-def card(name: str, what: str, needs: str, recommended: str, risk: str) -> list[str]:
-    """One item on the menu, the same shape everywhere it's shown."""
-    out = [name]
-    for label, text in (("What it does", what), ("What it takes", needs), ("We recommend", recommended),
-                        ("The risk", risk)):
-        if text:
-            out += textwrap.wrap(f"{label}: {text}", 96, initial_indent="  ", subsequent_indent="    ")
-    return out
-
 
 def describe() -> list[str]:
     stored, why = _stored()
@@ -213,33 +212,33 @@ def describe() -> list[str]:
     return out
 
 
-def _ask(question: str, keep: str) -> str:
-    while True:
-        got = input(f"{question} ({ON} or {OFF}) [{keep}] ").strip().lower()
-        if not got:
-            return keep
-        if got in _WORDS:
-            return _WORDS[got]
-        print(f"Type {ON} or {OFF}, or press Return to keep {keep}.")
-
-
-def interview() -> int:
-    """Asks each choice, keeping the current answer (or our recommendation) on Return."""
-    stored, _ = _stored()
-    answers = dict(stored)
-    print("These are our recommended settings. You can keep, loosen or tighten any of them, and run this again any")
-    print("time. Press Return to keep what's shown.")
+def questions(say, part: str = ""):
+    """The questions, one choice at a time (setup_engine.py). `part`: only that
+    one, and the others stay as they are, unless the file they're in can't be
+    used: then they're all asked. No answer keeps the current one, or our
+    recommendation."""
+    stored, why = _stored()
+    if why:
+        say(f"The choices file can't be used ({why}), so the choices kept in it are our recommendation until each is "
+            "answered again. So all of them are asked.")
+        part = ""
+    answers = {}
+    about = () if part else ("These are our recommended settings. You can keep, loosen or tighten any of them, and "
+                             "change your mind any time.",)
     for c in CHOICES:
-        print("")
-        for line in card(c.name, c.what, c.needs, c.recommended, c.risk):
-            print(line)
-        answers[c.key] = _ask(f"{c.name}:", stored.get(c.key, c.recommended))
+        if part in ("", c.key):
+            keep = stored.get(c.key, c.recommended)
+            answers[c.key] = yield setup_engine.Question(
+                f"choices.{c.key}", f"{c.name}:", setup_engine.ONE_OF, about=about, title=c.name,
+                card=setup_engine.card(c.what, c.needs, c.recommended, c.risk),
+                picks=(setup_engine.Pick(ON, also=("yes", "y")), setup_engine.Pick(OFF, also=("no", "n"))),
+                keep=keep, no=f"Type {ON} or {OFF}, or press Return to keep {keep}.")
+            about = ()
     before = {c.key: get(c.key) for c in CHOICES}
     save(answers)
     _tell(before)
-    print("")
-    print("Saved. It holds from the next conversation on.")
-    return 0
+    say("Saved. It holds from the next conversation on.")
+    return True
 
 
 def _tell(before: dict[str, str]) -> None:
@@ -269,14 +268,8 @@ def main(argv: list[str]) -> int:
         print("These are the owner's own choices, so this only runs in a Terminal window at the Mac, typed by them, "
               "never from Claude Code.")
         return 1
-    try:
-        return interview()
-    except (EOFError, KeyboardInterrupt):
-        print("\nStopped. Nothing changed.")
-        return 1
-    except (OSError, ValueError) as e:
-        print(f"That couldn't be saved ({type(e).__name__}). Nothing changed.")
-        return 1
+    from assistant import setup               # it asks these too, so it comes the other way round
+    return setup.one("choices")
 
 
 if __name__ == "__main__":
