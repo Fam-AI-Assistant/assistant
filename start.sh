@@ -13,6 +13,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 LOG=".tools/install.log"
+# Where Claude Code was the last time, for when the orb's button runs this: it doesn't know your Terminal's own folders.
+if [ -s .tools/claude ]; then PATH="$PATH:$(cat .tools/claude)"; fi
 
 working() {
   local pid
@@ -45,6 +47,10 @@ status() {
     fi
     echo "Everything else is here. ./start.sh builds the orb; somebody has to be at the Mac to type its login password."
     return 1
+  fi
+  if .venv/bin/python -m assistant.install_steps set-up; then
+    echo "It's all here, and it's been set up."
+    return
   fi
   echo "It's all here. Next, the owner sets it up: in a Terminal window, in this folder, they type ./setup.sh"
   echo "themselves. (It won't run from Claude Code: the answers are theirs to give.)"
@@ -121,21 +127,23 @@ fi
 
 # ---- the short part here, the long part on its own
 ./install.sh --tools
+dirname "$claude" > .tools/claude
 built=1
 .venv/bin/python -m assistant.orb_build check >/dev/null || built=""
 
 # In a session of its own, so it outlives this window or whoever ran this, and
-# the Mac doesn't doze off in the middle.
+# the Mac doesn't doze off in the middle. install_steps.py runs install.sh, and
+# shows how far it is at the orb.
 (umask 077; : > "$LOG")
 .venv/bin/python - "$LOG" <<'PY'
 import subprocess
 import sys
 
 with open(sys.argv[1], "ab") as log:
-    subprocess.Popen(["caffeinate", "-i", "./install.sh", "--with-orb"], stdin=subprocess.DEVNULL,
-                     stdout=log, stderr=log, start_new_session=True)
+    subprocess.Popen(["caffeinate", "-i", ".venv/bin/python", "-m", "assistant.install_steps", "run"],
+                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 PY
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   if working || [ ! -e .tools/unfinished ]; then break; fi
   sleep 0.5
 done
@@ -148,4 +156,5 @@ if [ -z "$built" ]; then
   .venv/bin/python -c 'from assistant.orb_build import ASKS_TWICE; print(ASKS_TWICE)'
   echo ""
 fi
-echo "./start.sh status says how far it is, and what to do next."
+echo "The orb opens as soon as it's built, and shows how far the rest is. So does ./start.sh status,"
+echo "which also says what to do next."

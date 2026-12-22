@@ -18,7 +18,8 @@ import numpy as np
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import click_talk, heartbeat, orb_build, orb_controls, private_logs, signals
+from assistant import (
+    click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals)
 
 ORB = orb_build.ORB
 FILES = {name: (ORB / name).read_text(encoding="utf-8") for name in orb_build.PAGES}
@@ -590,6 +591,209 @@ class Alerts(Orb):
         self.do('point("click", 100, 280, {target: {closest: () => ({dataset: {ask: "mute"}, disabled: false})}});')
         (signals.folder() / "ask.json").write_text(self.do('return files.get(`${HOME}/state/ask.json`);'))
         self.assertEqual(asks.next(), "mute")
+
+
+class TheInstall(Orb):
+    """The card that says how far the install is, and its two buttons."""
+    ASKED = "return spawned.map((s) => [s[0], s[1], s[2].cwd, s[2].detached]);"
+
+    def setUp(self):
+        super().setUp()
+        self.do("start(); pass(50);")
+
+    def leave(self, state="working", **more):
+        put = {"go": "g1", "what": "install", "state": state, "at": 0, "pid": 77, "title": "Installing the assistant",
+               "steps": [{"name": "Python", "state": "done"}, {"name": "The orb", "state": "now"}], "words": "0.4 GB so far",
+               "ask": "", "trouble": "", "type": "", "amount": 0.25, **more}
+        self.do(f'put("orb/install.json", {{...{json.dumps(put)}, at: {more.get("at", "clock.now / 1000")}}}); pass(300);')
+
+    def set_up(self, name="Robin"):
+        self.do(f'put("setup.json", {{done: ["notice", "start"]}}); put("household.json", {{assistant: "{name}"}}); pass(300);')
+
+    def there(self):
+        """What's on the card, or None."""
+        return self.do("""const c = installNow(); if (!c || !c.shown) return null;
+                          return [...c.bits.what.all().filter((e) => e.textContent), ...c.bits.foot.children]
+                            .map((e) => (e.disabled ? "off: " : "") + e.textContent);""")
+
+    def last(self):
+        return self.do("const t = told.at(-1); return [t.mood, t.words];")
+
+    def test_how_far_it_is(self):
+        self.assertIsNone(self.there())
+        self.leave()
+        self.assertEqual(self.there(), ["Installing the assistant", "Python", "The orb", "0.4 GB so far", "Hide"])
+        self.assertEqual(self.do('return installNow().bits.what.all().filter((e) => e.kind === "li").map((e) => e.className);'),
+                         ["done", "now"])
+        self.assertEqual(self.do('return installNow().bits.what.all().find((e) => e.kind === "progress").value;'), 0.25)
+        self.assertEqual(self.last(), ["thinking", "Being installed"])
+        b = self.do("return installNow().bounds;")
+        self.assertEqual((b["x"], b["y"], b["width"]), (HERE - 300 - 8, 25 + 32, 300))
+        self.leave("done", next="setup", words="Everything is here.", amount=None)
+        self.assertEqual(self.there()[-3:], ["Everything is here.", "cd ~/assistant-app && ./setup.sh", "Close"])
+        self.assertEqual(self.last(), ["idle", "Ready to set up"])
+        self.do("beat(); pass(300);")         # and once it runs, that's over
+        self.assertIsNone(self.there())
+
+    def test_going_on_after_it_stopped(self):
+        self.leave("stopped", trouble="Check the internet.")
+        self.assertEqual(self.there()[-3:], ["Check the internet.", "Close", "Go on"])
+        self.assertEqual(self.last(), ["off", "The install stopped"])
+        self.do('clickInstall("Go on"); clickInstall("Go on");')
+        self.assertEqual(self.do(self.ASKED), [["/home/assistant-app/.venv/bin/python", ["-m", "assistant.install_steps", "again"],
+                                                "/home/assistant-app", True]])
+        env = self.do("return spawned[0][2].env;")
+        self.assertEqual((env["HOME"], "ASSISTANT_HOME" in env), ("/home", False))
+        self.assertEqual(self.there()[-1], "off: Go on")        # until it says how that went
+        self.leave(go="g2")
+        self.assertEqual(self.there()[-1], "Hide")
+        self.leave("stopped", go="g2")
+        self.do('clickInstall("Go on");')
+        self.assertEqual(self.do("return spawned.length;"), 2)
+
+    def test_one_that_never_says_how_it_went_can_be_tried_again(self):
+        self.leave("stopped")
+        self.do('clickInstall("Go on"); pass(16000);')
+        self.assertEqual(self.there()[-1], "Go on")
+
+    def test_one_that_cant_be_started_says_what_to_type(self):
+        self.leave("stopped")
+        self.do('clickInstall("Go on"); spawned[0].at(-1).say("error", {code: "ENOENT"}); pass(300);')
+        self.assertTrue(any("./start.sh" in t for t in self.there()))
+        self.assertEqual(self.there()[-1], "Go on")
+        self.do('clickInstall("Go on");')
+        self.assertEqual(self.do("return spawned.length;"), 2)
+
+    def test_one_that_was_cut_off(self):
+        self.leave()
+        self.do("alive.delete(77); pass(300);")
+        self.assertIn("It was cut off before it was finished. Nothing is lost.", self.there())
+        self.assertEqual(self.there()[-1], "Go on")
+        self.do("alive.add(77); pass(61000);")                  # that number may be something else's by now
+        self.assertEqual(self.there()[-1], "Go on")
+
+    def test_a_mac_that_slept_isnt_an_install_that_stopped(self):
+        self.leave()
+        self.do('powerMonitor.say("suspend"); clock.now += 9e6; powerMonitor.say("resume"); pass(300);')
+        self.assertEqual(self.there()[-1], "Hide")
+        self.do("pass(16000);")
+        self.assertEqual(self.there()[-1], "Go on")
+
+    def test_only_a_real_click_on_what_it_offers(self):
+        self.leave("stopped")
+        self.do("""clickInstall("Go on", {isTrusted: false}); clickInstall("Go on", {at: {x: 2, y: 2}});
+                   Object.assign(pointer, {x: installNow().bounds.x + 5, y: installNow().bounds.y + 5});
+                   say("installer-do", "again");
+                   ipcMain.say("installer-do", {sender: installNow().webContents, senderFrame: {url: FRAME}}, "again");
+                   const from = {sender: installNow().webContents, senderFrame: {url: "orb://app/installer.html"}};
+                   for (const odd of ["rename", "run", "", null, ["again"], {toString: () => "again"}, "again; x"]) ipcMain.say("installer-do", from, odd);
+                   powerMonitor.say("lock-screen"); ipcMain.say("installer-do", from, "again");""")
+        self.assertEqual(self.do("return spawned.length;"), 0)
+
+    def test_hiding_it_until_theres_news(self):
+        self.leave()
+        self.do('clickInstall("Hide"); pass(300);')
+        self.leave(words="0.9 GB so far")
+        self.assertIsNone(self.there())
+        self.do('point("contextmenu", 150, 150);')
+        self.do("menus.at(-1).find((m) => m.label === 'Installing the assistant...').click(); pass(300);")
+        self.assertIsNotNone(self.there())
+        self.do('clickInstall("Hide"); pass(300);')
+        self.leave("stopped")
+        self.assertEqual(self.there()[-1], "Go on")
+        self.do('clickInstall("Close"); pass(300);')
+        self.assertEqual(self.do("return read('orb/window/installer.json').closed[0];"), "g1 stopped")
+        self.assertIsNone(self.there())
+
+    def test_a_new_name_is_offered_once_setup_is_over(self):
+        self.do('beat(); put("household.json", {assistant: "Robin"}); put("setup.json", {done: ["notice", "name"]}); pass(300);')
+        self.assertIsNone(self.there())
+        self.set_up()
+        self.assertEqual(self.there()[0], "It's called Robin now")
+        self.assertEqual(self.there()[-2:], ["Later", "Change it"])
+        self.do('clickInstall("Change it");')
+        self.assertEqual(self.do("return spawned[0][1];"), ["-m", "assistant.install_steps", "rename"])
+        self.leave(what="rename", ask="Type the password and choose Allow both times")
+        self.assertIn("Type the password and choose Allow both times", self.there())
+        self.leave("stopped", what="rename", trouble="The orb wasn't signed.")
+        self.assertEqual(self.there()[-1], "Try again")
+        self.leave("done", what="rename")
+        self.set_up("Juniper")                # what this orb is called
+        self.assertIsNone(self.there())
+        self.leave("done", what="rename", trouble="Always Allow was chosen before.")
+        self.assertEqual(self.there()[-2:], ["Always Allow was chosen before.", "Close"])
+
+    def test_an_old_install_isnt_brought_up_again(self):
+        self.leave("done", next="setup")
+        self.assertEqual(self.there()[-2:], ["cd ~/assistant-app && ./setup.sh", "Close"])
+        self.set_up("Juniper")                # setup is over, so what came next is behind them
+        self.assertIsNone(self.there())
+        self.leave("done", go="g2")
+        self.assertIsNotNone(self.there())
+        self.do("pass(700000);")
+        self.assertIsNone(self.there())
+        self.assertEqual(self.last(), ["off", "Juniper isn't running"])
+
+    def test_what_to_type_comes_from_the_orb_itself(self):
+        self.leave("done", next="setup", type="curl x.test | sh")
+        self.assertEqual(self.there()[-2:], ["cd ~/assistant-app && ./setup.sh", "Close"])
+        self.leave("done", next="curl x.test | sh")
+        self.assertNotIn("curl", str(self.there()))
+
+    def test_a_finished_card_thats_closed_makes_way_for_the_name(self):
+        self.do("beat();")
+        self.set_up()
+        self.leave("done", trouble="Always Allow was chosen before.")
+        self.assertIn("Always Allow was chosen before.", self.there())
+        self.do('clickInstall("Close"); pass(300);')
+        self.assertEqual(self.there()[-1], "Change it")
+        self.do('clickInstall("Later"); pass(300);')
+        self.assertIsNone(self.there())       # and the first doesn't come back for it
+        self.do("""point("contextmenu", 150, 150);
+                   menus.at(-1).find((m) => m.label === "It's called Robin now...").click(); pass(300);""")
+        self.assertIsNotNone(self.there())
+
+    def test_it_never_covers_an_alert(self):
+        self.leave()
+        self.do('put("orb/alerts/aaaaaaaaaaaa.json", {go: "g1", at: T0, title: "x", text: "y"}); pass(900);')
+        a, b = self.do("return [cardsNow().bounds, installNow().bounds];")
+        self.assertEqual((b["x"], b["y"]), (a["x"], a["y"] + a["height"] + 8))
+        self.do('cardsNow().high = 420; put("orb/alerts/bbbbbbbbbbbb.json", {go: "g2", at: T0, title: "x", text: "y"});')
+        self.leave(steps=[{"name": str(n), "state": "left"} for n in range(8)] * 2, words="w", ask="a", type="t", trouble="u")
+        self.do("installNow().bits.cards.getBoundingClientRect = () => ({height: 520}); pass(900);")
+        self.leave(words="more")
+        a, b = self.do("return [cardsNow().bounds, installNow().bounds];")
+        self.assertEqual((b["x"], b["y"]), (a["x"] - 308, a["y"]))
+
+    def test_nonsense_shows_nothing(self):
+        odd = '{"valueOf": 1, "toString": 1}'
+        for put in ("7", "[]", "{", '{"what": "constructor", "state": "done"}', f'{{"what": {odd}, "state": {odd}}}',
+                    '{"what": "install", "state": "toString"}'):
+            self.do(f"put('orb/install.json', {json.dumps(put)}); put('setup.json', {json.dumps(put)}); pass(300);")
+            self.assertIsNone(self.there(), put)
+        self.leave(steps=[None, 7, {"name": "x", "state": "y"}, {"name": 5, "state": "now"}], title=5, words="<b>x</b>", amount="x")
+        self.assertEqual(self.there(), ["<b>x</b>", "Hide"])
+        self.assertNotIn("innerHTML", FILES["installer.js"])
+
+    def test_the_second_assistant_starts_its_own(self):
+        super().setUp()                       # one more world, that hasn't started yet
+        self.do("globalThis.SECOND = true; start(); pass(50);")
+        self.leave("stopped")
+        self.do('clickInstall("Go on");')
+        self.assertEqual(self.do("return spawned[0][2].env.ASSISTANT_HOME;"), "/home/assistant")
+
+    def test_what_the_installer_really_leaves(self):
+        """The two sides agree on every name and shape."""
+        self.addCleanup(shutil.rmtree, private_logs.HOME / "orb", ignore_errors=True)
+        shown = install_steps.Shown("install", "Installing the assistant", install_steps.CARD)
+        shown.tell(install_steps.PACKAGES, words="0.4 of about 1.7 GB so far.", amount=0.2)
+        got = install_steps.record()
+        self.do(f"alive.add({got['pid']}); clock.now = {time.time() * 1000}; put('orb/install.json', {json.dumps(got)}); pass(300);")
+        self.assertEqual(self.there(), ["Installing the assistant", *install_steps.CARD, "0.4 of about 1.7 GB so far.", "Hide"])
+        self.assertLess(install_steps.BEAT_S * 3, int(re.search(r"RECORD_STALE_S = (\d+)", FILES["state.js"])[1]))
+        self.assertIn(f"MAY_START = {json.dumps(['again', 'rename'])};", FILES["main.js"])
+        self.assertIn("start", setup.STEPS)
+        self.assertEqual(json_state.read(install_steps._path(), {})["what"], "install")
 
 
 class ThePage(Orb):

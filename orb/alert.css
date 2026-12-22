@@ -1,8 +1,8 @@
 /* Copyright (C) 2026 Project Maintainers
    SPDX-License-Identifier: AGPL-3.0-or-later
 
-   The alerts' cards. Their window is as high as they are, up to a limit
-   (main.js); past that they scroll. */
+   The cards beside the orb: the alerts, and the install. Each window is as
+   high as what's in it, up to a limit (main.js); past that it scrolls. */
 
 html, body {
   margin: 0;
@@ -75,3 +75,28 @@ button {
 button:hover { background: rgb(40 80 140); }
 
 #all { align-self: flex-end; }
+
+/* The install's card (installer.html). */
+ol { margin: 0 0 8px; padding: 0; list-style: none; }
+li { opacity: 0.6; }
+li::before { content: "\25CB"; display: inline-block; width: 18px; }
+li.now { opacity: 1; font-weight: 600; }
+li.now::before { content: "\25CF"; color: rgb(110 200 255); }
+li.done { opacity: 0.85; }
+li.done::before { content: "\2713"; }
+
+progress { display: block; width: 100%; height: 6px; margin: 0 0 8px; appearance: none; }
+progress::-webkit-progress-bar { border-radius: 3px; background: rgb(140 200 255 / 22%); }
+progress::-webkit-progress-value { border-radius: 3px; background: rgb(110 200 255); }
+
+code {
+  display: block;
+  margin: 0 0 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 45%);
+  font: 12px/17px ui-monospace, monospace;
+}
+
+p.ask, p.trouble { padding-left: 8px; border-left: 2px solid rgb(255 190 90); }
+button:disabled { opacity: 0.45; }

@@ -143,24 +143,36 @@ class TheWindow(unittest.TestCase):
                      'cancel: !d.url.startsWith("orb://app/")', 'setWindowOpenHandler(() => ({ action: "deny" }))',
                      'wc.on("will-navigate", (e) => e.preventDefault())', "setContentProtection(true)"):
             self.assertIn(lock, main)
-        for never in ("shell.", "openExternal", "crashReporter", "http:", "https:", "child_process", "unsafe-"):
+        for never in ("shell.", "openExternal", "crashReporter", "http:", "https:", "execFile", "execSync", "fork(", "unsafe-"):
             self.assertNotIn(never, main)
 
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 7)
+        self.assertEqual(len(heard), 9)
         for one in heard:
-            self.assertTrue("fromTheOrb(e)" in one or "from(e, cards, CARDS_PAGE)" in one, one[:80])
+            self.assertTrue(any(check in one for check in ("fromTheOrb(e)", "from(e, cards, CARDS_PAGE)",
+                                                           "from(e, install, INSTALL_PAGE)")), one[:80])
         preload = (ORB / "preload.js").read_text()
         said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
         # Each page is given one thing: a way to hear what to show. It can't say anything.
         given = [g[:g.index("\n  });")] for g in preload.split("contextBridge.exposeInMainWorld")[1:]]
-        self.assertEqual(len(given), 2)
+        self.assertEqual(len(given), 3)
         for one in given:
             self.assertEqual(re.findall(r"^    (\w+):", one, re.M), ["hear"])
             self.assertNotIn(".send(", one)
+
+    def test_it_can_start_one_program_and_nothing_else(self):
+        """What it starts is fixed when it's built; a page only says which of two words."""
+        main = (ORB / "main.js").read_text()
+        self.assertEqual((main.count("child_process"), main.count("spawn(")), (1, 1))
+        self.assertIn('spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", "assistant.install_steps", what],', main)
+        self.assertIn('const MAY_START = ["again", "rename"];', main)
+        self.assertIn("if (!MAY_START.includes(what) ||", main)
+        for name in o.PAGES:
+            if name != "main.js":
+                self.assertNotIn("child_process", (ORB / name).read_text())
 
     def test_only_a_real_pointer_counts(self):
         """A page can send itself made-up clicks."""

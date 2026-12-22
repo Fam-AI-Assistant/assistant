@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What the assistant is doing, read from the small files it leaves for a
-// screen (assistant/signals.py), as the few things the orb's page shows.
+// screen (assistant/signals.py), as the few things the orb's page shows, and
+// how far its install is (assistant/install_steps.py), as a card beside it.
 // Any of them may be missing, half true or nonsense: then there's simply less
 // to show.
 "use strict";
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const BIGGEST = 64 * 1024;                    // none of these is ever near this
@@ -81,10 +83,87 @@ function controls(state) {
   return { can, asking: asking === true };
 }
 
+// ---- the install, and a new name ------------------------------------------------------------
+
+const RECORD_STALE_S = 60;                    // install_steps.py writes it every ten seconds at least
+const MARKS = ["done", "now", "left"];
+const AGAIN = { install: { do: "again", label: "Go on" }, rename: { do: "rename", label: "Try again" } };
+const FRESH_S = 600;                          // how long the card says a repair is done
+const words = (s, most) => (typeof s === "string" ? s.slice(0, most) : "");
+
+// How far install_steps.py says it is, or null. One that says it's working
+// with nobody behind it was cut off. `woke`: the Mac only just did, so
+// everything is old and nothing is judged by that.
+function install(home, now, woke = false) {
+  const r = json(path.join(home, "orb", "install.json"));
+  if (!Object.hasOwn(AGAIN, words(r.what, 10)) || !["working", "stopped", "done"].includes(r.state)) return null;
+  const cut = r.state === "working" && (!alive(r.pid) || (!woke && !(Math.abs(now - r.at) <= RECORD_STALE_S)));
+  const steps = (Array.isArray(r.steps) ? r.steps : []).slice(0, 8)
+    .filter((s) => s && typeof s.name === "string" && MARKS.includes(s.state))
+    .map((s) => ({ name: s.name.slice(0, 80), state: s.state }));
+  return { go: words(r.go, 20), what: r.what, at: r.at, state: cut ? "stopped" : r.state, title: words(r.title, 100), steps,
+    words: cut ? "" : words(r.words, 600), ask: cut ? "" : words(r.ask, 600), next: words(r.next, 10),
+    trouble: cut ? "It was cut off before it was finished. Nothing is lost." : words(r.trouble, 700),
+    amount: !cut && Number.isFinite(r.amount) ? Math.max(0, Math.min(1, r.amount)) : null };
+}
+
+// Whether the owner has been all the way through setup.
+function setUp(home) {
+  const { done } = json(path.join(home, "setup.json"));
+  return Array.isArray(done) && done.includes("start");
+}
+
+// The name the owner gave it in setup, if the orb hasn't got it, or "". Setup
+// gives it to the orb itself at the end, so nothing is said before then.
+function newName(home, name) {
+  if (!setUp(home)) return "";
+  const now = words(json(path.join(home, "household.json")).assistant, 60).trim();
+  return now !== name ? now : "";
+}
+
+// What to type to set it up. The folder is the one sealed inside the orb, never
+// one a file names.
+function setupLine(folder) {
+  const home = os.homedir() + path.sep;
+  const typed = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", "'\\''")}'`);
+  return `cd ${folder.startsWith(home) ? `~/${typed(folder.slice(home.length))}` : typed(folder)} && ./setup.sh`;
+}
+
+// The card beside the orb, or null for none. `key` changes when there's
+// something new to say, so a card that was closed comes back then. `button`
+// is the only thing on it main.js would do. `closed`: the keys of those that
+// were. One that only said it's done makes way for the next then.
+function card({ home, name, folder }, now = Date.now() / 1000, woke = false, closed = []) {
+  const it = install(home, now, woke);
+  const other = newName(home, name);
+  const said = it && {
+    working: () => true,
+    stopped: () => it.what === "install" || other,
+    done: () => !(it.next && setUp(home))
+      && (it.trouble || (it.what === "install" && (setUp(home) ? now - it.at < FRESH_S : !running(home, now)))),
+  }[it.state]();
+  if (said) {
+    const key = `${it.go} ${it.state}`;
+    if (it.state !== "done" || !other || !closed.includes(key)) return { ...it, key,
+      type: it.next === "setup" && it.state === "done" ? setupLine(folder) : "", close: it.state === "working" ? "Hide" : "Close",
+      button: it.state === "stopped" ? AGAIN[it.what] : null };
+  }
+  if (!other) return null;
+  return { key: `name ${other}`, title: `It's called ${other} now`, steps: [], ask: "", type: "", trouble: "", amount: null,
+    words: `The orb still says ${name}. Changing that builds it again, so macOS asks for this Mac's login password twice.`,
+    close: "Later", button: { do: "rename", label: "Change it" } };
+}
+
 // `held`: how many seconds somebody has been holding the orb to talk, or null.
 // `alert`: whether there's an alert beside the orb that nobody has closed.
-function look(home, name, held, now = Date.now() / 1000, alert = false) {
-  if (!running(home, now)) return { mood: "off", words: `${name} isn't running`, wave: null, jobs: [], can: NOTHING };
+// `woke`: whether the Mac only just did.
+function look(home, name, held, now = Date.now() / 1000, alert = false, woke = false) {
+  if (!running(home, now)) {
+    const it = install(home, now, woke);
+    const [mood, say] = !it || it.what !== "install" || (it.state === "done" && setUp(home)) ? ["off", `${name} isn't running`]
+      : { working: ["thinking", "Being installed"], stopped: ["off", "The install stopped"], done: ["idle", "Ready to set up"] }[it.state];
+    return { mood, words: say, wave: null, jobs: [], can: NOTHING };
+  }
   const state = path.join(home, "state");
   const said = text(path.join(state, "voice_state")).trim();
   const mood = Object.hasOwn(MOODS, said) ? said : "idle";
@@ -100,4 +179,4 @@ function look(home, name, held, now = Date.now() / 1000, alert = false) {
     jobs: jobs(state), can };
 }
 
-module.exports = { look, json, NOTHING };
+module.exports = { look, card, json, NOTHING };

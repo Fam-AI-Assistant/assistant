@@ -25,15 +25,23 @@
 //     there while there is one. The assistant leaves them in orb/alerts; the
 //     orb says which are on the screen and which were closed. If it doesn't,
 //     the assistant uses macOS's own notifications instead.
+//   - While the assistant is being installed, or the orb is getting its new
+//     name, a card says how far it is, in a third window of the same kind.
+//   - It can start one program, and only when somebody clicks the button for
+//     it on that card: the assistant's own install_steps.py, with one of two
+//     words. Where that is was written into the sealed archive when it was
+//     built, and nothing a page says goes into it.
 //   - It beats every ten seconds (beat.json), so the assistant knows whether
 //     it's up and could be seen, and the watch for dead lines whether it hangs.
 "use strict";
 
 const crypto = require("crypto");
+const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const { app, BrowserWindow, Menu, ipcMain, powerMonitor, protocol, screen, session } = require("electron");
-const { look, json, NOTHING } = require("./state.js");
+const { look, card, json, NOTHING } = require("./state.js");
 
 const WIDTH = 300;                            // the orb and its rings are this wide and this high
 const HEIGHT = 384;                           // with room for the words and three jobs under it (orb.css)
@@ -44,6 +52,8 @@ const CARDS_WIDTH = 300;                      // the alerts' window; as high as 
 const CARDS_HEIGHT = 420;
 const CARDS_GAP = 8;
 const CARDS_PAGE = "orb://app/alert.html";
+const INSTALL_HEIGHT = 520;
+const INSTALL_PAGE = "orb://app/installer.html";
 const PAGES = {                               // everything a page may load, and what each one is
   "orb.html": "text/html; charset=utf-8",
   "orb.css": "text/css; charset=utf-8",
@@ -53,6 +63,8 @@ const PAGES = {                               // everything a page may load, and
   "alert.html": "text/html; charset=utf-8",
   "alert.css": "text/css; charset=utf-8",
   "alert.js": "text/javascript; charset=utf-8",
+  "installer.html": "text/html; charset=utf-8",
+  "installer.js": "text/javascript; charset=utf-8",
 };
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
   + "connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -63,9 +75,12 @@ const LOOK_FAST_MS = 66;                      // and while there's a voice to mo
 const ALERTS_MS = 500;                        // how often it looks for alerts; the assistant waits 4 seconds
 const CARDS_AGAIN_MS = 10000;                 // if their window breaks
 const MOST_ALERTS = 20;
+const MAY_START = ["again", "rename"];        // install_steps.py's words
+const STARTING_MS = 15000;                    // how long its button rests; by then the card says how it went
+const WOKE_MS = 15000;                        // after a sleep, everything the assistant left is old
 const BEAT_MS = 10000;                        // orb_controls.py takes one 30 seconds old for a stopped orb
 
-// Written by orb_build.py: {"name", "home"}.
+// Written by orb_build.py: {"name", "home", "folder", "second"}.
 const BUILT = JSON.parse(fs.readFileSync(path.join(__dirname, "built.json"), "utf8"));
 const FOLDER = path.join(BUILT.home, "orb", "window");
 
@@ -85,6 +100,15 @@ let cardsReady = false;
 let cardsShown = "";                          // what its page was last told
 let cardsNotBefore = 0;
 let cardsHeight = 40;
+let install = null;                           // the install's window, while its card is up
+let installReady = false;
+let installShown = "";
+let installNotBefore = 0;
+let installHeight = 40;
+let installCard = null;                       // what's on it, or would be if it hadn't been closed
+let installClosed = [];                       // the keys of the last few that were
+let started = null;                           // {at, key, failed}: the button on it was just clicked
+let wokeAt = -WOKE_MS;
 const resting = new Set();                    // why nobody can see it: "locked", "asleep", "away"
 
 // Chromium listens to switches of its own (one opens it to a debugger), and
@@ -202,10 +226,13 @@ function pointed() {
 function tell() {
   clearTimeout(looking);
   if (!win) return;
-  if (!resting.size) lookForAlerts();
+  if (!resting.size) {
+    lookForAlerts();
+    lookAtTheInstall();
+  }
   const held = press ? (Date.now() - since) / 1000 : null;
   const seen = resting.size ? { mood: "rest", words: "", wave: null, jobs: [], can: NOTHING }
-    : look(BUILT.home, BUILT.name, held, Date.now() / 1000, alerts.some((a) => !a.gentle));
+    : look(BUILT.home, BUILT.name, held, Date.now() / 1000, alerts.some((a) => !a.gentle), justWoke());
   can = seen.can;
   const now = JSON.stringify(seen);
   if (now !== shown) {
@@ -273,38 +300,63 @@ function lookForAlerts() {
   }
 }
 
-// Beside the orb, on the side with room for it.
+// Beside the orb, on the side with room for it. The install's goes under the
+// alerts, or past them if it wouldn't fit there and there's room.
 function placeCards() {
-  if (!cards || !win) return;
+  if (!win || !(cards || install)) return;
   const b = win.getBounds();
   const a = screen.getDisplayNearestPoint({ x: b.x + WIDTH / 2, y: b.y + HEIGHT / 2 }).workArea;
   const left = b.x - CARDS_WIDTH - CARDS_GAP;
-  const x = left >= a.x ? left : Math.min(b.x + WIDTH + CARDS_GAP, a.x + a.width - CARDS_WIDTH);
-  const y = Math.max(a.y, Math.min(b.y, a.y + a.height - cardsHeight));
-  cards.setBounds({ x: Math.round(x), y: Math.round(y), width: CARDS_WIDTH, height: cardsHeight });
+  let x = left >= a.x ? left : Math.min(b.x + WIDTH + CARDS_GAP, a.x + a.width - CARDS_WIDTH);
+  let top = b.y;
+  const set = (which, height) => {
+    const y = Math.max(a.y, Math.min(top, a.y + a.height - height));
+    which.setBounds({ x: Math.round(x), y: Math.round(y), width: CARDS_WIDTH, height });
+    return y + height + CARDS_GAP;
+  };
+  if (cards) top = set(cards, cardsHeight);
+  if (!install) return;
+  if (cards && top + installHeight > a.y + a.height) {
+    const past = x < b.x ? [x - CARDS_WIDTH - CARDS_GAP, b.x + WIDTH + CARDS_GAP] : [x + CARDS_WIDTH + CARDS_GAP];
+    const room = past.find((at) => at >= a.x && at + CARDS_WIDTH <= a.x + a.width);
+    if (room !== undefined) [x, top] = [room, b.y];
+  }
+  set(install, installHeight);
 }
 
-function openCards() {
-  const mine = makeWindow({ x: 0, y: 0, width: CARDS_WIDTH, height: cardsHeight });
-  cards = mine;
-  cardsReady = false;
-  cardsShown = "";
-  placeCards();
+// A window for cards beside the orb. `on` is told when it's made, when its
+// page is ready, when it broke, and when it's gone.
+function openBeside(page, height, whose, on) {
+  const mine = makeWindow({ x: 0, y: 0, width: CARDS_WIDTH, height });
+  let gone = false;
   const broke = (why) => {
-    note(`the alerts' window is gone (${why})`);
-    cardsNotBefore = Date.now() + CARDS_AGAIN_MS;
+    if (gone) return;
+    note(`the ${whose} window is gone (${why})`);
+    on.broke();
     mine.destroy();
   };
   mine.webContents.on("render-process-gone", (_e, d) => broke(d.reason));
-  mine.on("closed", () => { if (cards === mine) cards = null; });
-  mine.webContents.on("did-finish-load", () => {
-    if (cards !== mine) return;
-    mine.showInactive();                      // empty and see-through until it's told what to show
-    cardsReady = true;
-    alertsAt = 0;
-    lookForAlerts();
+  mine.on("closed", () => { gone = true; on.closed(mine); });
+  mine.webContents.on("did-finish-load", () => { if (!gone) on.ready(mine); });
+  on.made(mine);
+  placeCards();
+  mine.loadURL(page).catch((e) => broke(e.code || e.name));
+}
+
+function openCards() {
+  cardsReady = false;
+  cardsShown = "";
+  openBeside(CARDS_PAGE, cardsHeight, "alerts'", {
+    made: (mine) => { cards = mine; },
+    broke: () => { cardsNotBefore = Date.now() + CARDS_AGAIN_MS; },
+    closed: (mine) => { if (cards === mine) cards = null; placeCards(); },
+    ready: (mine) => {
+      mine.showInactive();                    // empty and see-through until it's told what to show
+      cardsReady = true;
+      alertsAt = 0;
+      lookForAlerts();
+    },
   });
-  mine.loadURL(CARDS_PAGE).catch((e) => { if (cards === mine) broke(e.code || e.name); });
 }
 
 function closeAlert(id) {
@@ -318,6 +370,80 @@ function closeAlert(id) {
   tell();
 }
 
+// ---- the install, and a new name ---------------------------------------------------------------
+
+const CLOSED = path.join(FOLDER, "installer.json");
+const justWoke = () => Date.now() - wokeAt < WOKE_MS;
+
+function lookAtTheInstall() {
+  const now = Date.now();
+  installCard = card(BUILT, now / 1000, justWoke(), installClosed);
+  if (started && (!installCard || installCard.key !== started.key || now - started.at > STARTING_MS) && !started.failed) started = null;
+  if (!installCard || installClosed.includes(installCard.key)) {
+    if (install) install.destroy();
+    return;
+  }
+  if (!install) {
+    if (now >= installNotBefore) openInstall();
+    return;
+  }
+  const { title, steps, words, ask: password, type, trouble, amount, close, button } = installCard;
+  const failed = started && started.failed && started.key === installCard.key;
+  const show = { title, steps, words, ask: password, type, amount, close, button, busy: Boolean(started) && !failed,
+    trouble: failed ? "It couldn't be started. In Terminal, ./start.sh in the assistant's folder does the same." : trouble };
+  const text = JSON.stringify(show);
+  if (installReady && text !== installShown) {
+    installShown = text;
+    install.webContents.send("installer", show);
+  }
+}
+
+function openInstall() {
+  installReady = false;
+  installShown = "";
+  openBeside(INSTALL_PAGE, installHeight, "install's", {
+    made: (mine) => { install = mine; },
+    broke: () => { installNotBefore = Date.now() + CARDS_AGAIN_MS; },
+    closed: (mine) => { if (install === mine) install = null; },
+    ready: (mine) => {
+      mine.showInactive();
+      installReady = true;
+      lookAtTheInstall();
+    },
+  });
+}
+
+// The one thing the orb ever starts. Only what the card offers just now, once
+// until it says how that went, and in a group of its own: it outlives the orb,
+// which it may be about to replace.
+function start(what) {
+  if (!MAY_START.includes(what) || !installCard || !installCard.button || installCard.button.do !== what) return;
+  if (started && !started.failed) return;
+  const mine = started = { at: Date.now(), key: installCard.key, failed: false };
+  const failed = (why) => {
+    note(`the install couldn't be started (${why})`);
+    mine.failed = true;
+  };
+  const me = os.userInfo();
+  const env = { HOME: me.homedir, USER: me.username, LOGNAME: me.username, TMPDIR: os.tmpdir(), LANG: "en_US.UTF-8",
+    PATH: `${me.homedir}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+    ...(BUILT.second ? { ASSISTANT_HOME: BUILT.home } : {}) };
+  try {
+    const child = spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", "assistant.install_steps", what],
+      { cwd: BUILT.folder, env, detached: true, stdio: "ignore" });
+    child.on("error", (e) => failed(e.code || e.name));
+    child.unref();
+  } catch (e) { failed(e.code || e.name); }
+}
+
+function setClosed(key) {
+  installClosed = key ? [key, ...installClosed.filter((k) => k !== key)].slice(0, 4) : [];
+  try {
+    leaveFile(FOLDER, "installer.json", JSON.stringify({ closed: installClosed }));
+  } catch (e) { note(`which card was closed couldn't be saved (${e.code || e.name})`); }
+  lookAtTheInstall();
+}
+
 // ---- the window --------------------------------------------------------------------
 
 function clicksThrough(through) {
@@ -325,7 +451,7 @@ function clicksThrough(through) {
 }
 
 function float() {
-  for (const w of [win, cards]) {
+  for (const w of [win, cards, install]) {
     if (!w) continue;
     w.setAlwaysOnTop(true, "floating");
     w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
@@ -385,7 +511,7 @@ function makeWindow(where) {
 function open() {
   win = makeWindow({ ...onScreen(savedPlace()), width: WIDTH, height: HEIGHT });
   win.webContents.on("render-process-gone", (_e, d) => pageGone(d.reason));
-  win.on("closed", () => { letGo(); win = null; if (cards) cards.destroy(); });
+  win.on("closed", () => { letGo(); win = null; for (const w of [cards, install]) if (w) w.destroy(); });
   win.webContents.on("did-finish-load", () => { shown = ""; tell(); });      // a new page knows nothing yet
   win.once("ready-to-show", () => win.showInactive());
   load();
@@ -491,9 +617,23 @@ ipcMain.on("alert-close", (e, ids) => {
   if (from(e, cards, CARDS_PAGE) && within(cards) && !resting.size && Array.isArray(ids)) ids.forEach(closeAlert);
 });
 
+ipcMain.on("installer-high", (e, height) => {
+  if (!from(e, install, INSTALL_PAGE) || !Number.isFinite(height)) return;
+  installHeight = Math.round(Math.min(Math.max(height, 40), INSTALL_HEIGHT));
+  placeCards();
+});
+
+ipcMain.on("installer-do", (e, what) => {
+  if (!from(e, install, INSTALL_PAGE) || !within(install) || resting.size || !installCard) return;
+  if (what === "close") setClosed(installCard.key);
+  else start(what);
+  lookAtTheInstall();
+});
+
 ipcMain.on("orb-menu", (e) => {
   if (!fromTheOrb(e)) return;
   letGo();
+  const hidden = installCard && installClosed.includes(installCard.key) ? installCard : null;
   Menu.buildFromTemplate([
     { label: BUILT.name, enabled: false },
     { type: "separator" },
@@ -502,6 +642,7 @@ ipcMain.on("orb-menu", (e) => {
     can.muted ? { label: "Unmute", enabled: can.mute, click: () => ask("unmute") }
       : { label: "Mute", enabled: can.mute, click: () => ask("mute") },
     { type: "separator" },
+    ...(hidden ? [{ label: `${hidden.title}...`, click: () => setClosed("") }] : []),
     { label: "Put the orb back in the corner", click: () => { put(corner()); savePlace(corner()); } },
     { label: "Quit the orb (the assistant keeps running)", click: () => app.quit() },
   ]).popup({ window: win });
@@ -516,11 +657,12 @@ app.on("second-instance", () => { if (win) { put(win.getBounds()); win.showInact
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);              // no Cmd-Q for a stray hand to press
   closeIn(session.defaultSession);
+  installClosed = [].concat(json(CLOSED).closed || []).slice(0, 4).map(String);
   open();
   const again = () => { if (win) { float(); put(win.getBounds()); } };
   for (const change of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(change, again);
   powerMonitor.on("suspend", () => rest("asleep", true));
-  powerMonitor.on("resume", () => { again(); rest("asleep", false); });
+  powerMonitor.on("resume", () => { wokeAt = Date.now(); again(); rest("asleep", false); });
   powerMonitor.on("lock-screen", () => rest("locked", true));
   powerMonitor.on("unlock-screen", () => { again(); rest("locked", false); });
   powerMonitor.on("user-did-resign-active", () => rest("away", true));

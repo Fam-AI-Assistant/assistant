@@ -83,9 +83,11 @@ const powerMonitor = { ...hears(), now: "active", getSystemIdleState: () => powe
 const ipcMain = hears();
 let theWindow = null;                         // the orb's
 const theCards = [];                          // each window made for the alerts
+const theInstalls = [];                       // and for the install
+const spawned = [];                           // every program it started: what, its words, how
 class BrowserWindow {
   constructor(how) {
-    if (theWindow) theCards.push(this); else theWindow = this;
+    theWindow ||= this;
     this.shown = false;
     Object.assign(this, hears(), { how, bounds: { x: how.x, y: how.y, width: how.width, height: how.height } });
     this.webContents = { ...hears(), forcefullyCrashRenderer: () => this.webContents.say("render-process-gone", {}, { reason: "killed" }),
@@ -97,7 +99,8 @@ class BrowserWindow {
   setBounds(b) { this.bounds = b; }
   setIgnoreMouseEvents(through) { this.through = through; }
   loadURL(url) {
-    if (this !== theWindow) openCards(this, url);
+    if (url.endsWith("/alert.html")) { theCards.push(this); openCards(this, url); }
+    if (url.endsWith("/installer.html")) { theInstalls.push(this); openInstall(this, url); }
     this.webContents.say("did-finish-load");
     return { catch() {} };
   }
@@ -179,6 +182,30 @@ function openCards(which, url) {
 }
 const cardsNow = () => theCards.filter((c) => !c.gone).at(-1) || null;
 
+// The install's page, the same way.
+function openInstall(which, url) {
+  const inside = hears();
+  const cards = element();
+  const bits = { cards, what: element(), foot: element() };
+  cards.getBoundingClientRect = () => ({ height: 40 + 20 * bits.what.all().length });
+  const its = {};
+  const its_window = element();
+  const its_document = { createElement: element, getElementById: (id) => bits[id] };
+  const send = (what, ...rest) => ipcMain.say(what, { sender: which.webContents, senderFrame: { url } }, ...rest);
+  Object.assign(which, { page: inside, bits, inside: its_window });
+  run(SOURCES["preload.js"], { window: its_window, document: its_document, location: { pathname: url.slice("orb://app".length) },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name, what) => { its[name] = what; } },
+      ipcRenderer: { on: inside.on, send } }) });
+  run(SOURCES["installer.js"], { document: its_document, assistant: its.assistant });
+}
+const installNow = () => theInstalls.filter((c) => !c.gone).at(-1) || null;
+function clickInstall(text, more = {}) {
+  const c = installNow();
+  const target = c.bits.foot.children.find((e) => e.textContent === text);
+  Object.assign(pointer, { x: c.bounds.x + 10, y: c.bounds.y + 10 }, more.at);
+  c.inside.say("click", { isTrusted: true, target, ...more });
+}
+
 // A click on the button in the alerts' window with that text.
 function clickCard(text, more = {}) {
   const c = cardsNow();
@@ -200,17 +227,23 @@ function run(source, given = {}, gives = "") {
   return new Function(...Object.keys(all), `${source}\n${gives}`)(...Object.values(all));
 }
 
-const paths = { join: (...p) => p.join("/") };
+const paths = { sep: "/", join: (...p) => p.join("/") };
 const state = () => {
   const module = { exports: {} };
-  run(SOURCES["state.js"], { module, process, require: (what) => ({ fs, path: paths })[what] });
+  run(SOURCES["state.js"], { module, process, require: (what) => ({ fs, os, path: paths })[what] });
   return module.exports;
 };
+const os = { tmpdir: () => "/tmp", homedir: () => "/home", userInfo: () => ({ homedir: "/home", username: "sam" }) };
 let holds = 0;
 function start() {                            // main.js, its window, and the way between it and the page
-  files.set("/orb/built.json", JSON.stringify({ name: "Juniper", home: HOME }));
+  files.set("/orb/built.json", JSON.stringify({ name: "Juniper", home: HOME, folder: "/home/assistant-app", second: globalThis.SECOND || false }));
   const crypto = { randomBytes: () => ({ toString: () => `hold${++holds}` }) };
-  const built = { fs, path: paths, electron, "./state.js": state(), crypto };
+  const child_process = { spawn: (...how) => {
+    const child = { ...hears(), unref() {} };
+    spawned.push([...how, child]);
+    return child;
+  } };
+  const built = { fs, path: paths, electron, "./state.js": state(), crypto, os, child_process };
   run(SOURCES["main.js"], { require: (what) => built[what], __dirname: "/orb", process });
   run(SOURCES["preload.js"], { require: (what) => built[what], window, document, location: { pathname: "/orb.html" } });
 }

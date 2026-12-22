@@ -26,6 +26,7 @@
 # Changed 2026-12-21: it asks nothing. uv comes at one version and checksum and
 # is kept in this folder with the Python it brings, every download is checked,
 # it can build the orb, and it can be run again wherever it stopped.
+# Changed 2026-12-22: it says when it got to its end, for the orb's card.
 #
 # Brings everything the assistant needs to this Mac. ./start.sh is the usual way
 # in: it looks the Mac over first, then runs this in the background. Running it
@@ -138,6 +139,7 @@ if [ -n "$models" ]; then
 fi
 
 rm -f .tools/unfinished
+if [ -z "$orb" ]; then .venv/bin/python -m assistant.install_steps finished; fi
 [ -e .tools/version ] || ./update.sh version > .tools/version
 echo ""
 if [ -n "$orb" ]; then

@@ -12,6 +12,9 @@
 // The alerts' page (alert.html): it says which alerts are drawn, how high they
 // are together, and which were closed.
 //
+// The install's page (installer.html): it says how high the card is, and which
+// of its buttons was clicked.
+//
 // main.js looks at where the pointer really is, so nothing here can say.
 "use strict";
 
@@ -139,5 +142,27 @@ function theAlerts() {
   });
 }
 
+// ---- the install's page ------------------------------------------------------------------
+
+function high() {
+  ipcRenderer.send("installer-high", Math.ceil(document.getElementById("cards").getBoundingClientRect().height));
+}
+
+function theInstall() {
+  hear(window, "click", (e) => {
+    const b = button(e, "do");
+    if (b && !b.disabled) ipcRenderer.send("installer-do", b.dataset.do);
+  });
+  contextBridge.exposeInMainWorld("assistant", {
+    hear: (show) => {
+      ipcRenderer.on("installer", (_e, now) => {
+        show(now);
+        high();
+      });
+    },
+  });
+}
+
 if (location.pathname === "/alert.html") theAlerts();
+else if (location.pathname === "/installer.html") theInstall();
 else theOrb();

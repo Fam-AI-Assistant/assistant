@@ -29,8 +29,8 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import brain, config, downloads, models, orb_build, private_logs, release_update as ru, \
-    setup_record
+from assistant import brain, config, downloads, install_steps as steps, json_state, models, orb_build, private_logs, \
+    release_update as ru, setup_record
 from tools import make_release
 
 REPO = Path(__file__).resolve().parent.parent
@@ -164,7 +164,9 @@ class Models(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(models.main([]), 0)
         self.assertFalse(old.exists())
+        self.assertFalse(models.missing())
         shutil.rmtree(models.FOLDER)
+        self.assertTrue(models.missing())
         out = io.StringIO()
         with (mock.patch.object(downloads, "fetch", side_effect=downloads.Failed("couldn't be downloaded")),
               contextlib.redirect_stdout(out)):
@@ -436,6 +438,8 @@ case "$*" in
   "-m assistant.orb_build check") [ -e "$WORLD/orb" ] ;;
   "-m assistant.orb_build") echo "what the orb said"; [ ! -e "$WORLD/no-password" ] && touch "$WORLD/orb" ;;
   "-m assistant.models") [ ! -e "$WORLD/offline" ] ;;
+  "-m assistant.install_steps run") exec ./install.sh --with-orb ;;
+  "-m assistant.install_steps set-up") [ -e "$WORLD/set-up" ] ;;
   "-m assistant.line_quiet") [ ! -e "$WORLD/busy" ] ;;
   "-m assistant.release_update") if [ -e "$WORLD/newer" ]; then cp "$WORLD/newer" release.json; fi ;;
   *ASKS_TWICE*) echo "ASKS TWICE" ;;
@@ -526,6 +530,8 @@ class Scripts(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn("ASKS TWICE", said)
         self.assertIn("./setup.sh", self.until(0))
+        self.now("set-up")
+        self.assertNotIn("./setup.sh", self.until(0))
         ran = self.ran()
         order = [ran.index(x) for x in ("curl ", "uv venv", "setup_record installed", "-m assistant.orb_build\n",
                                         "uv pip sync", "-m assistant.models")]
@@ -720,6 +726,353 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("release_update", self.ran())
 
 
+# ---- the long half, and what the orb is told of it ------------------------------------------------------------------
+
+INSTALL = r"""#!/bin/bash
+echo $$ > .tools/working
+trap 'rm -f .tools/working' EXIT
+step() { echo "-- $1"; echo "$1" > .tools/unfinished; touch "said-$2"; while [ -e "wait-$2" ]; do sleep 0.02; done; }
+step "Python (about 25 MB)" python
+step "the orb (about 120 MB). macOS asks for the Mac's login password twice" orb
+if [ -e no-password ]; then echo "The orb wasn't signed." | tee .tools/orb-said; else echo "The orb is built: x"; : > orb-built; fi
+step "every Python package (about 2 GB)" packages
+[ ! -e offline ] || { echo "error: no internet"; exit 1; }
+step "the speech models (about 800 MB)" models
+rm -f .tools/unfinished
+[ ! -e no-password ] || exit 4
+echo "== Installed =="
+"""
+
+
+class Watched(unittest.TestCase):
+    """install.sh run and watched, with a stand-in for it and for macOS."""
+
+    def setUp(self):
+        self.app = Path(tempfile.mkdtemp()).resolve() / "assistant-app"
+        self.addCleanup(shutil.rmtree, self.app.parent, ignore_errors=True)
+        (self.app / ".tools").mkdir(parents=True)
+        self.script("install.sh", INSTALL)
+        self.asked, self.spoken, self.told, self.yes = [], [], [], set()
+        self.addCleanup(shutil.rmtree, private_logs.HOME, ignore_errors=True)
+        for p in (mock.patch.object(steps, "REPO", self.app), mock.patch.object(steps, "LOOK_EVERY_S", 0.01),
+                  mock.patch.object(orb_build, "ORB_APP", self.app / "orb-built"),
+                  mock.patch.object(steps, "_ok", self.ok), mock.patch.object(steps, "_run", self.run_one),
+                  mock.patch.object(steps, "_speak", lambda line, asked=False: self.spoken.append(line)),
+                  mock.patch.object(steps, "_orb_stamp", self.stamp)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def stamp(self):
+        there = self.app / "orb-built"
+        return 1 + there.stat().st_size if there.exists() else 0
+
+    def script(self, name, text):
+        (self.app / name).write_text(text)
+        (self.app / name).chmod(0o755)
+
+    def ok(self, args, wait_s=60):
+        words = [str(a) for a in args]
+        self.asked.append(" ".join(words[1:]))
+        return any(y in self.asked[-1] for y in self.yes) or words[0] == steps.OPEN
+
+    def run_one(self, args, wait_s=60):
+        if args[0] == "/bin/ps":              # whether install.sh is there
+            try:
+                os.kill(int(args[-1]), 0)
+                return subprocess.CompletedProcess(args, 0, "/bin/bash ./install.sh --with-orb", "")
+            except OSError:
+                return subprocess.CompletedProcess(args, 1, "", "")
+        return subprocess.run(args, cwd=self.app, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def go(self):
+        """Runs it, noting what the orb was told at each look."""
+        def look(_s):
+            self.told.append(steps.record())
+            time.sleep(0.01)
+        log = open(self.app / ".tools" / "install.log", "wb")
+        self.addCleanup(log.close)
+        real = subprocess.Popen
+
+        def popen(args, **how):
+            return real(args, **{**how, **({"stdout": log, "stderr": log} if str(args[0]).endswith("install.sh") else {})})
+        with mock.patch.object(steps.subprocess, "Popen", popen):
+            return steps.run(sleep=look)
+
+    def marks(self, told=None):
+        return [s["state"] for s in (told or steps.record())["steps"]]
+
+    def hold(self, at):
+        """Keeps it on that step until the orb's been told of it."""
+        (self.app / f"wait-{at}").touch()
+
+        def let_go():
+            for _ in range(500):
+                if (self.app / f"said-{at}").exists():
+                    break
+                time.sleep(0.01)
+            time.sleep(0.2)
+            (self.app / f"wait-{at}").unlink()
+        t = threading.Thread(target=let_go)
+        t.start()
+        self.addCleanup(t.join)
+
+    def test_the_orb_is_opened_and_told_all_the_way(self):
+        self.hold("orb")
+        self.hold("packages")
+        self.assertEqual(self.go(), 0)
+        for told in self.told:
+            self.assertEqual(told["state"], "working")
+        [asking, *_] = [t for t in self.told if t["ask"]]
+        self.assertEqual((asking["ask"], self.marks(asking)), (orb_build.ASKS_TWICE, ["done", "now", "left", "left"]))
+        coming = [t for t in self.told if t["amount"] is not None][-1]
+        self.assertIn("GB so far", coming["words"])
+        with mock.patch.object(steps, "_size", return_value=1 << 40):
+            self.hold("models")
+            self.go()
+        self.assertIn("It's all down.", [t for t in self.told if t["amount"] is not None][-1]["words"])
+        self.assertEqual(self.asked.count(f"-g {orb_build.ORB_APP}"), 2)
+        end = steps.record()
+        self.assertEqual((end["state"], self.marks(end)), ("done", ["done"] * 4))
+        self.assertEqual(end["next"], "setup")
+        self.assertEqual(len(self.spoken), 3)                    # hello once, and the end of each
+        self.assertNotIn("-m assistant.main agents install", self.asked)      # nothing is running yet
+
+    def test_once_its_set_up_a_repair_says_so_and_restarts_what_came_from_the_old_orb(self):
+        json_state.write(private_logs.HOME / "setup.json", {"done": ["start"]})
+        self.yes = {"print", "kickstart", "line_quiet", "agents install"}
+        (self.app / "orb-built").write_text("the one before")
+        self.assertEqual(self.go(), 0)
+        self.assertEqual((steps.record()["next"], self.spoken), ("", []))
+        self.assertTrue(any(a.startswith("kickstart -k ") for a in self.asked))
+        self.assertEqual(self.asked[-1], "-m assistant.main agents install")
+        self.asked.clear()
+        self.assertEqual(self.go(), 0)        # and with the same orb, nothing is started again
+        self.assertFalse([a for a in self.asked if "-k" in a or "agents" in a], self.asked)
+
+    def test_no_internet(self):
+        (self.app / "offline").touch()
+        self.assertEqual(self.go(), 1)
+        end = steps.record()
+        self.assertEqual((end["state"], self.marks(end)), ("stopped", ["done", "done", "now", "left"]))
+        self.assertIn("Check the internet", end["trouble"])
+        self.assertIn("error: no internet", end["trouble"])
+        self.assertIn("the install stopped at: every Python package", steps.problems()[0])
+        self.script("install.sh", INSTALL.replace("error: no internet", "config.json didn't come. Check the internet."))
+        self.go()                             # what says it all itself isn't said twice
+        self.assertEqual(steps.record()["trouble"], f"config.json didn't come. Check the internet. {steps.GO_ON}")
+        (self.app / "offline").unlink()
+        self.assertEqual(self.go(), 0)
+        self.assertEqual(steps.record()["state"], "done")
+
+    def test_no_password(self):
+        (self.app / "no-password").touch()
+        self.assertEqual(self.go(), 4)
+        end = steps.record()
+        self.assertEqual((end["state"], self.marks(end)), ("stopped", ["done", "now", "done", "done"]))
+        self.assertIn("The orb wasn't signed.\nEverything else is here", end["trouble"])
+        self.assertFalse([a for a in self.asked if a.startswith("-g")])
+        self.assertEqual(self.spoken, [])     # there's no card, so nothing says there is
+
+    def test_the_password_and_the_greeting_are_only_for_a_new_orb(self):
+        self.go()
+        self.spoken.clear()
+        self.told.clear()
+        self.hold("orb")
+        with mock.patch.object(orb_build, "behind", return_value=False):
+            self.assertEqual(self.go(), 0)
+        self.assertFalse([t for t in self.told if t["ask"]])
+        self.assertEqual(len(self.spoken), 1, self.spoken)       # that it's done
+
+    def test_a_restart_that_never_found_its_moment_is_said(self):
+        json_state.write(private_logs.HOME / "setup.json", {"done": ["start"]})
+        self.yes = {"print"}
+        with mock.patch.object(steps, "bring_in", return_value=False):
+            self.go()
+        self.assertEqual(steps.record()["trouble"], steps.LATER)
+
+    def test_it_never_looks_cut_off_while_something_takes_long(self):
+        self.script("start.sh", "#!/bin/bash\nsleep 0.5\n")
+        first = []
+        real = self.run_one
+
+        def run_one(args, wait_s=60):
+            first.append(steps.record()["at"])
+            return real(args, wait_s)
+        with mock.patch.object(steps, "BEAT_S", 0.05), mock.patch.object(steps, "_run", run_one):
+            steps.again()
+        self.assertGreater(steps.record()["at"], first[-1] + 0.2)
+        shown = steps.Shown("install", "x", steps.CARD)
+        shown.tell(words="mine")
+        with mock.patch.object(steps, "BEAT_S", 0.05), shown.kept_fresh():
+            steps.Shown("install", "x", steps.CARD).tell(words="the next one's")
+            time.sleep(0.2)
+        self.assertEqual(steps.record()["words"], "the next one's")
+
+    def test_a_rename_and_an_install_take_turns(self):
+        with steps._alone("install"), contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(steps.rename(), 1)
+        self.assertIn("The install is at work", said.getvalue())
+        self.assertEqual(steps.record(), {})
+        over = []
+        with steps._alone("rename"):
+            t = threading.Thread(target=lambda: over.append(self.go()))
+            t.start()
+            time.sleep(0.2)
+            self.assertFalse((self.app / ".tools" / "unfinished").exists())
+        t.join(20)
+        self.assertEqual(over, [0])
+
+    def test_always_allow_is_passed_on(self):
+        self.script("install.sh", INSTALL.replace("The orb is built: x", orb_build.ALWAYS_ALLOWED))
+        self.go()
+        self.assertEqual(steps.record()["trouble"], orb_build.ALWAYS_ALLOWED)
+
+    def test_one_that_nobody_was_watching_is_picked_up(self):
+        (self.app / "wait-packages").touch()
+        child = subprocess.Popen([str(self.app / "install.sh")], cwd=self.app, stdout=subprocess.DEVNULL)
+        self.addCleanup(child.wait)
+        for _ in range(500):
+            if (self.app / "said-packages").exists():
+                break
+            time.sleep(0.01)
+        threading.Timer(0.3, (self.app / "wait-packages").unlink).start()
+        threading.Thread(target=child.wait).start()              # or it would stay in the list of programs
+        with mock.patch.object(steps.subprocess, "Popen", side_effect=AssertionError("a second one")):
+            self.assertEqual(steps.again(), 0)
+        self.assertEqual(steps.record()["state"], "done")
+
+    def test_only_one_watches(self):
+        with steps._alone("install"), mock.patch.object(steps.subprocess, "Popen", side_effect=AssertionError):
+            self.assertEqual(steps.run(), 0)
+
+    def test_go_on_says_what_start_says(self):
+        self.script("start.sh", "#!/bin/bash\necho \"It can't go on yet:\"; echo; echo '- It needs about 10 GB free.'; exit 1\n")
+        self.assertEqual(steps.again(), 1)
+        self.assertEqual((steps.record()["state"], steps.record()["trouble"]),
+                         ("stopped", "It can't go on yet:\n- It needs about 10 GB free."))
+        self.script("start.sh", "#!/bin/bash\n")
+        self.assertEqual(steps.again(), 0)    # what it left going says the rest
+        self.assertEqual(steps.record()["state"], "working")
+        (self.app / "start.sh").unlink()
+        with mock.patch.object(steps, "_run", return_value=None):
+            self.assertEqual(steps.again(), 1)
+        self.assertIn("./start.sh", steps.record()["trouble"])
+
+    def test_an_install_finished_some_other_way_clears_an_old_card(self):
+        for state, left in (("stopped", False), ("working", False), ("done", True)):
+            shown = steps.Shown("install", "x", steps.CARD)
+            shown.tell(state=state)
+            with steps._alone("install"):
+                steps.finished()              # whoever is watching says it better
+            self.assertTrue(steps.record())
+            steps.finished()
+            self.assertEqual(bool(steps.record()), left, state)
+        self.assertIn("-m assistant.install_steps finished", (REPO / "install.sh").read_text())
+
+    def test_every_step_of_the_installer_is_on_the_card(self):
+        said = re.findall(r'^\s*step "([^"]+)"', (REPO / "install.sh").read_text(), re.M)
+        self.assertEqual(len(said), len(steps.STEPS))
+        for at in said:
+            (self.app / ".tools" / "unfinished").write_text(at + "\n")
+            self.assertIn(steps.step_on(), steps.CARD, at)
+
+    def test_a_disk_that_wont_take_it_stops_nothing(self):
+        out = io.StringIO()
+        with mock.patch.object(steps.json_state, "write", side_effect=OSError(28, "full")), contextlib.redirect_stdout(out):
+            self.assertEqual(self.go(), 0)
+        self.assertEqual(out.getvalue().count("couldn't be saved for the orb"), 1)
+
+    def test_whats_missing_is_said(self):
+        with (mock.patch.object(models, "missing", return_value=False),
+              mock.patch.object(orb_build, "ORB_APP", self.app), mock.patch.object(orb_build, "behind", return_value=False)):
+            (self.app / "requirements.txt").write_text((REPO / "requirements.txt").read_text())
+            self.assertEqual(steps.problems(), [])               # these are the ones it was tested with
+            (self.app / "requirements.txt").write_text("numpy==0.0.1 ; x\nmade-up-thing==1.0 \\\n    --hash=x\n")
+            self.assertIn("2 of its Python packages are", steps.problems()[0])
+            (self.app / "requirements.txt").write_text("")
+            with mock.patch.object(models, "missing", return_value=True):
+                self.assertIn("voice files", steps.problems()[0])
+            with mock.patch.object(orb_build, "behind", return_value=True):
+                self.assertIn("install_steps rename", steps.problems()[0])
+            (self.app / ".tools" / "updating.json").touch()
+            self.assertIn("./update.sh", steps.problems()[0])
+
+
+class NewName(unittest.TestCase):
+    def setUp(self):
+        self.asked, self.running, self.quiet = [], False, True
+        self.addCleanup(shutil.rmtree, private_logs.HOME / "orb", ignore_errors=True)
+        for p in (mock.patch.object(steps, "_ok", self.ok), mock.patch.object(orb_build, "build", self.build),
+                  mock.patch.object(steps.household, "assistant_name", return_value="Robin")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.no, self.says, self.new = "", [], True
+
+    def ok(self, args, wait_s=60):
+        words = " ".join(str(a) for a in args[1:])
+        self.asked.append(words)
+        return self.quiet if "line_quiet" in words else self.running if "print" in words else True
+
+    def build(self, say):
+        for line in ("Putting the orb together...", "Signing it. " + orb_build.ASKS_TWICE, *self.says):
+            say(line)
+            self.seen = steps.record()
+        if self.no:
+            raise orb_build.NotBuilt(self.no)
+        return self.new
+
+    def rename(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return steps.rename(sleep=lambda s: None)
+
+    def test_it_asks_then_opens_the_new_one(self):
+        self.assertEqual(self.rename(), 0)
+        self.assertEqual((self.seen["title"], self.seen["ask"]), ("Giving the orb its name: Robin", orb_build.ASKS_TWICE))
+        self.assertEqual(self.asked[-1], f"-g {orb_build.ORB_APP}")
+        self.assertEqual((steps.record()["state"], steps.record()["trouble"]), ("done", ""))
+        self.new = False                      # built already, but the old one may still be what's open
+        self.asked.clear()
+        self.rename()
+        self.assertEqual(self.asked[-1], f"-g {orb_build.ORB_APP}")
+
+    def test_the_assistant_starts_again_through_it_when_thats_no_trouble(self):
+        self.running = True
+        self.rename()
+        self.assertEqual(self.asked[-1], "-m assistant.main agents install")
+        self.quiet = False
+        self.asked.clear()
+        with mock.patch.object(steps, "QUIET_WAIT_S", 0), mock.patch.object(steps.bring_in, "__defaults__", (0, time.sleep)):
+            self.rename()
+        self.assertFalse([a for a in self.asked if "agents" in a])
+        self.assertIn("the next time you log in", steps.record()["trouble"])
+
+    def test_a_no_keeps_the_old_name(self):
+        self.no = "The orb wasn't signed."
+        self.assertEqual(self.rename(), 1)
+        self.assertEqual((steps.record()["state"], self.asked), ("stopped", []))
+        self.assertIn("It keeps the name it had", steps.record()["trouble"])
+
+    def test_always_allow_is_passed_on(self):
+        self.says = [orb_build.ALWAYS_ALLOWED + " Any program could."]
+        self.rename()
+        self.assertIn("Any program could", steps.record()["trouble"])
+
+
+class BuiltInVoice(unittest.TestCase):
+    def test_when_it_speaks(self):
+        self.addCleanup(shutil.rmtree, private_logs.HOME / "orb", ignore_errors=True)
+        with mock.patch.object(steps.subprocess, "Popen") as said, mock.patch.object(steps.time, "localtime") as at:
+            for hour, asked, spoken in ((14, False, True), (23, False, False), (23, True, True), (7, False, False)):
+                said.reset_mock()
+                at.return_value.tm_hour = hour
+                steps._speak("Hello.", asked)
+                self.assertEqual(said.called, spoken, hour)
+            json_state.write(private_logs.HOME / "orb" / "muted.json", {"muted": True})
+            said.reset_mock()
+            steps._speak("Hello.", True)
+            said.assert_not_called()
+
+
 class Kept(unittest.TestCase):
     """What the scripts promise, where only their words can show it."""
 
@@ -733,7 +1086,7 @@ class Kept(unittest.TestCase):
 
     def test_it_runs_before_any_package_is_here(self):
         """The orb is built, and updates are looked for, with Python alone."""
-        for name in ("orb_build", "setup_record", "models", "release_update"):
+        for name in ("orb_build", "setup_record", "models", "release_update", "install_steps"):
             code = ("import sys; sys.path[:] = [p for p in sys.path if 'site-packages' not in p]; "
                     f"import assistant.{name}; print([m for m in ('numpy', 'httpx', 'claude_agent_sdk') if m in sys.modules])")
             r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=REPO)

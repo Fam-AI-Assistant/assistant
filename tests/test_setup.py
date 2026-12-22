@@ -16,8 +16,8 @@ from unittest import mock
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    boot_file, choices, config, connections, credentials, hooks, household as hh, mac_use, main as program, private_logs, setup,
-    signin_expiry, web_search)
+    boot_file, choices, config, connections, credentials, hooks, household as hh, install_steps, mac_use, main as program,
+    orb_build, private_logs, setup, signin_expiry, web_search)
 
 FAKE_KEY = "test-token-brave-0123456789"       # made up
 
@@ -208,6 +208,33 @@ class Setup(unittest.TestCase):
         code, said = self.run_it([])
         self.assertIn("isn't running right now", said)
         self.assertNotIn("./run.sh", said)
+
+    def test_the_orb_gets_its_name_at_the_end(self):
+        app = self.notes.parent / "Assistant.app"
+        built, opened = [], []
+
+        def build(say):
+            built.append((hh.load().assistant, len(self.agents)))          # before macOS is set to start it
+            if len(built) == 1:
+                raise orb_build.NotBuilt("The orb wasn't signed.")
+            return True
+        for p in (mock.patch.object(orb_build, "ORB_APP", app), mock.patch.object(orb_build, "behind", lambda: True),
+                  mock.patch.object(orb_build, "build", build),
+                  mock.patch.object(install_steps, "open_orb", lambda new: opened.append(new))):
+            p.start()
+            self.addCleanup(p.stop)
+        code, said = self.run_it(self.HOUSEHOLD, keys=["", "", ""])        # no orb, so there's none to name
+        self.assertEqual((code, built), (0, []), said)
+        app.mkdir()
+        for answer in ("yes", "no"):
+            self.agents.clear()
+            setup._undo(setup.progress(), "start")
+            code, said = self.run_it([answer])
+            self.assertEqual(code, 0, said)
+            if answer == "yes":
+                self.assertIn("wasn't signed. It keeps the name it had", said)      # and setup goes on
+                self.assertEqual(self.agents, ["main", "watchdog"])
+        self.assertEqual((built, opened), ([("Juniper", 0)] * 2, [True]))
 
     def test_no_later_takes_out_an_earlier_start_and_stays_no(self):
         self.run_it(self.HOUSEHOLD, keys=["", "", ""])

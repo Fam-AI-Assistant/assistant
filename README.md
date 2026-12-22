@@ -123,8 +123,14 @@ Terminal (in Applications, Utilities) and type each command.
    checks that this Mac can run it, then brings the rest in the background
    (about 3 GB, ten minutes to an hour): Python, the orb, every package, the
    speech models. Each download is checked against a checksum kept here, or, for
-   Python, in the tool that brings it. `./start.sh status` says how far it is.
-   If it stops, `./start.sh` goes on from there.
+   Python, in the tool that brings it.
+
+   The orb opens as soon as it's built. A card beside it shows how far the rest
+   is. If it stops, the card says why, and its **Go on** button picks up from
+   there. (`./start.sh status` says the same in Terminal, and `./start.sh` goes
+   on.) If the Mac was restarted partway, open the orb from the Applications
+   folder in your home folder and press Go on. It may say a few words in the
+   Mac's own voice, since its own isn't here yet.
 
    **macOS asks for your Mac's login password twice** in the first few minutes,
    once for each half of the orb. The box says "codesign wants to access key
@@ -212,16 +218,14 @@ Anyone at the Mac can hear it then.
 ## The orb
 
 `./start.sh` builds it, and it opens with the assistant when you log in, if you
-said yes to that in setup. It's called Assistant until you give it your
-assistant's own name, with two lines in Terminal, in the `assistant-app` folder:
+said yes to that in setup. It's called Assistant until the end of setup, which
+gives it your assistant's own name. That builds it again, so macOS asks for the
+login password twice more: Allow, not Always Allow. The first start after a build
+can take twenty seconds.
 
-    .venv/bin/python -m assistant.orb_build
-    .venv/bin/python -m assistant.main agents install
-
-The first builds it again, so macOS asks for the login password twice more:
-Allow, not Always Allow. The second starts it, and starts it again each time you
-log in, with the assistant. If you use `./run.sh` instead, stop that first, with
-Ctrl-C. The first start after a build can take twenty seconds.
+If you didn't have your password handy, or picked another name later, a card
+beside the orb offers to change it: press **Change it**. In Terminal, in the
+`assistant-app` folder, that's `.venv/bin/python -m assistant.install_steps rename`.
 
 - **Talk:** hold the orb, speak, let go. The talk key still works too.
 - **Move it:** drag it. It goes back to where you left it.
@@ -238,10 +242,10 @@ Ctrl-C. The first start after a build can take twenty seconds.
   back at the next login. To open it sooner, it's in the Applications folder in
   your home folder, under your assistant's name.
 
-After another new name, type both lines again. Don't put the orb in the
-Trash by itself: the assistant starts through it. To do without it, run `.venv/bin/python -m assistant.main agents remove`, put it in
-the Trash, then run the second line above. It asks for the microphone and Input
-Monitoring once more after that.
+Don't put the orb in the Trash by itself: the assistant starts through it. To do
+without it, run `.venv/bin/python -m assistant.main agents remove`, put it in the
+Trash, then run the same line with `install` instead of `remove`. It asks for the
+microphone and Input Monitoring once more after that.
 
 ## Your mail and calendar
 
@@ -312,7 +316,8 @@ if you left them out on purpose.
 
 | What you see | What to try |
 |---|---|
-| The install stopped, or seems stuck | `./start.sh status` says where, and `./start.sh` goes on from there |
+| The install stopped, or seems stuck | The card beside the orb says why; press Go on. With no orb, `./start.sh status` says where, and `./start.sh` goes on from there |
+| You closed the install's card | Right-click the orb; it's in the menu |
 | Nothing happens when you hold the talk key | Input Monitoring, as above, then start it again. The typing page works meanwhile |
 | It hears the key but not you | System Settings, Privacy & Security, Microphone |
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |

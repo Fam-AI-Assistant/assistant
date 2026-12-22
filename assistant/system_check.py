@@ -25,10 +25,11 @@ import sys
 import time
 
 from assistant import (
-    alerts, choices, config, credentials, heartbeat, household, line_watchdog, orb_controls, private_logs,
-    signin_expiry, vendor_status)
+    alerts, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
+    private_logs, signin_expiry, vendor_status)
 
-ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "setup", "alerts", "privacy")
+ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
+         "privacy")
 DISK = "/System/Volumes/Data"
 LOW_GB, DANGER_GB = 20.0, 8.0
 KEYS = {"brave-search": "web search", "safe-browsing": "checking what web search finds (without it, nothing is shown)"}
@@ -105,6 +106,12 @@ def disk(now: float | None = None) -> tuple[list[str], list[str]]:
     return [], [f"The Mac has {said}."]
 
 
+def install(now: float | None = None) -> tuple[list[str], list[str]]:
+    probs = install_steps.problems()
+    return probs, [] if probs else ["It's being installed or repaired just now." if install_steps.installing() else
+                                    "Everything the install brings is here."]
+
+
 def setup(now: float | None = None) -> tuple[list[str], list[str]]:
     cfg = config.load()
     probs = [f"a setting needs fixing: {p}" for p in cfg.get("problems") or []]
@@ -160,8 +167,8 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
     return [], ["Only this Mac account can open the assistant's own folder."]
 
 
-CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk, "setup": setup,
-          "alerts": reaching, "privacy": privacy}
+CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk,
+          "install": install, "setup": setup, "alerts": reaching, "privacy": privacy}
 
 
 def everything(now: float | None = None) -> tuple[list[str], list[str]]:
@@ -234,8 +241,8 @@ def servers(line: str | None) -> dict:
 
     @tool("system_check", "Check whether the assistant itself is working: everything, or one of running (its own "
           "parts), orb (whether it's open, and whether the voice is muted), signin (when the Claude sign-in runs "
-          "out), services (outages at Anthropic, Google and the rest), disk, setup, alerts (whether the owner can be "
-          "reached) or privacy. It only looks.", {
+          "out), services (outages at Anthropic, Google and the rest), disk, install (whether all of it is here), "
+          "setup, alerts (whether the owner can be reached) or privacy. It only looks.", {
               "type": "object", "properties": {"item": {"type": "string", "enum": list(ITEMS)}}})
     async def check_tool(given):
         return _reply(await asyncio.to_thread(tool_answer, line, given or {}))

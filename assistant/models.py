@@ -132,6 +132,16 @@ def _voice_folder() -> Path:
     return FOLDER / f"kokoro-{VOICE_VERSION[:12]}"
 
 
+def missing() -> bool:
+    """Whether any file the settings call for isn't here. It only looks."""
+    cfg = config.load()
+    want = [_voice_folder() / name for name in SPEAKING]
+    want += [_voice_folder() / "voices" / f"{v}.pt" for v in (cfg["voice"] or DEFAULT_VOICE).split(",") if v in VOICES]
+    if cfg["stt_model"] in LISTENING:
+        want += [_listening_folder(cfg["stt_model"]) / name for name in LISTENING[cfg["stt_model"]][1]]
+    return not all(f.exists() for f in want)
+
+
 def clear_old() -> None:
     """Takes away the versions an update has moved on from."""
     now = {_voice_folder(), *map(_listening_folder, LISTENING)}

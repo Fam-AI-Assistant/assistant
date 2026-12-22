@@ -24,8 +24,8 @@ from tests.test_reminders import EMAIL, RemCase
 from tests.test_walls import HOUSE, OWNER
 
 from assistant import (
-    alerts, brain, config, credentials, deferred, desk, flight_recorder, heartbeat, household as hh, json_state,
-    line_quiet, line_watchdog, lockdown, main, messages, morning_recap, orb_controls, private_logs, signin_expiry,
+    alerts, brain, config, credentials, deferred, desk, flight_recorder, heartbeat, household as hh, install_steps,
+    json_state, line_quiet, line_watchdog, lockdown, main, messages, morning_recap, orb_controls, private_logs, signin_expiry,
     system_check, transcript, upkeep, vendor_status)
 
 NOW = datetime(2031, 3, 5, 10, 0).timestamp()          # a Wednesday morning
@@ -842,6 +842,15 @@ class SelfCheck(UpCase):
             self.assertTrue(any("pictures" in p for p in system_check.setup()[0]))
             config.change(picture_check=False)
             self.assertEqual(system_check.setup()[0], [])
+
+    def test_what_the_install_brings(self):
+        with mock.patch.object(install_steps, "problems", return_value=["the install stopped at: x"]) as wrong:
+            self.assertIn("The install stopped at: x.", system_check.run("install"))
+            wrong.return_value = []
+            with mock.patch.object(install_steps, "installing", return_value=False) as going:
+                self.assertIn("Everything the install brings is here", system_check.run("install"))
+                going.return_value = True
+                self.assertIn("just now", system_check.run("install"))
 
     def test_the_orb(self):
         app = Path(tempfile.mkdtemp()) / "Assistant.app"

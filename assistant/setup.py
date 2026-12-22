@@ -65,8 +65,8 @@ import time
 from pathlib import Path
 
 from assistant import (
-    boot_file, choices, config, connections, credentials, household, json_state, mac_use, private_logs,
-    signin_expiry, system_check)
+    boot_file, choices, config, connections, credentials, household, install_steps, json_state, mac_use, orb_build,
+    private_logs, signin_expiry, system_check)
 
 STEPS = ("notice", "claude", "name", "household", "personality", "memory", "keys", "talk key", "the Mac",
          "mail and calendar", "choices", "start")
@@ -488,6 +488,19 @@ def step_choices(p: dict) -> bool:
     return choices.interview() == 0
 
 
+def _name_the_orb() -> bool:
+    """Builds the orb again under the name picked here. True if there's a new one."""
+    if not orb_build.ORB_APP.exists() or not orb_build.behind():
+        return False
+    say("")
+    say(f"The orb gets its name now: {household.assistant_name()}.")
+    try:
+        return orb_build.build(say)
+    except orb_build.NotBuilt as e:
+        say(f"{e} It keeps the name it had for now. A card beside the orb offers to change it, any time.")
+        return False
+
+
 def step_start(p: dict) -> bool:
     from assistant import main as program
     already = bool(program.agents_set())
@@ -497,12 +510,15 @@ def step_start(p: dict) -> bool:
     else:                                     # Return keeps an earlier no
         yes = yes_no("Start the assistant whenever you log in to this Mac?", "start" not in p["answers"])
     p["answers"]["start"] = "on" if yes else "off"
+    renamed = _name_the_orb()
     if yes:
         for line in program.install_agents():
             say(line)
     else:
         for line in program.remove_agents() if already else ():
             say(line)
+        if renamed:
+            install_steps.open_orb(new=True)
         say("Then start it yourself with ./run.sh in this folder (or ./run.sh --no-voice for typing only).")
     return True
 

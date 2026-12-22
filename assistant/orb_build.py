@@ -23,8 +23,8 @@ used. Whoever could use it without asking could make an app of their own that
 macOS takes for the assistant, microphone and all. So macOS asks for the
 login password when the orb is built, and the answer to give is Allow, not
 Always Allow. That's at the install, at an update that changes the orb, and
-when the assistant gets a new name; a build with nothing to change stops
-before it.
+when the assistant gets a new name (install_steps.py does that one); a build
+with nothing to change stops before it.
 
 The honest limit: none of this stops a program already running on the owner's
 account. It could change the assistant's own Python, which the orb's helper
@@ -67,7 +67,7 @@ BIGGEST_DOWNLOAD = 400_000_000
 ORB = REPO / "orb"
 # What goes in the sealed archive, with built.json. main.js says which of them the page may load.
 PAGES = ("main.js", "state.js", "preload.js", "orb.html", "orb.css", "orb.js", "face.js", "noise.js", "alert.html",
-         "alert.css", "alert.js")
+         "alert.css", "alert.js", "installer.html", "installer.js")
 FOLDER = private_logs.HOME / "orb"
 CERTIFICATE = "Assistant, made on this Mac"
 LOGIN_KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
@@ -102,6 +102,9 @@ ASKS_TWICE = (
     "access key \"Assistant\" in your keychain\". Type the password and choose Allow both times, not Always Allow. "
     "Always Allow would let any program on this account make an app that macOS takes for the assistant. Nothing here "
     "can tell right away that it was chosen: it shows only the next time the orb is built, when macOS doesn't ask.")
+
+
+ALWAYS_ALLOWED = "macOS didn't ask, so Always Allow was chosen before."
 
 
 class NotBuilt(Exception):
@@ -190,7 +193,9 @@ def pages(name: str) -> dict[str, bytes]:
     """Everything that goes in the archive."""
     out = {f: (ORB / f).read_bytes() for f in PAGES}
     out["package.json"] = json.dumps({"name": "assistant-orb", "version": "1.0.0", "main": "main.js"}).encode()
-    out["built.json"] = json.dumps({"name": name, "home": str(private_logs.HOME)}).encode()
+    # "folder" is where the one program the orb may start is (install_steps.py).
+    out["built.json"] = json.dumps({"name": name, "home": str(private_logs.HOME), "folder": str(REPO),
+                                    "second": bool(_other_home())}).encode()
     return out
 
 
@@ -524,7 +529,7 @@ def _build(say) -> bool:
             who = identity(say)
             say("Signing it. " + ASKS_TWICE)
             if not sign(app, who):
-                say("macOS didn't ask, so Always Allow was chosen before. Any program on this account could now make "
+                say(f"{ALWAYS_ALLOWED} Any program on this account could now make "
                     "an app that macOS takes for the assistant. To undo that, open Keychain Access, delete "
                     f"\"{CERTIFICATE}\" with its key, and build again; macOS then asks for the assistant's "
                     "permissions once more.")
