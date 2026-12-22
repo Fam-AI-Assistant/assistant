@@ -5,14 +5,14 @@ version 3 or later (`LICENSE`); whose it is, file by file, is in `AUTHORS` and
 at the top of each file. Its voice at the Mac is built on backtalk by Jared
 Rhodenizer, under the same license.
 
-None of the work below is kept in this repository. `install.sh` downloads each
-package, at the exact version and checksum in `requirements.txt`, the speech
-models download the first time they're used, and building the orb
-(`assistant/orb_build.py`) downloads Electron at its own version and checksum.
-Each one's full license comes with it: for a package, in its folder under
-`.venv`; for a model, on its page at Hugging Face; for Electron, inside the
-built orb. The licenses below are what each package says about
-itself, read from the versions that were tested.
+Only the orb's noise, below, is kept in this repository (`orb/noise.js`). For
+the rest, `install.sh` downloads each package, at the exact version and
+checksum in `requirements.txt`, the speech models download the first time
+they're used, and building the orb (`assistant/orb_build.py`) downloads
+Electron at its own version and checksum. Each one's full license comes with
+it: for a package, in its folder under `.venv`; for a model, on its page at
+Hugging Face; for Electron, inside the built orb. The licenses below are what
+each package says about itself, read from the versions that were tested.
 
 ## Speech models
 
@@ -27,11 +27,16 @@ itself, read from the versions that were tested.
 | What | Version | License |
 |---|---|---|
 | Electron, the app the orb is made from | 45.8.2 | MIT, with the notice below |
+| webgl-noise, the noise its face is drawn with (github.com/stegu/webgl-noise) | `src/noise3D.glsl` at commit 22434e04d775 | MIT, kept at the top of `orb/noise.js` |
 
 ```
 Copyright (c) Electron contributors
 Copyright (c) 2013-2020 GitHub Inc.
 ```
+
+The noise is by Ashima Arts and Stefan Gustavson, used exactly as they publish
+it. Their notices and their whole license are in `orb/noise.js`, which goes into
+the built orb too. The rest of the orb's face is this project's own.
 
 Electron has Chromium, Node.js, FFmpeg and more inside it, each under its own
 license. Electron's license and all of theirs are kept in the built orb, in

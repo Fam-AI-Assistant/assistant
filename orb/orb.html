@@ -3,15 +3,24 @@
 Copyright (C) 2026 Project Maintainers
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
-<!-- The orb's page. The plain lit circle is what shows until there's a face to
-     draw, and whenever one can't be drawn. -->
+<!-- The orb's page. The plain lit circle shows until the face is drawn, and
+     whenever it can't be. Under it: what the assistant is doing, and the
+     background jobs it has open. Nothing shows there when there's nothing. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Assistant</title>
 <link rel="stylesheet" href="orb.css">
+<script src="noise.js" defer></script>
+<script src="face.js" defer></script>
+<script src="orb.js" defer></script>
 </head>
 <body>
+<div id="stage">
+<canvas id="face" aria-hidden="true"></canvas>
 <div id="orb" role="img" aria-label="The assistant"></div>
+</div>
+<p id="words" hidden></p>
+<ul id="jobs" aria-label="Background jobs" hidden></ul>
 </body>
 </html>

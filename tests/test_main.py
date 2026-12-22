@@ -18,7 +18,8 @@ from tests.test_walls import OWNER, Case
 
 from assistant import (
     alerts, brain as brain_mod, compaction, config, dashboards, deferred, flight_recorder, heartbeat,
-    household as hh, line_watchdog, main, morning_recap, reminders, spend_gate, transcript, upkeep, warmup)
+    household as hh, line_watchdog, main, morning_recap, reminders, signals, spend_gate, transcript,
+    upkeep, warmup)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -200,6 +201,15 @@ class Turns(LineCase):
         self.line.pressed()
         await self.settle()
         self.assertIn((True, "Once upon a time. [cut off]"), self.said())
+
+    async def test_an_interrupted_turn_doesnt_hide_the_listening(self):
+        """It lets go a moment after the press, and mustn't say idle over it."""
+        self.line.desk.hang = asyncio.Event()
+        await self.line.heard("tell me a story")
+        await asyncio.sleep(0.05)
+        self.line.pressed()
+        await self.settle()
+        self.assertEqual((signals.folder() / "voice_state").read_text(), "listening")
 
     async def test_no_answer_says_why_in_plain_words(self):
         self.line.desk.say = []
@@ -453,6 +463,21 @@ class Listening(LineCase):
         self.assertEqual((text, typed, pressed), ("turn the lights on", False, [1]))
         self.assertLessEqual(began, time.monotonic())
 
+    async def test_the_screen_says_listening_only_while_it_is(self):
+        """Making out the words comes after the microphone shuts."""
+        for words in ("lights on", None):
+            hearing, seen = main.Listening(self.line, asyncio.get_running_loop()), []
+
+            def record(is_held):
+                while is_held():
+                    pass
+                seen.append("shut")
+                return words
+            with mock.patch.object(main.signals, "set_state", side_effect=seen.append):
+                await asyncio.to_thread(hearing.hold_to_talk, Source(), record)
+                await asyncio.sleep(0.05)
+            self.assertEqual([s for s in seen if s != "shut"], ["listening", "thinking", *([] if words else ["idle"])])
+
     async def test_one_microphone_at_a_time(self):
         hearing = main.Listening(self.line, asyncio.get_running_loop())
         hearing._recording.acquire()
@@ -515,6 +540,37 @@ def private_logs_folder(line, bound):
 
 
 # ---- the whole program ----------------------------------------------------------------------------------
+
+class TheScreensJobs(Case, unittest.IsolatedAsyncioTestCase):
+    async def test_only_the_macs_own_open_jobs_by_name(self):
+        def job(n, state, **more):
+            return {"id": f"{n}" * 12, "state": state, "name": f"Job {n}", "brief": "private", "result": "private", **more}
+        macs = [job(1, deferred.RUNNING), job(2, deferred.WAITING, name="He asked for a thing"),
+                job(3, deferred.PAUSED), job(4, deferred.DONE), job(5, deferred.FAILED)]
+        looks, left, stop = [], [], asyncio.Event()
+
+        def look(line):
+            looks.append(line)
+            if len(looks) == 3:               # one has finished
+                macs[0]["state"] = deferred.DONE
+            if len(looks) == 5:
+                raise OSError
+            if len(looks) == 6:
+                stop.set()
+            return macs
+
+        def leave(now):
+            left.append(now)
+            return len(left) != 2             # the second couldn't be written, so it's left again
+        with mock.patch.object(deferred, "jobs", side_effect=look), \
+                mock.patch.object(signals, "set_jobs", side_effect=leave):
+            await asyncio.wait_for(main.keep_jobs_shown(stop, 0.001), 5)
+        self.assertEqual(looks, [hh.MAC] * 6)
+        self.assertEqual([[(j["description"], j["status"]) for j in now] for now in left],
+                         [[("Job 1", "running"), ("A job", "waiting"), ("Job 3", "paused")],
+                          *[[("A job", "waiting"), ("Job 3", "paused")]] * 2])     # told only when it changed
+        self.assertNotIn("private", str(left))
+
 
 class TheProgram(Case, unittest.IsolatedAsyncioTestCase):
     def setUp(self):

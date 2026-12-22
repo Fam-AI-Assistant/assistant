@@ -77,13 +77,14 @@ import time
 from pathlib import Path
 
 from assistant import (
-    alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, line_quiet,
-    line_watchdog, morning_recap, notes_tool, packets, private_logs, reminders, screen_tools, secret_shapes, signals,
-    spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
+    alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
+    line_quiet, line_watchdog, morning_recap, notes_tool, packets, private_logs, reminders, screen_tools,
+    secret_shapes, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
 ANSWER_WAIT_S = 75                            # a question to the person, before no answer counts as no
+JOBS_EVERY_S = 2                              # how often the screen's list of jobs is looked at
 TELL_EVERY_S = 5                              # how often finished background work is looked for
 TELL_AFTER_QUIET_S = 8                        # ...and how quiet the line must have been
 READY_EVERY_S = 30                            # opening, compacting and keeping warm
@@ -299,7 +300,9 @@ class MacLine:
             self.mouth.say(said[-1])
         finally:
             signals.static_stop()
-            if not said or isinstance(self.mouth, Silent):    # a voice says idle itself once it's done
+            # A voice says idle itself once it's done, and whoever cut this
+            # off has already said what's happening now.
+            if not cut and (not said or isinstance(self.mouth, Silent)):
                 signals.set_state("idle")
             words = " ".join(said)
             if words:
@@ -407,6 +410,16 @@ class Listening:
         """One way of holding to talk: `source` has wait_press() and is_held()
         (ptt.PTTListener, click_talk.ClickTalk); `record(is_held)` gives the words."""
         mouth = self.line.mouth
+
+        def show(state):                      # in turn with everything else that says it
+            with contextlib.suppress(RuntimeError):          # the program is on its way out
+                self.loop.call_soon_threadsafe(signals.set_state, state)
+
+        def held():
+            if source.is_held():
+                return True
+            show("thinking")                  # the microphone is shutting; what's left is making out the words
+            return False
         while not self.stopped.is_set():
             if source.wait_press() is False:
                 return
@@ -421,7 +434,7 @@ class Listening:
                 if ducker:
                     ducker.speech_start()
                 try:
-                    text = record(source.is_held)
+                    text = record(held)
                 finally:
                     if ducker:
                         ducker.speech_end(0.2)
@@ -433,7 +446,7 @@ class Listening:
             if text:
                 self.put(text, began, False)
             else:
-                signals.set_state("idle")
+                show("idle")
 
     def open_mic(self, ears) -> None:
         """Always listening (mic_mode "open"), but not over its own voice. What
@@ -582,6 +595,23 @@ async def keep_tidy(stop: asyncio.Event, every_s: float = TIDY_EVERY_S) -> None:
             await asyncio.wait_for(stop.wait(), every_s)
 
 
+async def keep_jobs_shown(stop: asyncio.Event, every_s: float = JOBS_EVERY_S) -> None:
+    """The screen's list of what's being worked on: the names of the jobs the
+    Mac's own line has open. Nobody else's: the Mac is everybody's."""
+    shown = None
+    while not stop.is_set():
+        try:
+            now = [{"id": j["id"], "description": job_names.label(j), "status": j["state"]}
+                   for j in await asyncio.to_thread(deferred.jobs, household.MAC)
+                   if j.get("state") in (deferred.WAITING, deferred.RUNNING, deferred.PAUSED)]
+            if now != shown and signals.set_jobs(now):       # one that couldn't be left is tried again
+                shown = now
+        except Exception as e:
+            log(f"[main] the screen's list of jobs wasn't looked at ({type(e).__name__})")
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(stop.wait(), every_s)
+
+
 # ---- the whole program ------------------------------------------------------------------------------------------
 
 def one_at_a_time():
@@ -619,6 +649,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     tasks = {"its beat": asyncio.ensure_future(heartbeat.keep_beating(heartbeat.PROGRAM)),
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),
              "tidying": asyncio.ensure_future(keep_tidy(stop)),
+             "the screen's list of jobs": asyncio.ensure_future(keep_jobs_shown(stop)),
              "the Mac's line": asyncio.ensure_future(run_mac(stop, voice, jobs.wake))}
     for name, runner in loops.items():
         tasks[heartbeat.RUNNERS[name][0]] = asyncio.ensure_future(runner.run())

@@ -117,9 +117,13 @@ class Sealed(unittest.TestCase):
         self.assertEqual(json.loads(files["package.json"])["main"], "main.js")
         self.assertEqual(json.loads(files["built.json"])["name"], "Juniper")
         served = set(re.findall(r'^  "([\w.-]+)": "', files["main.js"].decode(), re.M))
-        self.assertEqual({n for n in files if n.endswith((".html", ".css"))}, served)
+        ours = {"main.js", "state.js", "preload.js"}      # these run beside the page, never in it
+        self.assertEqual({n for n in files if not n.endswith(".json")} - ours, served)
         for name in served:
             text = files[name].decode()
+            if name.endswith(".js"):          # a script loads nothing at all
+                self.assertNotRegex(text, r"\bfetch\(|\bimport\b|XMLHttpRequest|WebSocket|\bWorker\(|\.src\b")
+                continue
             for loaded in re.findall(r'(?:src|href)="([^"]+)"|url\(([^)]+)\)', text):
                 self.assertIn("".join(loaded), served)
             self.assertNotIn("://", text)
@@ -145,11 +149,17 @@ class TheWindow(unittest.TestCase):
     def test_whatever_its_page_says_is_checked(self):
         main = (ORB / "main.js").read_text()
         heard = main[main.index("function fromTheOrb"):].split("ipcMain.on(")[1:]
-        self.assertEqual(len(heard), 3)
+        self.assertEqual(len(heard), 4)
         for one in heard:
             self.assertIn("fromTheOrb(e)", one)
-        said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', (ORB / "preload.js").read_text()))
+        preload = (ORB / "preload.js").read_text()
+        said = set(re.findall(r'ipcRenderer\.send\("([\w-]+)"', preload))
         self.assertEqual(said, set(re.findall(r'ipcMain\.on\("([\w-]+)"', main)))
+        # The page is given one thing: a way to hear what to show. It can't say anything.
+        given = preload[preload.index("contextBridge.exposeInMainWorld"):]
+        self.assertEqual(re.findall(r"^  (\w+):", given, re.M), ["hear"])
+        self.assertNotIn(".send(", given)
+        self.assertEqual(preload.count("exposeInMainWorld"), 1)
 
     def test_only_a_real_pointer_counts(self):
         """A page can send itself made-up clicks."""

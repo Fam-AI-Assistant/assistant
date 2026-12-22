@@ -23,10 +23,12 @@
 # conversation were added, and links to other programs taken out.
 # Changed 2026-12-20: the recent conversation is blanked like the
 # conversation itself, so a password said aloud isn't kept for the screen.
+# Changed 2026-12-21: a start clears the talk button's own files too.
 """The signal bus: small files the Mac's screen watches.
 
 The voice leaves notes and the screen reads them, so either can stop and start
-without the other. They're in state/ in the assistant's own folder:
+without the other. They're in state/ in the assistant's own folder, beside the
+two the talk button has (click_talk.py):
 
   voice_state     idle, listening, thinking or speaking
   waveform.json   {ts, samples: [64 numbers]} while sound plays
@@ -34,7 +36,8 @@ without the other. They're in state/ in the assistant's own folder:
   direction.json  {ts, directions} what the reply asked the screen to do
   reply_done.json {ts} a whole reply has been said
   plan_use.json   {window: {utilization, resets_at}}, only with show_usage on
-  jobs.json       {items: [{id, description, status}]} what it's working on
+  jobs.json       {items: [{id, description, status}]} the background jobs
+                  the Mac's own line has open
   said.json       {entries: [{from_assistant, text, ts}]} the last few lines
 
 Nothing here ever raises: the screen must never be able to stop the voice.
@@ -65,9 +68,9 @@ def folder():
     return private_logs.HOME / "state"
 
 
-def _put(name: str, text: str):
+def _put(name: str, text: str) -> bool:
     """Swapped in whole, so the screen never reads half of one. Not forced onto
-    the disk: these are worth nothing after a restart."""
+    the disk: these are worth nothing after a restart. False if it couldn't be."""
     global _trouble
     tmp = None
     try:
@@ -77,6 +80,7 @@ def _put(name: str, text: str):
             f.write(text)
         os.replace(tmp, path)
         _trouble = False
+        return True
     except (OSError, ValueError) as e:
         if not _trouble:                      # once, not fifteen times a second
             _trouble = True
@@ -86,13 +90,14 @@ def _put(name: str, text: str):
                 tmp.unlink(missing_ok=True)
         except OSError:
             pass
+        return False
 
 
-def _put_json(name: str, data):
+def _put_json(name: str, data) -> bool:
     try:
-        _put(name, json.dumps(data))
+        return _put(name, json.dumps(data))
     except (TypeError, ValueError):
-        pass
+        return False
 
 
 def set_state(name: str):
@@ -139,9 +144,10 @@ def set_plan_use(window: str, utilization, resets_at):
             _put_json("plan_use.json", _plan)
 
 
-def set_jobs(items: list[dict]):
-    """What's being worked on: a name and a status each, never a result."""
-    _put_json("jobs.json", {"items": [{k: i.get(k) for k in ("id", "description", "status")} for i in items]})
+def set_jobs(items: list[dict]) -> bool:
+    """What's being worked on: a name and a status each, never a result. False
+    if it couldn't be left."""
+    return _put_json("jobs.json", {"items": [{k: i.get(k) for k in ("id", "description", "status")} for i in items]})
 
 
 def add_said(from_assistant: bool, text: str):
@@ -183,7 +189,7 @@ def said_since(after: float) -> dict:
 def clear():
     """At the start: nothing from last time is still true."""
     for name in ("waveform.json", "thinking_pid", "direction.json", "reply_done.json", "plan_use.json", "jobs.json",
-                 "said.json"):
+                 "said.json", "talk.json", "talk_ready"):
         try:
             (folder() / name).unlink(missing_ok=True)
         except OSError:

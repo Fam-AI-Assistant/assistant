@@ -627,6 +627,9 @@ class TalkButton(unittest.TestCase):
     def setUp(self):
         self.f = config.HOME / "state" / "talk.json"
         self.addCleanup(self.f.unlink, missing_ok=True)
+        button = mock.patch.object(click_talk, "button_down", return_value=False)    # never this Mac's own mouse
+        self.button = button.start()
+        self.addCleanup(button.stop)
 
     def put(self, press="a", down=True, ago=0.0):
         json_state.write(self.f, {"id": press, "down": down, "ts": time.time() - ago})
@@ -658,6 +661,39 @@ class TalkButton(unittest.TestCase):
         c.wait_press()
         with mock.patch.object(click_talk, "LONGEST_S", -1):
             self.assertFalse(c.is_held())
+
+    def test_macos_saying_the_button_is_up_ends_it(self):
+        """A letting go the screen never saw, while it goes on saying it's held."""
+        c = click_talk.ClickTalk(self.f)
+        self.put()
+        c.wait_press()
+        self.assertTrue(c.is_held())          # macOS hasn't said it's down, so its no counts for nothing
+        self.button.return_value = True
+        self.assertTrue(c.is_held())
+        self.button.return_value = False
+        self.assertFalse(c.is_held())
+        self.assertEqual(c.ended, "the button came up")
+        self.put("b")
+        c.wait_press()
+        self.assertTrue(c.is_held())          # each press starts over
+
+    def test_asking_macos_about_the_button(self):
+        with mock.patch.object(click_talk.ctypes, "CDLL") as graphics:
+            self.assertIs(click_talk._macos(), graphics.return_value.CGEventSourceButtonState)
+        with mock.patch.object(click_talk.ctypes, "CDLL", side_effect=OSError):
+            self.assertIsNone(click_talk._macos())
+
+    def test_the_screen_can_tell_its_listened_for(self):
+        ready = self.f.with_name("talk_ready")
+        c = click_talk.ClickTalk(self.f)
+        self.assertEqual(ready.stat().st_mode & 0o777, 0o600)
+        c.close()
+        self.assertFalse(ready.exists())
+        c.close()
+        click_talk.ClickTalk(self.f)          # one that crashed leaves it; the next start clears it
+        self.put()
+        signals.clear()
+        self.assertFalse(ready.exists() or self.f.exists())
 
     def test_one_from_before_the_start_doesnt_count(self):
         self.put()

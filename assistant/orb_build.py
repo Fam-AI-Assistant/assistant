@@ -66,7 +66,8 @@ ELECTRON_URL = f"https://github.com/electron/electron/releases/download/v{ELECTR
 BIGGEST_DOWNLOAD = 400_000_000
 
 ORB = REPO / "orb"
-PAGES = ("main.js", "preload.js", "orb.html", "orb.css")     # what goes in the sealed archive, with built.json
+# What goes in the sealed archive, with built.json. main.js says which of them the page may load.
+PAGES = ("main.js", "state.js", "preload.js", "orb.html", "orb.css", "orb.js", "face.js", "noise.js")
 FOLDER = private_logs.HOME / "orb"
 CERTIFICATE = "Assistant, made on this Mac"
 LOGIN_KEYCHAIN = Path.home() / "Library" / "Keychains" / "login.keychain-db"
