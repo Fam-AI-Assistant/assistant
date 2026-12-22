@@ -47,6 +47,17 @@ ORB_APP = Path.home() / "Applications" / (
     f"Assistant-{hashlib.sha256(str(HOME).encode()).hexdigest()[:8]}.app" if os.environ.get("ASSISTANT_HOME")
     else "Assistant.app")
 
+
+def label(kind: str = "main") -> str:
+    """What macOS knows one of the assistant's own programs by ("main", "orb",
+    "watchdog"). A second assistant on the same Mac (its own ASSISTANT_HOME)
+    gets names of its own, so neither watch restarts the other's."""
+    base = f"local.assistant.{kind}"
+    if os.environ.get("ASSISTANT_HOME"):
+        base += "." + hashlib.sha256(str(HOME).encode()).hexdigest()[:8]
+    return base
+
+
 DEFAULTS = {
     # The notes folder. The CLAUDE.md there says who the assistant is, and
     # every conversation runs from there, so it's the same one everywhere.
@@ -81,7 +92,9 @@ DEFAULTS = {
     # headset that connects for sound from taking over the microphone too. A
     # name rather than a number: the numbers move whenever something connects.
     "mic_device": "",
-    # Listening, on this Mac: tiny.en, base.en, small.en or medium.en.
+    # Listening, on this Mac: tiny.en, base.en, small.en or medium.en. Those,
+    # and every American and British voice below, are checked as they download
+    # (models.py). Anything else you name here comes as its maker has it today.
     "stt_model": "small.en",
     # Speaking, on this Mac. The first letter of the voice is its accent (a
     # American, b British). Speed 1.0 is its own pace; 0.7 to 1.5 sounds fine.

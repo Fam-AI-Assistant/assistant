@@ -23,45 +23,127 @@
 # uv, installs every package at the exact version and checksum in
 # requirements.txt, and needs no Homebrew (the voice's pronouncing library
 # comes inside its own package), and ends by pointing to ./setup.sh.
+# Changed 2026-12-21: it asks nothing. uv comes at one version and checksum and
+# is kept in this folder with the Python it brings, every download is checked,
+# it can build the orb, and it can be run again wherever it stopped.
 #
-# Sets the assistant up on this Mac. Run it once; running it again is safe,
-# since each step skips what's already done.
-#   ./install.sh               everything
+# Brings everything the assistant needs to this Mac. ./start.sh is the usual way
+# in: it looks the Mac over first, then runs this in the background. Running it
+# again is safe, since each step skips what's already done.
+#   ./install.sh               Python, every package and the speech models
+#   ./install.sh --with-orb    the orb as well
+#   ./install.sh --tools       only uv and Python, which the rest needs
 #   ./install.sh --no-models   leaves the speech models to download on first use
+# It ends with 0 when it's all here, or 4 when only the orb isn't.
 set -euo pipefail
 cd "$(dirname "$0")"
+for name in $(compgen -e UV_ || true); do unset "$name"; done      # the owner's own uv may be set to work otherwise
+export PYTHONUNBUFFERED=1                     # so the log says what's happening while it happens
 
 UV_VERSION="0.12.10"
-export PATH="$HOME/.local/bin:$PATH"
+# From uv's own release page. The two move together, and so does the Python it brings.
+UV_SHA256="51c6170e8e3a01cef9f33b94f582b7b81ac65046f55d40afb35f9cff5a68c179"
+UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
+PYTHON_VERSION="3.12"
+
+tools_only="" orb="" models=1
+for word in "$@"; do
+  case "$word" in
+    --tools) tools_only=1 ;;
+    --with-orb) orb=1 ;;
+    --no-models) models="" ;;
+    *) echo "usage: ./install.sh [--with-orb] [--tools] [--no-models]"; exit 2 ;;
+  esac
+done
 
 if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
   echo "This needs a Mac with Apple silicon."
   exit 1
 fi
 
-if ! command -v uv >/dev/null 2>&1; then
-  echo "-- uv, which sets up Python for the assistant, isn't on this Mac yet."
-  read -r -p "   Install uv $UV_VERSION now, from astral.sh? [Y/n] " answer
-  case "$answer" in
-    n|N|no|No) echo "   Install uv yourself (docs.astral.sh/uv), then run this again."; exit 1 ;;
-  esac
-  curl -LsSf "https://astral.sh/uv/$UV_VERSION/install.sh" | sh
+# One at a time. The file says which, and one left by an install that was cut
+# off doesn't count: nothing with that number is an install any more.
+mkdir -p .tools
+working() {
+  local pid
+  pid="$(cat .tools/working 2>/dev/null)" && [ -n "$pid" ] \
+    && ps -o command= -p "$pid" 2>/dev/null | grep -q 'install\.sh'
+}
+if working; then
+  echo "It's already being installed. ./start.sh status says how far it is."
+  exit 1
+fi
+rm -f .tools/working
+if ! (set -o noclobber; echo $$ > .tools/working) 2>/dev/null; then
+  echo "It's already being installed. ./start.sh status says how far it is."
+  exit 1
+fi
+trap 'rm -f .tools/working' EXIT
+trap 'exit 130' INT TERM HUP
+
+# .tools/unfinished is there from the first step to the last, and says which one.
+step() {
+  echo "-- $1"
+  echo "$1" > .tools/unfinished
+}
+
+uv=".tools/uv-$UV_VERSION/uv"
+rm -rf .tools/new.*
+if [ ! -x "$uv" ]; then
+  step "uv, which sets up Python (about 17 MB)"
+  new="$(mktemp -d .tools/new.XXXXXX)"
+  if ! curl -fsSL --proto '=https' --retry 3 --connect-timeout 20 --speed-limit 1000 --speed-time 60 \
+    -o "$new/uv.tar.gz" "$UV_URL"; then
+    echo "uv couldn't be downloaded. Check the internet, then run this again."
+    exit 1
+  fi
+  if ! echo "$UV_SHA256  $new/uv.tar.gz" | shasum -a 256 -c - >/dev/null 2>&1; then
+    echo "uv didn't come down as the file it should be, so it wasn't used. Try again later."
+    exit 1
+  fi
+  tar -xzf "$new/uv.tar.gz" -C "$new" --strip-components 1
+  rm -rf .tools/uv-* "$new/uv.tar.gz"
+  mv "$new" ".tools/uv-$UV_VERSION"
 fi
 
-echo "-- Python and every package (the first time, about 2 GB)"
-uv venv --quiet --allow-existing --python 3.12 .venv
-uv pip sync --quiet --python .venv/bin/python --require-hashes requirements.txt
+# All of it stays in this folder, whatever uv the owner has and however it's set.
+export UV_CACHE_DIR="$PWD/.tools/cache" UV_PYTHON_INSTALL_DIR="$PWD/.tools/python"
+export UV_PYTHON_PREFERENCE="only-managed" UV_NO_CONFIG=1
+step "Python (about 25 MB)"
+"$uv" venv --quiet --allow-existing --python "$PYTHON_VERSION" .venv      # uv checks what it brings
+PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin" .venv/bin/python -m assistant.setup_record installed
+if [ -n "$tools_only" ]; then
+  exit 0
+fi
 
-if [ "${1:-}" != "--no-models" ]; then
-  echo "-- the speech models (the first time, about 1 GB)"
+# Before the long part, while the person who has to type a password is still there.
+if [ -n "$orb" ]; then
+  step "the orb (about 120 MB). macOS asks for the Mac's login password twice"
+  if .venv/bin/python -m assistant.orb_build | tee .tools/orb-said; then
+    orb=""
+    rm -f .tools/orb-said
+  fi
+fi
+
+# Ready-made packages only, each at its checksum. docopt has none, so it's put
+# together here, by the setuptools requirements.txt lists, checked the same way.
+step "every Python package (about 2 GB)"
+"$uv" pip sync --quiet --python .venv/bin/python --require-hashes --only-binary :all: --no-binary docopt \
+  --build-constraints requirements.txt requirements.txt
+
+if [ -n "$models" ]; then
+  step "the speech models (about 800 MB)"
+  .venv/bin/python -m assistant.models
   .venv/bin/python -c 'from assistant import ears, mouth; ears.warm(); mouth.warm()'
 fi
 
+rm -f .tools/unfinished
+[ -e .tools/version ] || ./update.sh version > .tools/version
 echo ""
+if [ -n "$orb" ]; then
+  echo "== Installed, all but the orb (why is above) =="
+  echo "./start.sh tries the orb again."
+  exit 4
+fi
 echo "== Installed =="
 echo "Next, set it up: type ./setup.sh yourself, in a Terminal window in this folder."
-echo "It asks its name, who it's for, how it talks, and your keys, and checks Claude Code."
-echo ""
-echo "The first time it listens, macOS asks to let it use the microphone. The talk"
-echo "key also needs Input Monitoring for the app it runs in (System Settings,"
-echo "Privacy & Security, Input Monitoring)."

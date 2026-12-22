@@ -891,7 +891,7 @@ class Launch(Case):
 
     def test_nothing_is_set_up_without_its_python(self):
         said = main.install_agents(self.folder, self.launchctl, str(self.folder / "missing"), sleep=lambda s: None)
-        self.assertIn("install.sh", said[0])
+        self.assertIn("./start.sh", said[0])
         self.assertEqual(self.calls, [])
 
     def test_status_without_anything_set_up(self):
@@ -943,20 +943,19 @@ class Shipped(unittest.TestCase):
             self.assertTrue(os.access(REPO / name, os.X_OK), name)
 
     def test_packages_come_only_at_their_tested_versions(self):
-        for name in ("install.sh", "update.sh"):
-            text = (REPO / name).read_text()
-            self.assertIn("uv pip sync", text)
-            self.assertIn("--require-hashes requirements.txt", text)
         install = (REPO / "install.sh").read_text()
+        self.assertIn("pip sync", install)
+        self.assertIn("--require-hashes", install)
         self.assertRegex(install, r'UV_VERSION="\d+\.\d+\.\d+"')
-        self.assertIn('https://astral.sh/uv/$UV_VERSION/install.sh', install)
         self.assertNotIn("brew install", install)
+        self.assertIn("./install.sh", (REPO / "update.sh").read_text())     # one way in, for an update too
 
     def test_an_update_never_overwrites_a_change_made_here(self):
         text = (REPO / "update.sh").read_text()
         self.assertNotIn("reset", text)
         self.assertIn("--ff-only", text)
         self.assertIn("git status --porcelain", text)
+        self.assertIn("assistant.release_update", text)                # which has its own tests (test_installer.py)
         self.assertIn("assistant.line_quiet", text)                    # restarts only when that cuts nothing off
 
     def test_every_package_it_installs_is_in_the_notices(self):
@@ -966,6 +965,8 @@ class Shipped(unittest.TestCase):
             if "linux" in marker:
                 continue
             self.assertIn(f"| {name} |", notices, name)
+        uv = re.search(r'UV_VERSION="([\d.]+)"', (REPO / "install.sh").read_text()).group(1)
+        self.assertRegex(notices, rf"\| uv,[^|]*\| {re.escape(uv)} \|")
         for model in ("Kokoro-82M", "Whisper small.en"):
             self.assertIn(model, notices)
         self.assertNotRegex(notices, r"Copyright\s*(\(C\)|©)")

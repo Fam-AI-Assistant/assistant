@@ -52,11 +52,10 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
-from assistant import household, line_watchdog, private_logs
-from assistant.config import ORB_APP, REPO
+from assistant import downloads, household, private_logs, setup_record
+from assistant.config import ORB_APP, REPO, label
 
 # Moving these is a release step: the new version, its checksum from
 # Electron's own SHASUMS256.txt, then a real build and `check` on a clean Mac.
@@ -98,6 +97,13 @@ PART_MAY = {"com.apple.security.cs.allow-jit": True,                     # how E
 HELPER_MAY = {"com.apple.security.device.audio-input": True}
 
 
+ASKS_TWICE = (
+    "macOS asks for your Mac's login password twice, once for each half of the orb. The box says \"codesign wants to "
+    "access key \"Assistant\" in your keychain\". Type the password and choose Allow both times, not Always Allow. "
+    "Always Allow would let any program on this account make an app that macOS takes for the assistant. Nothing here "
+    "can tell right away that it was chosen: it shows only the next time the orb is built, when macOS doesn't ask.")
+
+
 class NotBuilt(Exception):
     """Why there's no new orb, in words for the owner. The one there was stays."""
 
@@ -135,38 +141,19 @@ def _plist(path: Path) -> dict:
 
 # ---- Electron itself ---------------------------------------------------------------------
 
-def _sha256(path: Path) -> str:
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
-
 def electron(say=print) -> Path:
     """Electron's ready-made app, still zipped, checked every time it's used."""
     kept = private_logs.owner_only(FOLDER) / f"electron-{ELECTRON}.zip"
-    if kept.exists() and _sha256(kept) == ELECTRON_SHA256:
+    if kept.exists() and downloads.sha256(kept) == ELECTRON_SHA256:
         return kept
     say(f"Downloading Electron {ELECTRON}, which draws the orb (about 120 MB)...")
-    fd, name = tempfile.mkstemp(prefix=".electron-", dir=FOLDER)
-    part = Path(name)
     try:
-        got, size = hashlib.sha256(), 0
-        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(ELECTRON_URL, timeout=60) as there:
-            while block := there.read(1 << 20):
-                size += len(block)
-                if size > BIGGEST_DOWNLOAD:
-                    raise NotBuilt("Electron's download was far bigger than it should be, so it wasn't used.")
-                got.update(block)
-                out.write(block)
-        if got.hexdigest() != ELECTRON_SHA256:
-            raise NotBuilt("Electron's download isn't the file it should be, so it wasn't used. Try again later.")
-        for old in FOLDER.glob("electron-*.zip"):
+        downloads.fetch(ELECTRON_URL, ELECTRON_SHA256, kept, BIGGEST_DOWNLOAD)
+    except downloads.Failed as e:
+        raise NotBuilt(f"Electron {e}.") from None
+    for old in FOLDER.glob("electron-*.zip"):
+        if old != kept:
             old.unlink()
-        os.replace(part, kept)
-    except OSError as e:
-        raise NotBuilt(f"Electron couldn't be downloaded ({type(e).__name__}). "
-                       "Check the internet and try again.") from None
-    finally:
-        part.unlink(missing_ok=True)
     return kept
 
 
@@ -280,7 +267,7 @@ def assemble(app: Path, name: str) -> None:
     for key in [k for k in info if WANTS.fullmatch(k)] + ["CFBundleIconFile", "NSAppTransportSecurity"]:
         info.pop(key, None)
     info.update({
-        "CFBundleExecutable": "Assistant", "CFBundleIdentifier": line_watchdog.label("orb"), "LSUIElement": True,
+        "CFBundleExecutable": "Assistant", "CFBundleIdentifier": label("orb"), "LSUIElement": True,
         "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1",
         MICROPHONE: starter[MICROPHONE], "LSApplicationCategoryType": "public.app-category.utilities",
         "ElectronAsarIntegrity": {"Resources/app.asar": {"algorithm": "SHA256", "hash": fingerprint(archive)}}})
@@ -288,7 +275,7 @@ def assemble(app: Path, name: str) -> None:
     for part in (contents / "Frameworks").glob("*.app"):     # Electron's own helpers, which draw the page
         inner = part / "Contents" / "Info.plist"
         info = {k: v for k, v in plistlib.loads(inner.read_bytes()).items() if not WANTS.fullmatch(k)}
-        info["CFBundleIdentifier"] = line_watchdog.label("orb") + ".part"
+        info["CFBundleIdentifier"] = label("orb") + ".part"
         inner.write_bytes(plistlib.dumps(info))
     set_fuses(app)
 
@@ -296,7 +283,7 @@ def assemble(app: Path, name: str) -> None:
     (helper / "MacOS").mkdir(parents=True)
     shutil.copyfile(ORB / "helper" / "helper", helper / "MacOS" / "Assistant")
     (helper / "MacOS" / "Assistant").chmod(0o755)
-    starter.update({"CFBundleIdentifier": line_watchdog.label("program"), "AssistantFolder": str(REPO)})
+    starter.update({"CFBundleIdentifier": label("program"), "AssistantFolder": str(REPO)})
     if _other_home():
         starter["AssistantHome"] = _other_home()
     _shown_as(helper, starter, "Assistant", name)
@@ -348,6 +335,8 @@ def identity(say=print) -> str:
     have = _identity()
     if not have:
         raise NotBuilt("The Keychain didn't keep the certificate.")
+    setup_record.note("keychain", CERTIFICATE, "the certificate the orb is signed with, and its key, in the login "
+                      "keychain")
     return have
 
 
@@ -434,6 +423,15 @@ def _made_from(name: str) -> str:
     return h.hexdigest()
 
 
+def behind() -> bool:
+    """Whether the next build would make a different orb from the one here:
+    after an update, say, or the assistant's name was changed."""
+    try:
+        return (FOLDER / "built").read_text().strip() != _made_from(household.load().assistant)
+    except OSError:
+        return True
+
+
 @contextlib.contextmanager
 def _alone():
     with open(os.open(private_logs.owner_only(FOLDER) / "build.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as f:
@@ -463,7 +461,7 @@ def _is_ours(record: Path) -> None:
     """Raises if what's where the orb goes is some other app. A damaged one is
     the orb if one was ever finished here."""
     try:
-        ours = _plist(ORB_APP / "Contents/Info.plist").get("CFBundleIdentifier") == line_watchdog.label("orb")
+        ours = _plist(ORB_APP / "Contents/Info.plist").get("CFBundleIdentifier") == label("orb")
     except (OSError, ValueError):
         ours = record.exists()
     if not ours:
@@ -524,8 +522,7 @@ def _build(say) -> bool:
             for notice in ("LICENSE", "LICENSES.chromium.html"):
                 shutil.copyfile(t / notice, app / "Contents/Resources" / f"Electron {notice}")
             who = identity(say)
-            say("Signing it. macOS asks twice to use the key \"Assistant\": type your Mac's login password "
-                "each time and choose Allow, not Always Allow.")
+            say("Signing it. " + ASKS_TWICE)
             if not sign(app, who):
                 say("macOS didn't ask, so Always Allow was chosen before. Any program on this account could now make "
                     "an app that macOS takes for the assistant. To undo that, open Keychain Access, delete "
@@ -536,6 +533,7 @@ def _build(say) -> bool:
                 raise NotBuilt(f"The new orb didn't pass its own check: {'; '.join(wrong)}.")
             _put_in_place(app)
             private_logs.write(record, made_from + "\n")
+            setup_record.note("app", ORB_APP.name, f"the orb, at {ORB_APP}")
         try:
             for part in (ORB_APP, _helper_app(ORB_APP)):
                 _run([REGISTER, "-f", part])
@@ -548,9 +546,13 @@ def _build(say) -> bool:
 def main(argv: list[str]) -> int:
     if argv == ["check"]:
         wrong = problems(ORB_APP)
-        print("The orb is built, sealed and signed the way it should be." if not wrong
-              else f"Something's wrong with the orb: {'; '.join(wrong)}. Building it again puts it right.")
-        return 1 if wrong else 0
+        if wrong:
+            print(f"Something's wrong with the orb: {'; '.join(wrong)}. Building it again puts it right.")
+        elif behind():
+            print("The orb works, but what it's made from has changed since. Building it again brings that in.")
+        else:
+            print("The orb is built, sealed and signed the way it should be.")
+        return 1 if wrong or behind() else 0
     if argv:
         print(__doc__.split("\n\n")[-1])
         return 2

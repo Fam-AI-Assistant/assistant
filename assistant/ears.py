@@ -20,6 +20,7 @@
 # The original author's notice is above (his-notice-kept: moved from backtalk/ears.py).
 # Changed 2026-12-19: Apple silicon Macs only, on one engine; silence and
 # runaway repeats are caught; a held key can be held for five minutes.
+# Changed 2026-12-21: Whisper's files are checked, and read from this Mac.
 """The ears: the microphone, and Whisper turning what it hears into words, all
 on this Mac.
 
@@ -35,7 +36,7 @@ import numpy as np
 import sounddevice as sd
 import webrtcvad
 
-from assistant import audio_guard
+from assistant import audio_guard, models
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -134,14 +135,14 @@ def check_microphone() -> bool:
 # ---- the words -----------------------------------------------------------------------------
 
 def warm():
-    """Loads Whisper; the first time ever, it downloads. Called at the start so
+    """Loads Whisper, downloading it if the installer hasn't. Called at the start so
     the first thing said doesn't wait for it. The tenth of a second of silence
     is what makes it load."""
     global _model
     with _model_lock:
         if _model is None:
             import mlx_whisper
-            name = f"mlx-community/whisper-{CFG['stt_model']}-mlx"
+            name = models.listening(CFG["stt_model"], say=log)
             log(f"[ears] loading {CFG['stt_model']}")
             mlx_whisper.transcribe(np.zeros(RATE // 10, dtype=np.float32), path_or_hf_repo=name, language="en",
                                    verbose=None)

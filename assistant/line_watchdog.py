@@ -40,7 +40,6 @@ beaten here: there's nothing yet to judge it by.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import re
 import signal
@@ -50,7 +49,7 @@ import time
 
 from assistant import (
     alerts, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
-from assistant.config import ORB_APP
+from assistant.config import ORB_APP, label
 from assistant.vlog import log
 
 LAUNCHCTL = "/bin/launchctl"                  # by full path: nothing earlier on the PATH stands in for it
@@ -63,16 +62,6 @@ WAIT_TO_TELL_S = 30 * 60                      # a stopped loop waiting on a busy
 RETRY_TELL_S = 30 * 60                        # an alert that reached nobody is tried again this much later
 SLEPT_S = 180                                 # it looks once a minute, so a gap like this is the Mac asleep
 TAG, ORB_TAG = "watchdog", "watchdog-orb"
-
-
-def label(kind: str = "main") -> str:
-    """The LaunchAgent's name for one of the assistant's own programs ("main",
-    "orb", "watchdog"). A second assistant on the same Mac (its own ASSISTANT_HOME)
-    gets names of its own, so neither watch restarts the other's."""
-    base = f"local.assistant.{kind}"
-    if os.environ.get("ASSISTANT_HOME"):
-        base += "." + hashlib.sha256(str(private_logs.HOME).encode()).hexdigest()[:8]
-    return base
 
 
 def _state_path():

@@ -14,8 +14,8 @@ or two. If you hit one, see "If something isn't working" below.
 
 - Talking and typing at the Mac. It keeps the day's conversation in mind and
   starts fresh the next day.
-- The orb, if you build it (see "The orb" below): a small circle that floats on
-  the Mac's screen, shows what the assistant is doing, and shows its alerts.
+- The orb (see "The orb" below): a small circle that floats on the Mac's screen,
+  shows what the assistant is doing, and shows its alerts.
 - Family reminders, shown on the Mac's screen. A reminder goes once, and once
   more the next day if nobody opened it. Ask for an urgent one and it comes
   back every five minutes until somebody opens it, six times at most.
@@ -75,7 +75,9 @@ Every rule it ships with, and why we recommend it, is in
 - Your own paid Claude plan, with Claude Code installed and signed in
   (code.claude.com). The assistant never signs in for you. Everyone who talks
   to it shares that one plan and its limits.
-- git, to download it and bring in updates. The first time you type `git`,
+- Somebody at the Mac who can type its login password, for a few minutes while
+  it installs.
+- Only if you download it with git: git itself. The first time you type `git`,
   macOS offers to install Apple's command line tools, which include it.
 - Obsidian (free, obsidian.md), to read and change its notes yourself. Setup
   tells you if it's missing, but doesn't install it.
@@ -93,16 +95,46 @@ at the Mac shows pictures yet, so press Return to skip it.
 
 ## Install
 
-Open Terminal (in Applications, Utilities) and type each command yourself.
+Your own Claude Code can do the first two steps for you. Open it and say,
+"Install the assistant from <this repository's address>, following the Install
+part of its README." The third is yours alone. To do it all yourself, open
+Terminal (in Applications, Utilities) and type each command.
 
-1. **Download it.** `git clone <this repository's address> assistant-app`,
-   then `cd assistant-app`. Keep that name: its notes go in a folder called
-   `Assistant`, and a Mac treats `assistant` as the same folder. If you were
-   invited to a private repository, git needs to be signed in to your GitHub
-   account first.
-2. **Install it.** `./install.sh` brings Python and every package it needs
-   (about 3 GB the first time, with the speech models). It asks before
-   installing uv, the tool that sets up Python. Running it again is safe.
+1. **Download it** into your home folder, one of two ways. Both end with a
+   folder called `assistant-app`. Keep that name: its notes go in a folder
+   called `Assistant`, and a Mac treats `assistant` as the same folder. Don't
+   put it in Downloads, Documents or on the Desktop, where macOS keeps
+   programs out.
+   - **A release,** with GitHub's own tool (`gh`, cli.github.com), if the
+     project has put one up:
+
+         gh release download -R <owner/name> -p 'assistant-app.tar.gz*'
+         shasum -a 256 -c assistant-app.tar.gz.sha256
+         tar -xzf assistant-app.tar.gz
+
+     Go on only if the second line says OK.
+     Don't use the "Source code" links GitHub puts beside it: a copy from those
+     can't be updated.
+   - **With git:** `git clone <this repository's address> assistant-app`
+
+   A private repository needs `gh` or git signed in to the GitHub account that
+   was invited.
+2. **Install it.** `cd assistant-app`, then `./start.sh`. It asks nothing. It
+   checks that this Mac can run it, then brings the rest in the background
+   (about 3 GB, ten minutes to an hour): Python, the orb, every package, the
+   speech models. Each download is checked against a checksum kept here, or, for
+   Python, in the tool that brings it. `./start.sh status` says how far it is.
+   If it stops, `./start.sh` goes on from there.
+
+   **macOS asks for your Mac's login password twice** in the first few minutes,
+   once for each half of the orb. The box says "codesign wants to access key
+   "Assistant" in your keychain". Type it and click Allow both times, **not
+   Always Allow**. Always Allow would let any program on your account make an app
+   that macOS takes for the assistant, microphone and all. Nothing can tell right
+   away that it was clicked: it shows only the next time the orb is built, which
+   may be months later at an update, when macOS doesn't ask. If you think you
+   clicked it, don't wait for that. In Keychain Access, delete the certificate
+   "Assistant, made on this Mac" with its key, then run `./start.sh` again.
 3. **Set it up.** `./setup.sh` asks one question at a time. Type it yourself;
    it won't run from Claude Code. Stop any time: `./setup.sh` again picks up
    where it stopped, and `./setup.sh again` goes through every step with your
@@ -110,6 +142,13 @@ Open Terminal (in Applications, Utilities) and type each command yourself.
 4. **Start it.** If you had it start when you log in, it's already running.
    If not, `./run.sh` starts it in that window (`./run.sh --no-voice` for
    typing only), and Ctrl-C stops it.
+
+**If you're the Claude Code doing this:** before `./start.sh`, tell the person
+about the two passwords in step 2, in those words, and check they're at the
+Mac. It comes back in a minute or two and leaves the rest going. Look at
+`./start.sh status` every few minutes until it ends with 0. If it ends with 1,
+it says why. Don't run `./setup.sh`, and don't answer its questions for them:
+tell them to open Terminal and type it.
 
 **What setup asks, in order:**
 
@@ -130,9 +169,9 @@ Open Terminal (in Applications, Utilities) and type each command yourself.
 
 **The first time it listens,** macOS asks to let it use the microphone; say
 yes. The talk key also needs Input Monitoring (System Settings, Privacy &
-Security, Input Monitoring): turn it on for Terminal if you started it with
-`./run.sh`, or for the entry macOS lists for it, usually Python, if it starts
-when you log in. Then start it again.
+Security, Input Monitoring): turn it on for the assistant, which is listed
+under the orb's name, or for Terminal if you started it with `./run.sh`. Then
+start it again.
 
 ## Using it
 
@@ -172,21 +211,17 @@ Anyone at the Mac can hear it then.
 
 ## The orb
 
-Setup doesn't build it yet, so for now it's two lines in Terminal, in the
-`assistant-app` folder:
+`./start.sh` builds it, and it opens with the assistant when you log in, if you
+said yes to that in setup. It's called Assistant until you give it your
+assistant's own name, with two lines in Terminal, in the `assistant-app` folder:
 
     .venv/bin/python -m assistant.orb_build
     .venv/bin/python -m assistant.main agents install
 
-The first puts it together on your Mac (it downloads about 120 MB). macOS asks
-for your Mac's login password twice, to sign it: click Allow, not Always Allow.
-The second starts it, and starts it again each time you log in, with the
-assistant. If you use `./run.sh` instead, stop that first, with Ctrl-C.
-
-From then on macOS asks for the microphone and Input Monitoring in the
-assistant's own name, instead of Terminal's or Python's. Say yes to those again,
-once, then run the second line again. The first start after a build can take
-twenty seconds.
+The first builds it again, so macOS asks for the login password twice more:
+Allow, not Always Allow. The second starts it, and starts it again each time you
+log in, with the assistant. If you use `./run.sh` instead, stop that first, with
+Ctrl-C. The first start after a build can take twenty seconds.
 
 - **Talk:** hold the orb, speak, let go. The talk key still works too.
 - **Move it:** drag it. It goes back to where you left it.
@@ -203,9 +238,8 @@ twenty seconds.
   back at the next login. To open it sooner, it's in the Applications folder in
   your home folder, under your assistant's name.
 
-After an update or a new name for your assistant, type both lines again. Don't
-put the orb in the Trash by itself: the assistant starts through it. To do
-without it, run `.venv/bin/python -m assistant.main agents remove`, put it in
+After another new name, type both lines again. Don't put the orb in the
+Trash by itself: the assistant starts through it. To do without it, run `.venv/bin/python -m assistant.main agents remove`, put it in
 the Trash, then run the second line above. It asks for the microphone and Input
 Monitoring once more after that.
 
@@ -239,7 +273,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
 | Add a key, or change anything else in setup | `./setup.sh again` |
-| Bring in a new release | `./update.sh` (it stops, rather than write over a change you made) |
+| Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
 
 Adding or removing someone in the household closes everything of yours at the
 Mac until you answer that step again.
@@ -278,6 +312,7 @@ if you left them out on purpose.
 
 | What you see | What to try |
 |---|---|
+| The install stopped, or seems stuck | `./start.sh status` says where, and `./start.sh` goes on from there |
 | Nothing happens when you hold the talk key | Input Monitoring, as above, then start it again. The typing page works meanwhile |
 | It hears the key but not you | System Settings, Privacy & Security, Microphone |
 | It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
@@ -297,11 +332,13 @@ if you left them out on purpose.
 
     .venv/bin/python -m assistant.main agents remove
 
-To take it off the Mac after that, delete the `assistant-app` folder and
-`~/.assistant`, which holds your settings, saved keys and its records. If you
-built the orb, also delete it from the Applications folder in your home folder,
-and in Keychain Access delete the certificate "Assistant, made on this Mac",
-with its key. Your notes folder is yours: keep it or delete it.
+To take it off the Mac after that, first type
+`.venv/bin/python -m assistant.setup_record`, which lists what was added to this
+Mac and what was here before. Then delete the orb from the Applications folder in
+your home folder; in Keychain Access, the certificate "Assistant, made on this
+Mac", with its key; the `assistant-app` folder, which has its Python and packages
+in it; and `~/.assistant`, which holds your settings, saved keys, records and the
+speech models. Your notes folder is yours: keep it or delete it.
 
 ## What it keeps, and where
 
@@ -335,6 +372,10 @@ They refuse private details, passwords and keys, unexpected copyright notices
 and commits made under a real name or time zone. To turn them on in your own
 copy, read the top of `tools/release_gate/install.py`; then commit with
 `TZ=UTC git commit`.
+
+`tools/make_release.py` makes the file people download, from a commit those checks
+have passed. A release on GitHub is named `v` and the version in
+`pyproject.toml`, with both files it makes attached.
 
 The checks can't catch a description of a real family, a nickname nobody
 listed, a misspelled name, or a place given only roughly. A person reads every

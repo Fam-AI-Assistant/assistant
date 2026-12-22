@@ -24,7 +24,7 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import household, orb_build as o
+from assistant import downloads, household, orb_build as o
 
 ORB = o.REPO / "orb"
 WIRE = b"101100011"                           # the fuses as Electron ships them
@@ -351,7 +351,10 @@ class Building(unittest.TestCase):
             self.build()
             self.assertEqual(o.main(["check"]), 0)
             self.assertEqual(o.main(["nonsense"]), 2)
+            self.name = "Robin"               # or an update that changed its pages
+            self.assertEqual(o.main(["check"]), 1)
         self.assertIn("isn't built", out.getvalue())
+        self.assertIn("has changed since", out.getvalue())
         self.app.joinpath("Contents/Info.plist").write_bytes(b"not one")
         self.assertIn("a part of it can't be read (ValueError)", o.problems(self.app))
 
@@ -448,7 +451,7 @@ class Download(unittest.TestCase):
         self.addCleanup(shutil.rmtree, o.FOLDER, ignore_errors=True)
 
     def get(self, sends, expects=None):
-        with (mock.patch.object(o.urllib.request, "urlopen", return_value=io.BytesIO(sends)) as asked,
+        with (mock.patch.object(downloads.urllib.request, "urlopen", return_value=io.BytesIO(sends)) as asked,
               mock.patch.object(o, "ELECTRON_SHA256", hashlib.sha256(expects or sends).hexdigest())):
             return o.electron(lambda _: None), asked.call_count
 
@@ -461,14 +464,15 @@ class Download(unittest.TestCase):
         self.assertEqual(kept.read_bytes(), b"electron")
 
     def test_the_wrong_file_is_never_kept(self):
-        with self.assertRaisesRegex(o.NotBuilt, "isn't the file it should be"):
+        with self.assertRaisesRegex(o.NotBuilt, "as the file it should be"):
             self.get(b"something else", b"electron")
         with mock.patch.object(o, "BIGGEST_DOWNLOAD", 3), self.assertRaisesRegex(o.NotBuilt, "far bigger"):
             self.get(b"electron")
         self.assertEqual(list(o.FOLDER.iterdir()), [])
 
     def test_no_internet_is_said_plainly(self):
-        with (mock.patch.object(o.urllib.request, "urlopen", side_effect=OSError),
+        with (mock.patch.object(downloads.urllib.request, "urlopen", side_effect=OSError),
+              mock.patch.object(downloads.time, "sleep"),
               self.assertRaisesRegex(o.NotBuilt, "Check the internet")):
             o.electron(lambda _: None)
 

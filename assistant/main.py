@@ -83,7 +83,7 @@ from pathlib import Path
 from assistant import (
     alerts, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
     line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, private_logs, reminders,
-    screen_tools, secret_shapes, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
+    screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -911,7 +911,7 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
     orb, why_not = orb_app()
     files = agent_files(python, orb=orb)
     if not os.access(files["watchdog"]["ProgramArguments"][0], os.X_OK):
-        return ["Not set up: there's no Python for it yet. Run install.sh first."]
+        return ["Not set up: there's no Python for it yet. Run ./start.sh first."]
     private_logs.owner_only(private_logs.HOME / "logs")
     folder.mkdir(parents=True, exist_ok=True)
     said = []
@@ -921,6 +921,7 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
         _gone(launchctl, label, sleep)
         if kind not in files:
             (folder / f"{label}.plist").unlink(missing_ok=True)
+            setup_record.gone("service", label)
     _end_an_orb_opened_by_hand()              # or the new one would find it there and leave
     for kind, what in AGENT_KINDS.items():
         if kind not in files:
@@ -934,6 +935,7 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "wb") as f:
             f.write(plistlib.dumps(plist))
         os.replace(tmp, path)
+        setup_record.note("service", plist["Label"], f"{what}, from {path}")
         ok = False
         for attempt in range(3):
             if launchctl(["bootstrap", _target(), str(path)]):
@@ -955,6 +957,7 @@ def remove_agents(folder: Path = AGENTS, launchctl=_launchctl) -> list[str]:
         path = folder / f"{label}.plist"
         gone = path.exists()
         path.unlink(missing_ok=True)
+        setup_record.gone("service", label)
         if kind == "orb":
             gone = _end_an_orb_opened_by_hand() or gone
         said.append(f"{AGENT_KINDS[kind]}: {'stopped and taken out' if gone else 'was not set up'}.")

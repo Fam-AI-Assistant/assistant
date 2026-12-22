@@ -6,13 +6,22 @@ at the top of each file. Its voice at the Mac is built on backtalk by Jared
 Rhodenizer, under the same license.
 
 Only the orb's noise, below, is kept in this repository (`orb/noise.js`). For
-the rest, `install.sh` downloads each package, at the exact version and
-checksum in `requirements.txt`, the speech models download the first time
-they're used, and building the orb (`assistant/orb_build.py`) downloads
-Electron at its own version and checksum. Each one's full license comes with
-it: for a package, in its folder under `.venv`; for a model, on its page at
-Hugging Face; for Electron, inside the built orb. The licenses below are what
+the rest, `install.sh` downloads uv, at the version and checksum named there,
+which brings Python; each package, at the exact version and checksum in
+`requirements.txt`; the speech models, at the versions and checksums in
+`assistant/models.py`; and Electron, at the ones in `assistant/orb_build.py`.
+Each one's full license comes with it, or is on its page: for uv, at
+github.com/astral-sh/uv; for Python, in its folder under `.tools`; for a
+package, in its folder under `.venv`; for a model, at Hugging Face; for
+Electron, inside the built orb. The licenses below are what
 each package says about itself, read from the versions that were tested.
+
+## What installs it
+
+| What | Version | License |
+|---|---|---|
+| uv, which brings Python and the packages (github.com/astral-sh/uv) | 0.12.10 | MIT OR Apache-2.0 |
+| Python, in the ready-made form uv brings (github.com/astral-sh/python-build-standalone) | 3.12 | Python Software Foundation License Version 2; the libraries built into it have their own |
 
 ## Speech models
 

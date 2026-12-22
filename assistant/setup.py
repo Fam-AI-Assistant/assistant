@@ -3,7 +3,7 @@
 """Setup: the owner's first conversation with their assistant, typed in a Terminal window.
 
 Plain code asks each question and checks each answer, so nothing is skipped
-and nothing is decided for the owner. Run it once after install.sh:
+and nothing is decided for the owner. Run it once after start.sh:
 
   ./setup.sh                 start, or pick up where it stopped
   ./setup.sh again           every step again, with what's saved as the answer to keep

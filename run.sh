@@ -22,14 +22,15 @@
 # Changed 2026-12-20: it runs the copy's own program from its own folder, and
 # never stops another copy by looking for it by name: the program itself
 # refuses to start twice for one assistant folder.
+# Changed 2026-12-21: it waits for an install that isn't finished.
 #
 # Starts the assistant in this Terminal window. Ctrl-C stops it.
 #   ./run.sh               with the voice
 #   ./run.sh --no-voice    the typing page only
 set -euo pipefail
 cd "$(dirname "$0")"
-if [ ! -x .venv/bin/python ]; then
-  echo "It isn't installed yet. Run ./install.sh first."
+if [ ! -x .venv/bin/python ] || [ -e .tools/unfinished ]; then
+  echo "It isn't all installed yet. ./start.sh status says how far it is, and ./start.sh goes on with it."
   exit 1
 fi
 exec .venv/bin/python -m assistant.main "$@"

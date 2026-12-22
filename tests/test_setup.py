@@ -323,7 +323,7 @@ class Setup(unittest.TestCase):
         self.assertIn("./setup.sh", (repo / "install.sh").read_text())
         readme = (repo / "README.md").read_text()
         self.assertNotIn("nothing to install", readme.lower())
-        for step in ("./install.sh", "./setup.sh", "./run.sh"):
+        for step in ("./start.sh", "./setup.sh", "./run.sh"):
             self.assertIn(step, readme)
 
     def test_the_notice_is_read_before_anything_is_installed_and_the_rest_is_written_down(self):
