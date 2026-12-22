@@ -11,7 +11,7 @@ const at = document.getElementById("at");
 const main = document.getElementById("main");
 const buttons = document.getElementById("buttons");
 let up = null;                                // the number of the screen that's drawn
-let typed = "";                               // what was in its field, for when that didn't fit
+let typed = "";                               // what was in its field or picked, for when the same question is drawn again
 
 function part(kind, text, className) {
   const e = document.createElement(kind);
@@ -37,22 +37,29 @@ function card(q) {
   return q.title ? [part("p", q.title, "ask"), list] : [list];
 }
 
-function picks(q) {
+function picks(q, now) {
+  const one = now.heard || (now.again && typed) || q.keep;
   return q.picks.map((p) => {
     const it = part("label", "", "pick");
     const dot = document.createElement("input");
-    Object.assign(dot, { type: "radio", name: "pick", value: p.word, checked: p.word === q.keep });
+    Object.assign(dot, { type: "radio", name: "pick", value: p.word, checked: p.word === one });
     const words = document.createElement("span");
     words.append(part("b", p.word), part("span", p.says));
     it.append(dot, words);
-    return it;
+    if (!p.plays) return it;
+    const line = part("div", "", "plays");
+    const playing = now.playing === p.word;
+    const b = playing ? button("Stop", "stop") : button("Listen", "play", "", p.word);
+    b.setAttribute("aria-label", playing ? `Stop ${p.word}` : `Listen to ${p.word}`);
+    line.append(it, b);
+    return line;
   });
 }
 
-function field(q, wrong) {
+function field(q, now) {
   const f = document.createElement("input");
   const hidden = q.kind === "hidden";
-  Object.assign(f, { id: "field", type: hidden ? "password" : "text", value: wrong && !hidden ? typed : q.keep,
+  Object.assign(f, { id: "field", type: hidden ? "password" : "text", value: hidden ? "" : now.heard || (now.again ? typed : q.keep),
     autocomplete: "off", spellcheck: false });
   f.setAttribute("aria-labelledby", "ask");
   return f;
@@ -63,13 +70,22 @@ function question(now) {
   const ask = part("p", q.ask, "ask");
   ask.id = "ask";
   main.append(...q.about.map((t) => part("p", t)), ...(q.card.length ? card(q) : []), ask);
+  if (now.lines.length) {
+    const lines = part("p", now.lines.join("\n\n"), "said");
+    lines.setAttribute("role", "status");
+    main.append(lines);
+  }
+  if (now.heard) main.append(part("p", `I heard \u201c${now.heard}\u201d. Go on if that's right, or change it.`, "small"));
   if (now.later) buttons.append(button(now.later, "later", "first"));
+  if (q.say_it) buttons.append(button("Say it", "say"));
   if (q.kind === "yes or no") {
     for (const word of ["no", "yes"]) buttons.append(button(capital(word), "answer", word === q.keep ? "main" : "", word));
+  } else if (q.kind === "watch") {            // its picks are what else can be done meanwhile
+    for (const p of q.picks) buttons.append(button(capital(p.word), "answer", "", p.word));
   } else if (q.picks.length === 1) {
     buttons.append(button(q.picks[0].word, "answer", "main", q.picks[0].word));
   } else {
-    main.append(...(q.picks.length ? picks(q) : [field(q, now.wrong)]));
+    main.append(...(q.picks.length ? picks(q, now) : [field(q, now)]));
     if (q.kind === "hidden") main.append(part("p", `Leaving it empty ${q.keep_says || "skips it"}.`, "small"));
     const go = button("Go on", "answer", "main");
     go.id = "go";
@@ -79,6 +95,7 @@ function question(now) {
     }
     buttons.append(go);
   }
+  if (now.playing) main.append(part("p", "The first one takes a few seconds to start.", "small"));
   if (now.wrong) {
     const wrong = part("p", now.wrong, "wrong");
     wrong.setAttribute("role", "alert");
@@ -104,6 +121,13 @@ const VIEWS = {
   asking: { draw: question },
   working: { draw: () => main.append(part("p", "One moment..."),
     part("p", "What's begun is finished even if you close this window.", "small")) },
+  listening: { draw: (now) => {
+    const lines = part("p", now.words, "ask");
+    lines.setAttribute("role", "status");
+    main.append(lines, part("p", "It only fills in your answer: nothing is picked until you click Go on. What you say is "
+      + "worked out on this Mac.", "small"));
+    buttons.append(button("Stop", "stop"));
+  } },
   list: { title: "How it's set up", draw: list },
   over: { draw: (now) => {
     main.append(part("p", now.words));
@@ -126,15 +150,17 @@ function show(now) {
   if (now.n === up || !Object.hasOwn(VIEWS, now.view)) return;      // the same screen again: what's typed stays
   up = now.n;
   const view = VIEWS[now.view];
-  const before = document.getElementById("field");
-  typed = before ? before.value : "";
+  const field = document.getElementById("field"), picked = main.querySelector("input[name=pick]:checked");
+  if (field) typed = field.type === "password" ? "" : field.value;
+  else if (picked) typed = picked.value;
   title.textContent = now.title || view.title || (now.step ? capital(now.step) : "Setup");
   at.textContent = now.at ? `${now.at} of ${now.of}` : "";
   main.onchange = null;
   main.replaceChildren(...(now.said.length ? [part("p", now.said.join("\n").trim(), "said")] : []));
   buttons.replaceChildren();
   view.draw(now);
-  main.scrollTop = now.view === "working" ? main.scrollHeight : 0;
+  if (!now.again) main.scrollTop = now.view === "working" ? main.scrollHeight : 0;      // the same question stays where it was
+  if (now.wrong || now.heard) (main.querySelector(".wrong") || main.querySelector("#field, :checked") || main).scrollIntoView({ block: "nearest" });
   const its = document.getElementById("field");
   if (its) its.select();
   (its || title).focus();                    // never a button: a key still held down would press it

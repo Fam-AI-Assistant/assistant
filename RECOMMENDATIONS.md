@@ -127,9 +127,9 @@ unless you turn on "Plan usage at the Mac" above, and then only how full it is,
 never who used it. Without it, whoever is in the room can ask.
 
 **Quiet hours: no background jobs overnight** (`household.py`). We
-recommend 9:30 PM to 7 AM. Setup doesn't ask for them yet, so there are none
-until you add them: ask your own Claude Code to add `"quiet": {"from":
-"21:30", "to": "07:00"}` to the household file.
+recommend 9:30 PM to 7 AM. Setup asks, and `./setup.sh open quiet hours` changes
+them. In them no background job starts, and it doesn't bring things up by itself.
+Without them, a job may start at 3 AM and say so.
 
 **Who may ever have what** (`household.py`, its `CEILING`). Children and
 guests never get your things on their own lines, whatever a file says.

@@ -7,7 +7,8 @@ the answer, and goes on from there. A Question is plain data, so whatever is
 asking draws it its own way: a Terminal window (setup.py), or the orb's setup
 window (setup_window.py). The answer is checked here, the same for both.
 
-  Question   what's asked, what may be answered, and what no answer means
+  Question   what's asked, what may be answered, and what no answer means. One
+             kind isn't asked but watched (WATCH): a key being tried, say
   Step       one part of setup, and the items in it that can be opened alone
   Session    one time through: every step that's left, or one opened alone
 
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +39,8 @@ from typing import Any, Callable, Generator
 from assistant import json_state, private_logs
 
 VERSION = 1
-TEXT, ONE_OF, YES_NO, HIDDEN = "text", "one of", "yes or no", "hidden"
+TEXT, ONE_OF, YES_NO, HIDDEN, WATCH = "text", "one of", "yes or no", "hidden", "watch"
+DONE = "done"                                 # what a step gets when a WATCH came to its end (Session.watched)
 YES = {"y", "yes", "yeah", "yep", "sure", "ok", "okay"}
 NO = {"n", "no", "nope", "not now"}
 
@@ -66,6 +69,7 @@ class Pick:
     word: str = ""
     says: str = ""
     also: tuple[str, ...] = ()
+    plays: bool = False                       # it can be heard first (Question.play)
 
     def words(self) -> tuple[str, ...]:
         return (self.word or self.value, *self.also)
@@ -84,6 +88,15 @@ class Question:
     keep_says: str = ""                       # that, in words ("leaves it closed")
     no: str = ""                              # what to say when the answer doesn't fit
     fits: Callable[[str], str | None] | None = field(default=None, repr=False, compare=False)
+    # WATCH: something that's happening, looked at again and again: (what to
+    # show now, and whether it's over: then the step gets DONE). The picks are buttons.
+    look: Callable[[], tuple[tuple[str, ...], bool]] | None = field(default=None, repr=False, compare=False)
+    # Picks that can be heard first: plays that one (its value) until it's done
+    # or the second thing it's given says stop. Problem if it can't.
+    play: Callable[[str, Callable[[], bool]], None] | None = field(default=None, repr=False, compare=False)
+    # It may be said out loud in the orb's window. That only fills it in: a click still answers it.
+    say_it: bool = False
+    short: bool = False                       # a name, so "call it" in front of it isn't part of it
 
     def __post_init__(self):
         if self.kind == ONE_OF and self.keep is not None and self.keep not in [p.value for p in self.picks]:
@@ -94,7 +107,7 @@ class Question:
             return self.no
         if self.kind == YES_NO:
             return "Type yes or no."
-        if self.kind == ONE_OF:
+        if self.kind in (ONE_OF, WATCH):
             words = sorted(w for p in self.picks for w in p.words())
             return "Type one of: " + ", ".join(words) + (", or press Return." if self.keep is not None else ".")
         return "That doesn't fit. Try again."
@@ -103,7 +116,7 @@ class Question:
         """The answer this makes: True or False for yes or no, a pick's value,
         or the words. Raises DoesntFit."""
         got = str(typed).strip()
-        if self.kind in (YES_NO, ONE_OF):
+        if self.kind in (YES_NO, ONE_OF, WATCH):
             got = " ".join(got.lower().split()).rstrip(".!")
             if not got:
                 if self.keep is None:
@@ -124,13 +137,32 @@ class Question:
             raise DoesntFit(self.hint())
         return value
 
+    def heard(self, said: str) -> str:
+        """What these words, said out loud, would fill in: one of the picks, or
+        the words themselves. DoesntFit if it's neither. Plain matching, so
+        nothing decides for the owner."""
+        said = " ".join(said.split()).strip(" .,!?")
+        if self.kind == ONE_OF:
+            spoken = f" {' '.join(re.findall(r'[a-z0-9]+', said.lower()))} "
+            named = [p for p in self.picks if any(f" {w.lower()} " in spoken for w in p.words())]
+            if len(named) == 1:
+                return named[0].words()[0]
+            raise DoesntFit(f"I heard \u201c{said}\u201d, which isn't one of these. Say one by its name, or click it."
+                            if len(said) < 200 else "That isn't one of these. Say one by its name, or click it.")
+        said = re.sub(r"(?i)^(?:(?:let's |i'll |please )?call (?:it|you|her|him|them)|(?:its|it's|your|the) name (?:is|should be)"
+                      r"|name it|how about|it's)\s+", "", said) if self.short else said
+        if not said or self.fits and not self.fits(said):
+            raise DoesntFit("I didn't catch that. " + self.hint())
+        return said
+
     def shown(self) -> dict:
         """All of it that's for showing, as plain data. Never what's saved
         behind a hidden one."""
         return {"key": self.key, "ask": self.ask, "kind": self.kind, "about": list(self.about), "title": self.title,
                 "card": [list(row) for row in self.card],
-                "picks": [{"word": p.words()[0], "says": p.says} for p in self.picks],
-                "keep": self._kept(), "keep_says": self.keep_says, "must": self.keep is None}
+                "picks": [{"word": p.words()[0], "says": p.says, "plays": p.plays} for p in self.picks],
+                "keep": self._kept(), "keep_says": self.keep_says, "must": self.keep is None,
+                "say_it": self.say_it}
 
     def _kept(self) -> str:
         if self.keep is None or self.kind == HIDDEN:
@@ -270,6 +302,11 @@ class Session:
         isn't one, and nothing has moved then."""
         value = self.question.read(typed)
         if not self._go(value):
+            self._next()
+
+    def watched(self) -> None:
+        """What was being watched (WATCH) came to its end by itself. Never something typed."""
+        if not self._go(DONE):
             self._next()
 
     def later(self) -> None:

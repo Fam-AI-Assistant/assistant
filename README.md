@@ -79,8 +79,9 @@ Every rule it ships with, and why we recommend it, is in
   it installs.
 - Only if you download it with git: git itself. The first time you type `git`,
   macOS offers to install Apple's command line tools, which include it.
-- Obsidian (free, obsidian.md), to read and change its notes yourself. Setup
-  tells you if it's missing, but doesn't install it.
+- Obsidian (free, obsidian.md), to read and change its notes yourself. If it
+  isn't here, setup brings it from its makers when you say yes, checks it's
+  really theirs, and opens your notes in it.
 
 **Optional, for web search (get both or neither):**
 
@@ -167,22 +168,29 @@ beside the orb.
 |---|---|
 | Notice | The notice above; say "I understand" to go on |
 | Claude | Checks Claude Code is here and signed in |
+| Talk key | Which key you hold to talk (the right Option key is a good choice on a laptop), then a try: hold it, say something, and see what it heard. macOS asks its two questions here |
+| This Mac | Whether this Mac stays awake, and how to set that; and whether you have Home Assistant. This version doesn't use Home Assistant yet: it only writes down that you have it |
 | Name | What your assistant is called |
+| Personality | How it talks: warm, butler, cheerful, calm, businesslike, each with an example you can hear, or a sentence of your own |
+| Voice | One of three, each of which you can hear first |
 | Household | Just you, or you and others. You're the owner. In this build the others get only what the Mac gets |
-| Personality | How it talks: warm, butler, cheerful, calm, businesslike, or a sentence of your own |
-| Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another) |
+| Quiet hours | When no background job starts and it brings nothing up by itself: 9:30 PM to 7 AM, other times, or none |
+| Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another), and Obsidian to read it in |
 | Keys | The keys above, hidden as you paste them. Leave one empty to skip it |
-| Talk key | Which key you hold to talk. The right Option key is a good choice on a laptop |
 | The Mac | Who uses this Mac, then what of yours it may open here, one item at a time. An item stays as it is, which is closed, until you pick something else |
 | Mail and calendar | Only if you opened them in the step before: how to connect them, and a check that it worked |
 | Choices | Clean language, asking before acting, open mic, how it treats what it reads, and whether the Mac shows how full your plan is |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 
-**The first time it listens,** macOS asks to let it use the microphone; say
-yes. The talk key also needs Input Monitoring (System Settings, Privacy &
+In setup's window you can also **say** your answer for the name, how it talks
+and the voice: press **Say it**. That only fills it in, and you click to go on.
+
+**The first time it listens,** macOS asks to let it use the microphone; click
+Allow. The talk key also needs Input Monitoring (System Settings, Privacy &
 Security, Input Monitoring): turn it on for the assistant, which is listed
-under the orb's name, or for Terminal if you started it with `./run.sh`. Then
-start it again.
+under the orb's name. Trying the talk key in setup walks you through both, and
+`./setup.sh open talk key` does it again any time. If you start the assistant
+with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 
 ## Using it
 
@@ -284,7 +292,7 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
+| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
 | Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
@@ -358,7 +366,8 @@ Mac and what was here before. Then delete the orb from the Applications folder i
 your home folder; in Keychain Access, the certificate "Assistant, made on this
 Mac", with its key; the `assistant-app` folder, which has its Python and packages
 in it; and `~/.assistant`, which holds your settings, saved keys, records and the
-speech models. Your notes folder is yours: keep it or delete it.
+speech models. Your notes folder is yours: keep it or delete it. So is Obsidian,
+if setup brought it: it's an app of its own, in the Applications folder.
 
 ## What it keeps, and where
 

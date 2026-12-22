@@ -601,7 +601,7 @@ class Voices(unittest.TestCase):
 
     def say(self, text="Hello.", on=True, theirs=None):
         el = {**config.DEFAULTS["elevenlabs"], "enabled": on, "voice_id": "abc"}
-        with mock.patch.dict(config.CFG, elevenlabs=el), mock.patch.object(mouth, "_stream_kokoro") as here, \
+        with mock.patch.dict(config.CFG, elevenlabs=el), mock.patch.object(mouth, "stream_kokoro") as here, \
                 mock.patch.object(mouth, "_stream_elevenlabs", side_effect=theirs) as there, \
                 mock.patch.object(mouth.shutil, "which", return_value="/usr/bin/true"):
             here.side_effect = lambda t: iter([np.ones(1, np.int16)])

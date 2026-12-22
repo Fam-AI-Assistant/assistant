@@ -237,7 +237,7 @@ function openSetupPage(which, url) {
 const setupNow = () => theSetups.filter((c) => !c.gone).at(-1) || null;
 const behind = () => spawned.filter((s) => s[1][1] === "assistant.setup_window").at(-1).at(-1);      // its program
 function asks(now, forMs = 500) {              // the program shows a screen, and it's been up this long
-  behind().stdout.say("data", `${JSON.stringify({ step: "", of: 12, at: 0, said: [], question: null, ...now })}\n`);
+  behind().stdout.say("data", `${JSON.stringify({ step: "", of: 12, at: 0, said: [], question: null, lines: [], heard: "", again: false, playing: "", ...now })}\n`);
   pass(forMs);
 }
 function clickSetup(text, more = {}) {

@@ -23,6 +23,7 @@
 # its way; and it looks for new speakers before each reply.
 # Changed 2026-12-21: it keeps the last thing it said, to say again, and can be
 # muted. The voice's files are checked, and read from this Mac.
+# Changed 2026-12-22: it can say something in another of its voices, for setup.
 """The mouth: turns text into speech a sentence at a time and plays it.
 
 The voice is Kokoro, on this Mac. With an ElevenLabs account switched on it's
@@ -73,7 +74,8 @@ _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 _ESPEAK = "libespeak-ng.dylib"
 
 _el_resting_until = 0.0
-_pipe = None
+_model = None
+_pipes: dict = {}                             # one for each accent, by its letter
 _pipe_lock = threading.Lock()
 
 
@@ -107,24 +109,28 @@ def _sweep_old_copies():
         log(f"[mouth] cleared {swept} old copies of the pronouncing library")
 
 
-def warm():
+def warm(voice: str = ""):
     """Loads the voice, downloading it if the installer hasn't. The first letter
     of its name picks the accent: a American, b British."""
-    global _pipe
+    global _model
+    voice = voice or CFG["voice"] or models.DEFAULT_VOICE
     with _pipe_lock:
-        if _pipe is None:
-            _sweep_old_copies()
+        if voice[0] not in _pipes:
             from kokoro import KModel, KPipeline
-            log(f"[mouth] loading the voice {CFG['voice']}")
-            settings, model = models.speaking(say=log)
-            _pipe = KPipeline(lang_code=(CFG["voice"] or models.DEFAULT_VOICE)[0], repo_id=models.VOICE_REPO,
-                              model=KModel(repo_id=models.VOICE_REPO, config=settings, model=model).eval())
+            log(f"[mouth] loading the voice {voice}")
+            if _model is None:
+                _sweep_old_copies()
+                settings, model = models.speaking(say=log)
+                _model = KModel(repo_id=models.VOICE_REPO, config=settings, model=model).eval()
+            _pipes[voice[0]] = KPipeline(lang_code=voice[0], repo_id=models.VOICE_REPO, model=_model)
             log("[mouth] ready")
-    return _pipe
+        return _pipes[voice[0]]
 
 
-def _stream_kokoro(text: str):
-    for _, _, audio in warm()(text, voice=models.voice(CFG["voice"], say=log), speed=CFG["speed"]):
+def stream_kokoro(text: str, voice: str = ""):
+    """`voice`: another one than the settings name."""
+    voice = voice or CFG["voice"]
+    for _, _, audio in warm(voice)(text, voice=models.voice(voice, say=log), speed=CFG["speed"]):
         a = np.asarray(audio, dtype=np.float32)
         if a.size:
             yield (np.clip(a, -1.0, 1.0) * 32767).astype(np.int16)
@@ -220,7 +226,7 @@ def synth_stream(text: str, stopped=lambda: False):
         except Exception as e:
             _el_resting_until = time.monotonic() + EL_REST_S
             log(f"[mouth] ElevenLabs failed ({type(e).__name__}), so it's the voice on this Mac for a while")
-    for pcm in _stream_kokoro(text):
+    for pcm in stream_kokoro(text):
         yield KOKORO_RATE, pcm
 
 

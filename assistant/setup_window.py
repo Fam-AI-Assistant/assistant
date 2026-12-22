@@ -24,6 +24,11 @@ limit: a program already on the owner's own account that macOS lets control
 other programs could click this window, as it could type into Terminal. The
 owner is told of anything opened further, whoever did it (mac_use.py).
 
+Two things here are live. A question that's watched (setup_engine.WATCH, the
+talk key being tried) is drawn again whenever what it shows changes. And a
+sample can be playing, or a "Say it" listening, while its question waits:
+neither answers it. What was said only fills the answer in, for a click.
+
 The assistant can read what the window is asking, to explain it
 (signals.set_setup, screen_text.setup). It never gets an answer that was given,
 how something is set now, which key is being asked for, or a way to answer.
@@ -39,13 +44,15 @@ import hashlib
 import hmac
 import json
 import os
+import queue
 import select
 import subprocess
 import sys
+import threading
 import time
 
-from assistant import canvas, household, install_steps, json_state, orb_build, private_logs, setup, setup_engine, \
-    setup_steps, signals
+from assistant import canvas, household, install_steps, json_state, orb_build, permissions, private_logs, setup, \
+    setup_engine, setup_steps, signals, voice_samples
 from assistant.config import REPO
 from assistant.setup_steps import STEPS
 
@@ -53,6 +60,8 @@ KEY = private_logs.HOME / "orb" / "window" / "setup.key"
 KEY_GOOD_S = 30
 FIRST_LINE_S = 10
 MOST = 4000                                   # letters in one answer; every question takes far fewer
+PAGE = 2                                      # what the orb's page can draw (orb/main.js); an older orb doesn't say
+LOOK_S = 0.25                                 # how often something live is looked at
 SKIP, BACK = "Skip for now", "Back"
 ELSEWHERE = "Setup's window is opened from the orb: Control and a click on it, then Set it up. To type it, ./setup.sh"
 
@@ -140,13 +149,14 @@ class Window:
     """`take()` gives the next line from the orb ("" once it's gone), and
     `give(line)` sends one, raising OSError when nobody is there."""
 
-    def __init__(self, take, give):
-        self._take, self._give = take, give
+    def __init__(self, take, give, page: int = PAGE):
+        self._take, self._give, self._page = take, give, page
         self.n = 0
         self.gone = False
         self._may: set[str] = set()
         self._said: list[str] = []            # since the last answer
         self._step = ""
+        self._coming: queue.SimpleQueue | None = None        # a line that's being waited for on a thread
 
     # ---- saying and hearing
 
@@ -154,9 +164,12 @@ class Window:
         self.n += 1
         self._may = {*may}
         names = [s.name for s in STEPS]
+        shown = q.shown() if q else None
+        if shown and more.get("lines") and self._page < PAGE:        # an orb from before this one doesn't draw those
+            shown["about"] += more["lines"]
         now = {"n": self.n, "view": view, "step": self._step, "of": len(names),
                "at": names.index(self._step) + 1 if self._step else 0, "said": list(self._said),
-               "question": q.shown() if q else None, "may": list(may), **more}
+               "question": shown, "may": list(may), **more}
         self._record = _for_the_assistant(view, self._step, q)
         if not self.gone:
             signals.set_setup(self._record)
@@ -170,10 +183,35 @@ class Window:
             self.gone = True
             signals.set_setup(None)
 
-    def hear(self) -> dict:
-        """What was clicked on the screen that's up."""
+    def _line(self, live: bool) -> str | None:
+        """The next line. Something live can't wait for one, so then it's None if there's none in a moment."""
+        if self._coming is None:
+            if not live:
+                return self._take()
+            self._coming = coming = queue.SimpleQueue()
+
+            def take() -> None:
+                try:
+                    coming.put(self._take())
+                except (OSError, ValueError):
+                    coming.put("")
+            threading.Thread(target=take, daemon=True, name="the-next-line").start()
+        try:
+            line = self._coming.get(timeout=LOOK_S if live else None)
+        except queue.Empty:
+            return None
+        self._coming = None
+        return line
+
+    def hear(self, until=None) -> dict:
+        """What was clicked on the screen that's up; or {"do": ""} once `until()`
+        says that what it shows isn't so any more."""
         while True:
-            line = "" if self.gone else self._take()
+            line = "" if self.gone else self._line(until is not None)
+            if line is None:
+                if until():
+                    return {"do": ""}
+                continue
             if not line:
                 self._lost()
                 raise Closed
@@ -200,18 +238,74 @@ class Window:
     # ---- one time through
 
     def _ask(self, s: setup_engine.Session) -> None:
-        q, wrong = s.question, ""
+        q, wrong, heard, again = s.question, "", "", False
         later = BACK if s.step.name == s.only else SKIP if s.step.waits else ""
-        while True:
-            self.show("asking", ("answer", *(("later",) if later else ())), q, wrong=wrong, later=later)
-            got = self.hear()
-            before, self._said = self._said, []
-            if got["do"] == "later":
-                return s.leave() if later == BACK else s.later()
-            try:
-                return s.answer(str(got.get("words") or "")[:MOST])
-            except setup_engine.DoesntFit as e:
-                self._said, wrong = before, str(e)
+        lines, over = q.look() if q.look else ((), False)
+        playing, which = None, ""
+        may = ("answer", *(("later",) if later else ()), *(("say",) if q.say_it else ()), *(("play", "stop") if q.play else ()))
+
+        def moved() -> bool:
+            return playing is not None and playing.over or q.look is not None and q.look() != (lines, over)
+        try:
+            while True:
+                if over:
+                    self._said = []
+                    return s.watched()
+                self.show("asking", may, q, wrong=wrong, later=later, lines=list(lines), heard=heard, again=again,
+                          playing=which if playing else "")
+                again = True
+                got = self.hear(moved if playing or q.look else None)
+                do, wrong, heard = got["do"], "", ""
+                if playing and (do or playing.over):      # whatever was clicked, that's enough of it
+                    playing.stop()
+                    wrong, playing = playing.trouble, None
+                if do == "play":
+                    pick = next((p for p in q.picks if p.plays and p.words()[0] == got.get("words")), None)
+                    if pick:
+                        wrong, which = "", pick.words()[0]
+                        playing = voice_samples.Playing(q.play, pick.value)
+                elif do == "say":
+                    heard, wrong = self._listen(q)
+                elif do in ("", "stop"):
+                    lines, over = q.look() if q.look else ((), False)
+                else:
+                    before, self._said = self._said, []
+                    if do == "later":
+                        return s.leave() if later == BACK else s.later()
+                    try:
+                        return s.answer(str(got.get("words") or "")[:MOST])
+                    except setup_engine.DoesntFit as e:
+                        self._said, wrong = before, str(e)
+        finally:
+            if playing:
+                playing.stop()
+
+    def _listen(self, q: setup_engine.Question) -> tuple[str, str]:
+        """One answer said out loud: what it fills in, or what went wrong. The
+        question is still open after it."""
+        who = permissions.who()
+        says = {"starting": "Getting ready to listen...", "ready": "Say it now.", "working": "Working out what you said..."}
+        with permissions.Trying(permissions.WORDS) as trying:
+            while True:
+                now = trying.now()
+                state = now["state"]
+                if state == "heard":
+                    words = str(now.get("words") or "")
+                    if not words:
+                        return "", "Nothing was heard. Say it again, or type or click it."
+                    try:
+                        return q.heard(words), ""
+                    except setup_engine.DoesntFit as e:
+                        return "", str(e)
+                if state == "trouble":
+                    return "", f"{now.get('why') or 'That did not work.'} You can type or click it."
+                if state == "asking" and now.get("mic") != permissions.NOT_ASKED:
+                    return "", (f"The microphone is off for {who}. Turn it on in {setup_steps.SETTINGS['mic']}, or type or "
+                                "click your answer.")
+                self.show("listening", ("stop",), words=says.get(state) or
+                          f"macOS is asking whether {who} may use the microphone. Click Allow.")
+                if self.hear(lambda: trying.now() != now)["do"] == "stop":
+                    return "", ""
 
     def _through(self, only: str, part: str) -> setup_engine.Session:
         closed = False
@@ -351,7 +445,7 @@ def main(argv: list[str]) -> int:
     def give(line: str) -> None:
         out.write(line)
         out.flush()
-    Window(sys.stdin.readline, give).run("list" if said.get("want") == "list" else "go")
+    Window(sys.stdin.readline, give, said["page"] if isinstance(said.get("page"), int) else 1).run("list" if said.get("want") == "list" else "go")
     return 0
 
 

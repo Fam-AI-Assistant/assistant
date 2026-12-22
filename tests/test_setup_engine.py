@@ -54,7 +54,7 @@ class WhatCountsAsAnAnswer(unittest.TestCase):
         got = q.shown()
         self.assertEqual(json.loads(json.dumps(got)), got)
         self.assertEqual((got["keep"], got["must"]), ("sky blue", False))
-        self.assertEqual(got["picks"][1], {"word": "sky blue", "says": ""})
+        self.assertEqual(got["picks"][1], {"word": "sky blue", "says": "", "plays": False})
         self.assertEqual([row[0] for row in got["card"]], ["What it does", "We recommend", "The risk"])
 
     def test_whats_behind_a_hidden_one_is_never_shown(self):

@@ -31,15 +31,20 @@ Code, a conversation or a background job (and the hooks refuse it there too).
 """
 from __future__ import annotations
 
+import contextlib
 import getpass
 import os
+import select
 import sys
+import termios
 import textwrap
+import time
 
-from assistant import config, household, install_steps, setup_engine, setup_steps, system_check
+from assistant import config, household, install_steps, setup_engine, setup_steps, system_check, voice_samples
 from assistant.setup_steps import STEPS
 
 WIDE = 98
+LOOK_S = 0.3                                  # how often something that's being watched is looked at
 
 
 # ---- the typing ------------------------------------------------------------------------------
@@ -81,11 +86,61 @@ def _prompt(q: setup_engine.Question) -> str:
     return q.ask + (f" [{shown['keep']}]" if shown["keep"] else "")
 
 
+def _watch(session: setup_engine.Session) -> None:
+    """Something that's happening, a line for each thing that changes, until it's over or something is typed."""
+    q, before = session.question, ()
+    _show(q)
+    say(f"{q.ask} (To do one of these instead, type it and press Return: {', '.join(p.words()[0] for p in q.picks)}.)")
+    while True:
+        lines, over = q.look()
+        if over:
+            with contextlib.suppress(termios.error, ValueError):
+                termios.tcflush(sys.stdin, termios.TCIFLUSH)      # a talk key can leave marks behind as if typed
+            return session.watched()
+        for line in lines:
+            if line not in before:
+                say(line)
+        before = lines
+        if select.select([sys.stdin], [], [], LOOK_S)[0]:
+            typed = sys.stdin.readline()
+            if not typed:
+                raise EOFError
+            try:
+                if typed.strip():
+                    return session.answer(typed)
+            except setup_engine.DoesntFit as e:
+                say(str(e))
+
+
+def _hear(q: setup_engine.Question, which: str) -> None:
+    """ "hear lewis": that one, out loud."""
+    pick = next((p for p in q.picks if p.plays and which in (w.lower() for w in p.words())), None)
+    if not pick:
+        return say("Type hear and one of: " + ", ".join(p.words()[0] for p in q.picks if p.plays) + ".")
+    say("One moment... (Ctrl-C stops it.)")
+    playing = voice_samples.Playing(q.play, pick.value)
+    try:
+        while not playing.over:
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        print("")
+        playing.stop()
+    if playing.trouble:
+        say(playing.trouble)
+
+
 def _ask(session: setup_engine.Session) -> None:
     q = session.question
+    if q.kind == setup_engine.WATCH:
+        return _watch(session)
     _show(q)
+    if q.play:
+        say(f"To hear one first, type hear and its name, like: hear {next(p.words()[0] for p in q.picks if p.plays)}")
     while True:
         typed = (getpass.getpass if q.kind == setup_engine.HIDDEN else input)(_prompt(q) + " ")
+        if q.play and typed.lower().split()[:1] == ["hear"]:
+            _hear(q, " ".join(typed.lower().split()[1:]))
+            continue
         try:
             return session.answer(typed)
         except setup_engine.DoesntFit as e:

@@ -7,20 +7,29 @@
                 date is kept in setup's record (a changed notice asks again)
   claude        Claude Code is on this Mac and signed in to the owner's own
                 plan. Setup never signs in for them: it says how, and checks.
+  talk key      which key is held to talk, tried right there: macOS asks for the
+                microphone and the key, one after the other, in the name of the
+                app that will use them (permissions.py)
+  this Mac      what's here already: whether this Mac stays awake, and whether
+                there's a Home Assistant at home (what_they_have.py)
   name          what the assistant is called
+  personality   how it talks: one of a few starting styles, each with what it
+                might say, or their own words
+  voice         one of three, each of which can be heard first (voice_samples.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
                 child or a guest). Nobody is the owner but the person setting
                 it up.
-  personality   how it talks: one of a few starting styles, or their own words
+  quiet hours   when no background job starts
   memory        the notes folder it keeps its memory in, with the CLAUDE.md
                 that says who it is, a first "Start here" note, and the
-                checks for the owner's own Claude Code sessions there
+                checks for the owner's own Claude Code sessions there; and
+                Obsidian, the app they're read in, put on this Mac if it isn't
+                here (obsidian.py)
   keys          the optional keys for web search, checking web pages and
                 checking pictures, typed hidden and saved where only this
                 Mac account can open them (credentials.py); never shown,
                 logged or put in front of the model
-  talk key      which key is held to talk
   the Mac       how the owner wants the Mac handled, and what of theirs it
                 may open there, item by item (mac_use.py asks it)
   mail and calendar
@@ -49,10 +58,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from assistant import (
-    boot_file, choices, config, connections, credentials, household, install_steps, mac_use, orb_build, private_logs,
-    setup_record, signin_expiry)
+    boot_file, choices, config, connections, credentials, household, install_steps, mac_use, obsidian, orb_build,
+    permissions, private_logs, setup_record, signin_expiry, voice_samples, what_they_have)
 from assistant.setup_engine import (
-    HIDDEN, ONE_OF, Asking, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
+    DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
 
 # The plain-words notice. A plain-words summary only: the LICENSE file governs,
 # and this adds no terms to it. NOTICE_DATE changes whenever the words do, so
@@ -85,7 +94,6 @@ KEYS = (Key("brave-search", "web search key", "web search",
         Key("google-vision", "picture key", "checking pictures before they're shown", "Google Cloud Vision API key"))
 TALK_KEYS = {"right_option": "The Option key on the right. A good choice on a laptop.", "right_cmd": "", "right_ctrl": "",
              "right_shift": "", "f13": "", "home": "Mac laptops have no Home key."}
-OBSIDIAN = Path("/Applications/Obsidian.app")
 START_HERE = """# Start here
 
 This folder is {name}'s memory. Each conversation starts fresh, so whatever it
@@ -98,7 +106,7 @@ conversation can find things.)
 """
 # The settings the program reads only when it starts, so changing one of these
 # by itself takes a restart (take_hold).
-AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check")
+AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice")
 
 
 # ---- the steps -----------------------------------------------------------------------------
@@ -144,9 +152,9 @@ def _claude(s: Session, part: str) -> Asking:
 def _name(s: Session, part: str) -> Asking:
     known = not household.load().problem
     keep = household.assistant_name() if known else s.answers.get("name")
-    name = yield Question("name", "Its name:", keep=keep or None, **plain_words(30), about=(
+    name = yield Question("name", "Its name:", keep=keep or None, say_it=True, short=True, **plain_words(30), about=(
         "What should your assistant be called? It's the name it answers to and uses for itself.",))
-    tell = known and name != keep and "memory" in s.done
+    tell = known and name != keep and _told_apart(s)
     fresh = (yield from _ask_fresh(config.CFG["agent_dir"], name, _style(s.answers)[1])) if tell else None
     s.answers["name"] = name
     if known:                                 # the answer about the Mac stays as it was
@@ -154,6 +162,45 @@ def _name(s: Session, part: str) -> Asking:
     s.save()
     if tell:
         _tell_the_notes(s, fresh)
+    return True
+
+
+def _this_mac(s: Session, part: str) -> Asking:
+    here = what_they_have.mac()
+    s.say(here.words())
+    if here.laptop and (yield yes_no("this Mac.other", "Is there another Mac at home that always stays on, like a Mac mini "
+                                     "or an iMac?", False, about=(
+            "Your assistant works only while its Mac is awake: with a laptop closed, it does nothing.",))):
+        yield Question("this Mac.here", "Go on with this one?", ONE_OF, picks=(Pick("go on here", "Go on here"),), about=(
+            "The other one is the better home for it. To use that, stop here, and do the same download and steps there. "
+            "What's here does no harm meanwhile, and the README says how to take it out.",))
+    while not here.stays_awake:
+        about = ((f"This Mac {'goes' if here.stays_awake is False else 'may go'} to sleep by itself when nobody uses it, and "
+                  "then nothing works until somebody wakes it: no reminders, no talk key.",
+                  what_they_have.how_to_stay_awake(here.laptop)))
+        if (yield Question("this Mac.sleep", "Check again?", ONE_OF, about=about, keep="leave", picks=(
+                Pick("check", "check again", "You've turned it on.", also=("check", "yes")),
+                Pick("leave", "leave it", "It can go to sleep. You can change that any time.", also=("no",))))) == "leave":
+            break
+        here = what_they_have.mac()
+    before = s.answers.get("has") if isinstance(s.answers.get("has"), dict) else {}
+    got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. This version "
+                          "doesn't use it yet. Setup writes down whether you have one, so a later version knows to ask about it.",)
+    while got == "look":
+        got = yield Question(
+            "this Mac.home assistant", "Do you have Home Assistant?", ONE_OF, about=about,
+            keep="yes" if before.get("home assistant") else "no",
+            picks=(Pick("yes"), Pick("no", says="Or you don't know what that is."),
+                   Pick("look", "look for it", "Listens on your home network for five seconds. macOS may ask whether that's all "
+                        "right.", also=("look",))))
+        if got == "look":
+            s.say("Listening for one...")
+            found = what_they_have.home_assistant()
+            if found:
+                s.say(f"There's one here: {found}.")
+                got = "yes"
+            about = ("None was heard. If macOS just asked about your network, and you allowed it, look once more.",)
+    s.answers["has"] = {"laptop": here.laptop, "home assistant": got == "yes"}
     return True
 
 
@@ -237,20 +284,26 @@ def _style(answers: dict) -> tuple[str, str]:
 
 def _personality(s: Session, part: str) -> Asking:
     now, keep = _style(s.answers)
+
+    def play(which: str, stopped) -> None:
+        voice_samples.play(config.load()["voice"], boot_file.EXAMPLES[which], stopped)
     pick = yield Question(
-        "personality", "Which one?", ONE_OF, keep=now, about=(
+        "personality", "Which one?", ONE_OF, keep=now, say_it=True, play=play, about=(
             "How should it talk? Pick one to start from, or say it in your own words. (Clean language is its own "
-            "choice, in a later step, and holds whichever you pick.)",),
-        picks=(*(Pick(name, says=words) for name, words in boot_file.STYLES.items()),
-               *((Pick("yours", says=Now(keep)),) if now == "yours" else ()), Pick("own", says="Your own words, typed next.")))
+            "choice, in a later step, and holds whichever you pick.)",
+            f"With each is what it might say if somebody asked: \u201c{boot_file.ASKED}\u201d"),
+        picks=(*(Pick(name, says=f"{words} \u201c{boot_file.EXAMPLES[name]}\u201d", plays=True)
+                 for name, words in boot_file.STYLES.items()),
+               *((Pick("yours", says=Now(keep)),) if now == "yours" else ()),
+               Pick("own", says="Your own words, next. There's no example for those: you hear it once it's running.")))
     words = boot_file.STYLES.get(pick, keep)
     if pick == "own":
         def fits(typed: str) -> str | None:
             got = " ".join(typed.split())
             return got if 10 <= len(got) <= 600 and got.isprintable() else None
-        words = yield Question("personality.own", "Say in a sentence or two how you'd like it to talk:", fits=fits,
+        words = yield Question("personality.own", "Say in a sentence or two how you'd like it to talk:", fits=fits, say_it=True,
                                no="A sentence or two, please (10 to 600 letters).")
-    tell = words != keep and "memory" in s.done
+    tell = words != keep and _told_apart(s)
     fresh = (yield from _ask_fresh(config.CFG["agent_dir"], household.assistant_name(), words)) if tell else None
     s.answers["personality"] = words
     s.save()
@@ -259,8 +312,93 @@ def _personality(s: Session, part: str) -> Asking:
     return True
 
 
+def _voice(s: Session, part: str) -> Asking:
+    cfg, known = config.load(), {v.id for v in voice_samples.VOICES}
+    now = cfg["voice"]
+    name = s.answers.get("name") or household.assistant_name()
+
+    def play(which: str, stopped) -> None:
+        voice_samples.play(which, voice_samples.words(name), stopped)
+    pick = yield Question(
+        "voice", "Which voice?", ONE_OF, keep=now, say_it=True, play=play, about=(
+            "Which voice should it have? They're made on this Mac, so nothing it says goes anywhere to be spoken.",),
+        picks=(*(Pick(v.id, v.name, v.says, v.also, plays=True) for v in voice_samples.VOICES),
+               *((Pick(now, "yours", Now("The one you have now."), plays=True),) if now not in known else ())))
+    config.apply(voice=pick)
+    if cfg["elevenlabs"]["enabled"]:
+        s.say("Your ElevenLabs voice is on, so that's the one you'll hear. This one steps in when it can't be reached.")
+    return True
+
+
+# ---- quiet hours
+
+USUAL = ("21:30", "07:00")
+
+
+def _clock_words(at: str) -> str:
+    hour, minute = map(int, at.split(":"))
+    return f"{hour % 12 or 12}:{minute:02} {'AM' if hour < 12 else 'PM'}"
+
+
+def _a_time(typed: str) -> str | None:
+    """"9:30 pm", "9pm", "21:30" or "07:00", as "21:30". One that could be
+    morning or evening, like 9:30, doesn't fit."""
+    got = re.fullmatch(r"(\d{1,2})(?::(\d\d))?\s*(?:([ap])\.?m\.?)?", " ".join(typed.lower().split()))
+    if not got or not (got.group(2) or got.group(3)):
+        return None
+    hour, minute, half = int(got.group(1)), int(got.group(2) or 0), got.group(3)
+    if not half and 1 <= hour <= 12 and not got.group(1).startswith("0"):
+        return None
+    if minute > 59 or not (1 <= hour <= 12 if half else hour <= 23):
+        return None
+    return f"{hour % 12 + (12 if half == 'p' else 0) if half else hour:02}:{minute:02}"
+
+
+def _hours_now() -> tuple[str, str] | None:
+    hours = household.load().quiet
+    return tuple(f"{t.hour:02}:{t.minute:02}" for t in hours) if hours else None
+
+
+def _quiet(s: Session, part: str) -> Asking:
+    if household.load().problem:
+        s.say("This waits for who's in the household (the step before).")
+        return False
+    now, first = _hours_now(), "quiet hours" not in s.when
+    keep = {USUAL: "usual", None: "usual" if first else "none"}.get(now, "yours")
+    got = yield Question(
+        "quiet hours", "Which hours?", ONE_OF, keep=keep, about=(
+            "In quiet hours no background job starts, and it doesn't bring things up by itself, like a sign-in that's about to "
+            "run out. You can still talk to it.",),
+        picks=(Pick("usual", "the usual", f"{_clock_words(USUAL[0])} to {_clock_words(USUAL[1])}. We recommend these.",
+                    also=("usual",)),
+               *((Pick("yours", "yours", Now(f"What you have now: {_clock_words(now[0])} to {_clock_words(now[1])}.")),)
+                 if keep == "yours" else ()),
+               Pick("own", "other times", "Say which, next.", also=("other", "own")),
+               Pick("none", "none", "It may work, and bring things up, at any hour.")))
+    hours = {"usual": USUAL, "yours": now}.get(got)
+    if got == "own":
+        no, about = "A time with AM or PM, please, like 9:30 PM.", ()
+        while not hours or hours[0] == hours[1]:
+            start = yield Question("quiet hours.from", "They start at:", fits=_a_time, no=no, about=about,
+                                   keep=_clock_words((now or USUAL)[0]))
+            end = yield Question("quiet hours.to", "And end at:", fits=_a_time, no=no, keep=_clock_words((now or USUAL)[1]))
+            hours, about = (start, end), ("Those are the same time. Which hours are quiet?",)
+
+    def new(data: dict) -> dict:
+        data = {k: v for k, v in data.items() if k != "quiet"}
+        return {**data, "quiet": {"from": hours[0], "to": hours[1]}} if hours else data
+    household.change(new)
+    return True
+
+
 # The notes folder's CLAUDE.md. Whether to write a fresh one is asked before
 # anything is saved, so stopping at that question leaves nothing half changed.
+
+def _told_apart(s: Session) -> bool:
+    """Whether the notes folder has to be told of a change by itself: the notes
+    are there, and the step that writes them down isn't coming after this."""
+    return "memory" in s.done or bool(s.only and s.answers.get("notes"))
+
 
 def _ask_fresh(folder: str, name: str, personality: str):
     """If the CLAUDE.md in that notes folder says something else, whether to
@@ -304,15 +442,33 @@ def _short(path: str) -> str:
     return "~" + path[len(home):] if path.startswith(home + os.sep) else path
 
 
+def _folder(typed: str) -> Path:
+    """The folder meant: just "Notes" is one in their home folder, not in the program's own."""
+    return Path(os.path.abspath(os.path.join(Path.home(), os.path.expanduser(typed))))
+
+
 def _memory(s: Session, part: str) -> Asking:
     was = config.load()["agent_dir"]
-    where = yield Question("memory", "Where should the notes folder be?", keep=_short(was), about=(
-        "Its memory is a folder of notes on this Mac, which you can open and read in Obsidian.",))
-    folder = Path(os.path.abspath(os.path.expanduser(where)))
+    in_use = (Path(was) / "CLAUDE.md").exists()                  # it works already, so it may stay where it is
+
+    def fits(typed: str) -> str:
+        why = obsidian.why_not(_folder(typed))
+        if why and not (in_use and _folder(typed) == Path(was)):
+            raise DoesntFit(why)
+        return typed
+    where = yield Question("memory", "Where should the notes folder be?", fits=fits, about=(
+        "Its memory is a folder of notes on this Mac, which you read and change in Obsidian, a free app for notes.",),
+        keep=_short(was) if in_use or not obsidian.why_not(Path(was)) else obsidian.pick_one() or None)
+    folder = _folder(where)
     theirs = False                            # whether there was something in it before
     with contextlib.suppress(OSError):
         theirs = any(f.name != ".DS_Store" for f in folder.iterdir())
     fresh = yield from _ask_fresh(str(folder), household.assistant_name(), _style(s.answers)[1])
+    bring = obsidian.app() is None and (yield yes_no("memory.obsidian", "Put it on this Mac now?", True, about=(
+        "Obsidian isn't here yet, and it's how you see what your assistant remembers. Setup can bring it from its makers "
+        "(about 230 MB, from their releases on GitHub), check that it's really theirs and put it in Applications.",
+        "It's free, it's an app of its own with its own terms (obsidian.md/terms), and it keeps itself up to date.",
+        "Then it opens on your notes, in front of this. Setup is still here behind it: move Obsidian aside to go on.")))
     moved = folder != Path(was)
     if moved:
         config.apply(agent_dir=_short(str(folder)))
@@ -331,10 +487,42 @@ def _memory(s: Session, part: str) -> Asking:
     s.say("Notes folder ready: " + str(folder) + (f" ({', '.join(did)})" if did else ""))
     if moved and Path(was).is_dir():
         s.say(f"What's in {_short(was)} stays there. Move over anything you want it to remember.")
-    if not OBSIDIAN.exists():
-        s.say("Obsidian isn't on this Mac yet. Install it from obsidian.md (it's free), then choose "
-              f"\"Open folder as vault\" and pick {folder}.")
+    s.answers["notes"] = True
+    s.save()
+    if bring:
+        try:
+            obsidian.install(s.say)
+        except obsidian.NotInstalled as e:
+            s.say(str(e))
+    if obsidian.app() is None:
+        if "memory" in s.done:                # it was finished without, and it still works
+            return True
+        s.say("The notes are ready, but this step stays open until Obsidian is here.")
+        return False
+    if not obsidian.is_open(folder):
+        yield from _open_in_obsidian(s, folder)
     return True
+
+
+def _open_in_obsidian(s: Session, folder: Path):
+    """The notes, open in it: by itself when Obsidian is new here, and by the
+    owner's own hand when it has a list of folders already."""
+    s.say("Opening your notes in Obsidian...")
+    if obsidian.open_notes(folder):
+        s.say("Your notes are open in Obsidian.")
+        return
+    about = ("Obsidian is on this Mac already and hasn't seen this folder, so you show it once: in Obsidian, choose \"Open "
+             "folder as vault\" (File, Open vault, if it shows other notes) and pick the folder below. This goes on by "
+             "itself once it's open. If it asks whether you trust what's in the folder, it's yours, and nothing in it runs.",)
+    while (got := (yield Question(
+            "memory.open", "Open the notes folder in Obsidian.", WATCH, about=about,
+            look=lambda: ((Now(f"The folder: {_short(str(folder))}"),), obsidian.is_open(folder)),
+            picks=(Pick("open", "open Obsidian again", also=("open",)),
+                   Pick("later", "do that later", also=("later", "skip")))))) == "open":
+        obsidian.open_notes(folder, wait_s=2)
+        about = ()
+    s.say("Your notes are open in Obsidian." if got == DONE else
+          f"Whenever you like: in Obsidian, \"Open folder as vault\", then {_short(str(folder))}.")
 
 
 def _saved(name: str) -> bool:
@@ -375,17 +563,81 @@ def _keys(s: Session, part: str) -> Asking:
     return True
 
 
+# ---- the talk key
+
+SETTINGS = {"mic": "System Settings, Privacy & Security, Microphone",
+            "keys": "System Settings, Privacy & Security, Input Monitoring"}
+
+
+def _how_far(now: dict, key: str, who: str) -> tuple[str, ...]:
+    """What's happening while the key is tried, in words (permissions.Trying)."""
+    state, held = now["state"], key.replace("_", " ")
+    if state == "asking" and now.get("mic") == permissions.NOT_ASKED:
+        return (f"macOS is asking whether {who} may use the microphone. Click Allow. That box can be behind this window.",)
+    if state == "asking" and now.get("mic") != permissions.YES:
+        return (f"The microphone is off for {who}. Open {SETTINGS['mic']}, and turn on {who}. This goes on by itself then.",)
+    if state == "asking":
+        return (f"The microphone works. Now the key: macOS asks whether {who} may notice keys being pressed (it calls that "
+                "Input Monitoring, or \"keystrokes from any application\"). It's only used to see your talk key go down and "
+                "up; nothing you type is kept.",
+                f"Click Open System Settings in macOS's box, or go to {SETTINGS['keys']}, and turn on {who}. It may want your "
+                "Mac's password. If the orb covers the switch, drag it aside. If macOS says it has to quit first, let it. This "
+                "goes on by itself then.")
+    if state == "heard":                      # with no words: with some, it's over
+        return ("Nothing was heard that time. Hold the key the whole time you're talking.",)
+    return {"starting": ("Getting ready to listen. The first time takes up to a minute...",),
+            "ready": (f"Ready. Hold down {held}, say a few words, then let go.",),
+            "held": ("Listening. Let go when you're done.",),
+            "working": ("Working out what you said...",)}.get(state) or (
+        str(now.get("why") or "Something went wrong."), "Start over tries it again.")
+
+
+def _try_the_key(s: Session, key: str):
+    """Hold it, say something, and see what was heard. What to do next: "yes",
+    "again", "another" (key), or "skip"."""
+    who = permissions.who()
+    about = (f"{who} is what macOS calls it below: the part of your assistant that listens. What you say is worked out on "
+             "this Mac and forgotten.",)
+    with permissions.Trying(permissions.KEY, key) as trying:
+        def look() -> tuple[tuple[str, ...], bool]:
+            now = trying.now()
+            over = now["state"] == "heard" and bool(now.get("words"))
+            return () if over else _how_far(now, key, who), over
+        while True:
+            got = yield Question("talk key.try", "Hold your talk key and say something.", WATCH, about=about, look=look, picks=(
+                Pick("settings", "open Settings", also=("settings",)), Pick("again", "start over"),
+                Pick("skip", "don't try it", also=("skip",))))
+            if got != "settings":
+                break
+            permissions.open_settings("keys" if trying.now().get("mic") == permissions.YES else "mic")
+        words = str(trying.now().get("words") or "") if got == DONE else ""
+    if not words:
+        return "again" if got == DONE else got
+    return (yield Question("talk key.heard", "Is that about right?", ONE_OF, keep="yes", picks=(
+        Pick("yes", "yes", "Your talk key works."), Pick("again", "try again", "The same key, once more."),
+        Pick("another", "another key", "Pick a different one.")), about=(Now(f"I heard: \u201c{words}\u201d"),)))
+
+
 def _talk_key(s: Session, part: str) -> Asking:
     cfg, theirs = config.load(), "ptt_key" in config._saved()
     # Home is only the program's own default, so it's kept just when they picked it.
     keep = cfg["ptt_key"] if cfg["ptt_key"] != "home" or theirs else "right_option"
-    picks = [Pick(k, says=says) for k, says in TALK_KEYS.items()]
+    laptop = what_they_have.mac().laptop
+    picks = [Pick(k, says=says) for k, says in TALK_KEYS.items() if k != "home" or not laptop or keep == k]
     if keep not in TALK_KEYS:                 # one they put in the settings themselves
         picks.append(Pick(keep, says=Now("The one you have now.")))
-    key = yield Question(
-        "talk key", "Talk key:", ONE_OF, keep=keep, picks=tuple(picks), no="Type one of those names.",
-        about=("To talk out loud you hold a key, talk, and let go. Which key? (Not a letter: every press of it, in any "
-               "app, would cut the assistant off and start it listening.)",))
+    next_ = "another"
+    while next_ in ("again", "another"):
+        if next_ == "another":
+            key = yield Question(
+                "talk key", "Talk key:", ONE_OF, keep=keep, picks=tuple(picks), no="Type one of those names.",
+                about=("To talk out loud you hold a key, talk, and let go. Which key? (Not a letter: every press of it, in "
+                       "any app, would cut the assistant off and start it listening.)",))
+            if not (yield yes_no("talk key.now", "Try it now?", True, about=(
+                    "macOS lets a program use the microphone, or notice a key, only if you say so. Trying the key brings up "
+                    "both questions now, while you're here.",))):
+                break
+        next_, keep = (yield from _try_the_key(s, key)), key
     config.apply(ptt_key=key)
     s.say(f"The typing page works too, any time: it's at http://127.0.0.1:{cfg['text_chat']['port']}/ while the "
           "assistant is running.")
@@ -467,6 +719,21 @@ def _style_now(answers: dict) -> str:
     return "your own words" if name == "yours" else name
 
 
+def _voice_now(_: dict) -> str:
+    now = config.load()["voice"]
+    return next((v.name for v in voice_samples.VOICES if v.id == now), now)
+
+
+def _hours_words(_: dict) -> str:
+    now = _hours_now()
+    return f"{_clock_words(now[0])} to {_clock_words(now[1])}" if now else "none"
+
+
+def _this_mac_now(answers: dict) -> str:
+    has = answers.get("has") if isinstance(answers.get("has"), dict) else {}
+    return ("a laptop" if has.get("laptop") else "stays put") + (", Home Assistant at home" if has.get("home assistant") else "")
+
+
 def _start_now(_: dict) -> str:
     from assistant import main as program
     return "when you log in" if program.agents_set() else "when you start it yourself"
@@ -487,12 +754,15 @@ def _choice_part(c: choices.Choice) -> Part:
 STEPS = (
     Step("notice", _notice, alone=False, stands=lambda answers: bool(acknowledged(answers)), waits=False),
     Step("claude", _claude),
+    Step("talk key", _talk_key, lambda _: config.load()["ptt_key"], owner_only=False),
+    Step("this Mac", _this_mac, _this_mac_now),
     Step("name", _name, lambda _: household.assistant_name(), owner_only=False, waits=False),
-    Step("household", _household, _who_now, waits=False),
     Step("personality", _personality, _style_now, owner_only=False),
+    Step("voice", _voice, _voice_now, owner_only=False),
+    Step("household", _household, _who_now, waits=False),
+    Step("quiet hours", _quiet, _hours_words),
     Step("memory", _memory, lambda _: _short(config.load()["agent_dir"]), waits=False),
     Step("keys", _keys, parts=tuple(_key_part(k) for k in KEYS)),
-    Step("talk key", _talk_key, lambda _: config.load()["ptt_key"], owner_only=False),
     Step("the Mac", _the_mac, parts=tuple(_mac_part(what) for what in household.AT_THE_MAC)),
     Step("mail and calendar", _mail_and_calendar),
     Step("choices", _choices, parts=tuple(_choice_part(c) for c in choices.CHOICES)),
@@ -573,7 +843,8 @@ def take_hold(say, finished: list[str], before: dict) -> bool:
     if "start" in finished:                   # that step has just started it
         return True
     renamed = "name" in finished and name_the_orb(say)
-    changed = at_start() != before
+    changed = at_start() != before or permissions.asked_macos        # it only gets a new yes of macOS's as it starts
+    permissions.asked_macos = False
     if (changed or renamed) and program.running_with_the_mac():
         say("Starting the assistant again so that takes hold, once it's been quiet for a bit (ten minutes at most)...")
         if install_steps.bring_in():

@@ -90,7 +90,8 @@ const MAY_START = {                           // the only programs, and the word
   rename: ["assistant.install_steps", "rename"],
   setup: ["assistant.setup_window"],
 };
-const SETUP_SAYS = ["answer", "later", "open", "go", "list", "again"];      // what may be clicked there
+const SETUP_SAYS = ["answer", "later", "open", "go", "list", "again", "say", "play", "stop"];      // what may be clicked there
+const SETUP_PAGE_DRAWS = 2;                   // which of setup_window.py's screens this orb can draw (PAGE there)
 const MOST_TYPED = 4000;                      // letters in one answer (setup_window.py, MOST)
 const MOST_SAID = 1024 * 1024;                // from setup's program at once; one screen of it is a few thousand
 const STARTING_MS = 15000;                    // how long its button rests; by then the card says how it went
@@ -569,7 +570,7 @@ function askSetup(mine) {
       }
       if (lines.length) showSetup();
     });
-    child.stdin.write(`${JSON.stringify({ key, want: mine.want })}\n`);
+    child.stdin.write(`${JSON.stringify({ key, want: mine.want, page: SETUP_PAGE_DRAWS })}\n`);
   } catch (e) {
     if (!child) child = mine.child = null;
     over(e.code || e.name);

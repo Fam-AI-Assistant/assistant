@@ -343,7 +343,8 @@ def read_block(b, ctx) -> list[str]:
 # ---- setup's window -----------------------------------------------------------------------------
 
 SETUP_HOW = "Only the owner's own clicks and typing in that window answer it, never anything said here."
-_SETUP_VIEWS = {"working": "It's working on the last answer; nothing is being asked right now.",
+_SETUP_VIEWS = {"listening": "It's listening for an answer somebody wants to say out loud, so stay out of the way.",
+                "working": "It's working on the last answer; nothing is being asked right now.",
                 "list": "It's showing the list of what can be changed, with how each is set. That isn't told here.",
                 "over": "It's finished with what was asked, and says how that went.",
                 "trouble": "Something didn't work. The window says what, and has a button to try again."}

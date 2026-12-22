@@ -19,7 +19,7 @@ import numpy as np
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
 from assistant import (
-    click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals)
+    click_talk, heartbeat, install_steps, json_state, orb_build, orb_controls, private_logs, setup, signals, setup_window)
 
 ORB = orb_build.ORB
 FILES = {name: (ORB / name).read_text(encoding="utf-8") for name in orb_build.PAGES}
@@ -824,7 +824,7 @@ class TheSetupWindow(Orb):
         self.assertEqual((what, words), ("/home/assistant-app/.venv/bin/python", ["-m", "assistant.setup_window"]))
         self.assertEqual((how["cwd"], how["detached"], how["stdio"]), ("/home/assistant-app", True, ["pipe", "pipe", "ignore"]))
         first = self.do("return heard()[0];")
-        self.assertEqual(first["want"], "go")
+        self.assertEqual((first["want"], first["page"]), ("go", setup_window.PAGE))
         left = self.do("return read('orb/window/setup.key');")
         self.assertEqual(left["sha256"], f"sum of {first['key']}")           # only its fingerprint is left on the disk
         self.assertNotIn(first["key"], json.dumps(self.do("return spawned[0].slice(0, 3);")))
@@ -945,9 +945,56 @@ class TheSetupWindow(Orb):
     def test_what_didnt_fit_is_still_there_to_mend(self):
         self.open()
         self.do(f"""asks({self.ASKING}); setupNow().bits.main.all().find((e) => e.id === "field").value = "Robin!!"; clickSetup("Go on");
-                    asks({{...{self.ASKING}, n: 4, wrong: "Plain words, please."}});""")
+                    asks({{...{self.ASKING}, n: 4, again: true, wrong: "Plain words, please."}});""")
         self.assertIn("Plain words, please.", self.there())
         self.assertEqual(self.do("""return setupNow().bits.main.all().find((e) => e.id === "field").value;"""), "Robin!!")
+
+    VOICES = """{n: %d, view: "asking", step: "voice", later: "", wrong: "", %s question: {ask: "Which voice?", kind: "one of", about: [],
+                title: "", card: [], keep: "Lewis", keep_says: "", must: false, say_it: true, picks: [{word: "Lewis", says: "Low.",
+                plays: true}, {word: "Heart", says: "Warm.", plays: true}, {word: "yours", says: "", plays: false}]}}"""
+    PICKED = "setupNow().bits.main.all().filter((e) => e.type === 'radio' && e.checked).map((e) => e.value)"
+
+    def test_hearing_one_first_keeps_whats_picked(self):
+        self.open()
+        self.do(f"asks({self.VOICES % (3, '')});")
+        self.assertEqual(self.there().count("Listen"), 2)      # the third has nothing to hear
+        self.do("""const dots = setupNow().bits.main.all().filter((e) => e.type === "radio"); dots[0].checked = false; dots[1].checked = true;
+                   clickSetup("Listen");""")
+        self.assertEqual(self.answers(), [{"n": 3, "do": "play", "words": "Lewis"}])
+        self.do(f"asks({self.VOICES % (4, 'again: true, playing: `Lewis`,')});")
+        self.assertEqual(self.do(f"return {self.PICKED};"), ["Heart"])
+        self.assertEqual((self.there().count("Listen"), self.there().count("Stop")), (1, 1))
+        self.do('clickSetup("Stop");')
+        self.assertEqual(self.answers()[-1]["do"], "stop")
+
+    def test_said_out_loud_it_waits_for_a_click(self):
+        self.open()
+        self.do(f"""asks({self.VOICES % (3, '')}); clickSetup("Say it");
+                    asks({{n: 4, view: "listening", step: "voice", words: "Say it now."}});""")
+        self.assertEqual(self.answers()[-1]["do"], "say")
+        self.assertIn("Say it now.", self.there())
+        self.assertEqual(self.there()[-1], "Stop")
+        self.do(f"asks({self.VOICES % (5, 'again: true, heard: `Heart`,')});")
+        self.assertEqual(self.do(f"return {self.PICKED};"), ["Heart"])
+        self.assertEqual(len(self.answers()), 1)               # nothing was answered by it
+        self.do('clickSetup("Go on");')
+        self.assertEqual(self.answers()[-1], {"n": 5, "do": "answer", "words": "Heart"})
+        self.do(f"""asks({{...{self.ASKING}, n: 6}}); setupNow().bits.main.all().find((e) => e.id === "field").value = "Rob";
+                    asks({{n: 7, view: "listening", step: "name", words: "Say it now."}}); asks({{...{self.ASKING}, n: 8, again: true}});""")
+        field = """return setupNow().bits.main.all().find((e) => e.id === "field").value;"""
+        self.assertEqual(self.do(field), "Rob")                # nothing was heard, so what was typed is still there
+        self.do(f"asks({{...{self.ASKING}, n: 9, again: true, heard: 'Rowan'}});")
+        self.assertEqual(self.do(field), "Rowan")
+
+    def test_a_key_being_tried(self):
+        self.open()
+        self.do("""asks({n: 3, view: "asking", step: "talk key", later: "Skip for now", wrong: "", lines: ["Hold down f13."], question: {
+                   ask: "Hold your talk key.", kind: "watch", about: [], title: "", card: [], keep: "", keep_says: "", must: true, say_it: false,
+                   picks: [{word: "start over", says: "", plays: false}, {word: "skip it", says: "", plays: false}]}});""")
+        self.assertIn("Hold down f13.", self.there())
+        self.assertEqual(self.there()[-3:], ["Skip for now", "Start over", "Skip it"])
+        self.do('clickSetup("Skip it");')
+        self.assertEqual(self.answers(), [{"n": 3, "do": "answer", "words": "skip it"}])
 
     def test_the_list_and_how_it_went(self):
         self.open()

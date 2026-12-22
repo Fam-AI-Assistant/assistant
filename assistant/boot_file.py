@@ -33,6 +33,19 @@ STYLES = {
                      "matters or somebody asks."),
 }
 
+# What each might say to the same question, so picking one isn't guessing.
+ASKED = "Can we go to the park after school?"
+EXAMPLES = {
+    "warm": "I'd love that for you, but it looks like rain around four. Tomorrow's dry until dinner, and the ducks aren't going "
+            "anywhere.",
+    "butler": "One could, though I'm told the rain arrives at four, and it has never once been late. Might I suggest "
+              "tomorrow? It's dry until dinner.",
+    "cheerful": "Ooh, good idea! It's going to rain at four today, though. How about tomorrow? It'll be dry, and you can stay "
+                "till dinner!",
+    "calm": "Not today, I think. There's rain coming around four. Tomorrow is dry until dinner, so there's no rush.",
+    "businesslike": "Not today. Rain from four. Tomorrow is dry until six.",
+}
+
 
 def words(name: str, personality: str = WARM) -> str:
     text = STARTER.read_text(encoding="utf-8")

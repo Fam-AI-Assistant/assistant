@@ -18,7 +18,8 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 
 from assistant import (
     boot_file, choices, config, connections, credentials, hooks, household as hh, install_steps, json_state, mac_use,
-    main as program, orb_build, private_logs, setup, setup_engine, setup_record, setup_steps, signin_expiry, web_search)
+    main as program, obsidian, orb_build, permissions, private_logs, setup, setup_engine, setup_record, setup_steps,
+    signin_expiry, voice_samples, web_search, what_they_have)
 
 STEPS = [s.name for s in setup_steps.STEPS]
 FAKE_KEY = "test-token-brave-0123456789"       # made up
@@ -28,6 +29,25 @@ def undo(step):
     """As if that step had been left for later."""
     with setup_engine.Session(setup_steps.STEPS, print) as s:
         s.undo(step)
+
+
+class Heard:
+    """The talk key, tried: somebody held it and said this."""
+    def __init__(self, want, key=""):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def now(self):
+        return {"state": "heard", "words": "what's for dinner"}
+
+
+def flat(*lists):
+    return [x for one in lists for x in one]
 
 
 class Typed(unittest.TestCase):
@@ -40,7 +60,17 @@ class Typed(unittest.TestCase):
         cli.write_text("")
         self.agents = []                       # what macOS is set to start, here only
         for p in (mock.patch.dict(config.CFG, {"agent_dir": str(self.notes)}),
-                  mock.patch.object(setup_steps, "OBSIDIAN", self.notes.parent / "no-obsidian"),
+                  mock.patch.dict(os.environ, {"HOME": str(self.notes.parent)}),        # the notes go in a home folder
+                  mock.patch.object(obsidian, "app", return_value=self.notes.parent / "Obsidian.app"),
+                  mock.patch.object(obsidian, "is_open", return_value=True),
+                  mock.patch.object(obsidian, "install", side_effect=AssertionError),
+                  mock.patch.object(obsidian, "open_notes", side_effect=AssertionError),
+                  mock.patch.object(permissions, "Trying", Heard),
+                  mock.patch.object(permissions, "open_settings", side_effect=AssertionError),
+                  mock.patch.object(permissions, "asked_macos", False),
+                  mock.patch.object(what_they_have, "mac", return_value=what_they_have.Mac(False, True, 16)),
+                  mock.patch.object(what_they_have, "home_assistant", side_effect=AssertionError),
+                  mock.patch.object(voice_samples, "play", side_effect=AssertionError),       # nothing makes a sound
                   mock.patch.object(signin_expiry, "read", return_value=("in", __import__("datetime").datetime(
                       2027, 1, 15).astimezone(), "")),
                   mock.patch.object(program, "install_agents", side_effect=self._install),
@@ -70,7 +100,7 @@ class Typed(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")}
         with mock.patch("sys.stdin") as stdin, mock.patch("sys.stdout", out), \
                 mock.patch.dict(os.environ, {**env, **({"CLAUDECODE": "1"} if claude else {})}, clear=True), \
-                mock.patch("builtins.input", side_effect=[*typed, EOFError()]) as asked, \
+                mock.patch("termios.tcflush"), mock.patch("builtins.input", side_effect=[*typed, EOFError()]) as asked, \
                 mock.patch("getpass.getpass", side_effect=[*keys, EOFError()]) as hidden:
             stdin.isatty.return_value = tty
             out.isatty = lambda: tty
@@ -78,11 +108,29 @@ class Typed(unittest.TestCase):
         prompts = "".join(str(c.args[0]) for c in asked.call_args_list + hidden.call_args_list if c.args)
         return code, out.getvalue() + prompts
 
-    # A household: the owner and a child, a fresh personality, one key, the Option key, the Mac shared and
-    # everything there kept closed as recommended, the choices as recommended.
-    HOUSEHOLD = ["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no",
-                 "own", "Calm and brief, like a librarian who likes jokes.", "", "no", "right_option", "yes", "",
-                 *[""] * len(choices.CHOICES), "yes"]
+    # A household: the Option key, not tried, their own words for how it talks, the owner and a child, the usual
+    # quiet hours, one key, the Mac shared and everything there kept closed as recommended, the choices as recommended.
+    ANSWERS = {
+        "talk key": ["right_option", "no"], "this Mac": ["no"], "name": ["Juniper"],
+        "personality": ["own", "Calm and brief, like a librarian who likes jokes."], "voice": [""],
+        "household": ["household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no"],
+        "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
+        "choices": [""] * len(choices.CHOICES), "start": ["yes"]}
+    HOUSEHOLD = flat(*ANSWERS.values())
+
+    def but(self, **other):
+        """The same answers, with these steps' ("talk_key") answered otherwise."""
+        return flat(*{**self.ANSWERS, **{k.replace("_", " ").replace("the mac", "the Mac"): v for k, v in other.items()}}.values())
+
+    def up_to(self, step):
+        """Those before this step, and those from it on."""
+        at = list(self.ANSWERS).index(step)
+        return flat(*list(self.ANSWERS.values())[:at]), flat(*list(self.ANSWERS.values())[at:])
+
+    def alone(self, mac, **other):
+        """One person's."""
+        return self.but(**{"household": ["one", "Sam Example", ""], "personality": ["butler"], "talk_key": ["f13", "no"],
+                           "the_mac": mac, **other})
 
 
 class Setup(Typed):
@@ -116,14 +164,14 @@ class Setup(Typed):
         self.assertTrue(config.load()["picture_check"])
         self.assertTrue(hh.mac_answered())                                 # the Mac question was asked
         self.assertFalse(hh.load().mac_use["only_owner"])
-        self.assertIn("Obsidian isn't on this Mac", said)
+        self.assertEqual(hh.raw()["quiet"], {"from": "21:30", "to": "07:00"})
         self.assertEqual(setup.progress()["done"], list(STEPS))
         program.install_agents.assert_called_once()
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = ["Juniper", "one", "Sam Example", "Sammy", "warm", "", "yes", "f13", "no", "read", "closed",
-                 *[""] * 7, *[""] * len(choices.CHOICES), "no"]
+        typed = self.alone(["no", "read", "closed", *[""] * 7], household=["one", "Sam Example", "Sammy"], keys=["yes"],
+                           start=["no"])
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.load().kind, "one")
@@ -134,12 +182,13 @@ class Setup(Typed):
         program.install_agents.assert_not_called()
 
     def test_stopping_halfway_keeps_what_is_done_and_picks_up_there(self):
-        code, said = self.run_it(self.HOUSEHOLD[:9])                       # stops at the personality question
+        first, rest = self.up_to("quiet hours")
+        code, said = self.run_it(first)
         self.assertEqual(code, 1)
         self.assertIn("What's finished is kept", said)
-        self.assertEqual(setup.progress()["done"], ["notice", "claude", "name", "household"])
+        self.assertEqual(setup.progress()["done"], STEPS[:STEPS.index("quiet hours")])
         self.assertEqual(hh.assistant_name(), "Juniper")
-        code, said = self.run_it(self.HOUSEHOLD[9:], keys=["", "", ""])
+        code, said = self.run_it(rest, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertIn("Picking up where setup stopped", said)
         self.assertNotIn("Its name:", said)
@@ -150,8 +199,8 @@ class Setup(Typed):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.path().read_text()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(["", "", "", "", "", "no", "", "", "", "", "yes", "",
-                                  *[""] * len(choices.CHOICES), "no"],
+        code, said = self.run_it(flat(["", "", ""], ["", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
+                                      [""] * len(choices.CHOICES), ["no"]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
@@ -160,35 +209,38 @@ class Setup(Typed):
 
     def test_again_with_return_all_the_way_keeps_what_was_opened(self):
         """Adding a key means every step again, and Return must change nothing on the way."""
-        opened = ["Juniper", "one", "Sam Example", "", "butler", "", "", "f13", "no", "sending", "read", "writing", "on",
-                  *[""] * 5, "off", *[""] * (len(choices.CHOICES) - 1), "yes"]
+        opened = self.alone(["no", "sending", "read", "writing", "on", *[""] * 5],
+                            choices=["off", *[""] * (len(choices.CHOICES) - 1)], voice=["heart"],
+                            quiet_hours=["other times", "10 pm", "6:30 am"])
         code, said = self.run_it(opened, keys=["", "", ""])
         self.assertEqual(code, 0, said)
         was, boot = hh.mac_state(), (self.notes / "CLAUDE.md").read_text()
         self.assertIn("mail:change calendar:read notes:change jobs:on documents:off", was)
         mac_use.alerts.owner.reset_mock()
-        code, said = self.run_it([""] * 40, keys=[FAKE_KEY, "", ""], argv=["again"])
+        self.assertEqual((config.load()["voice"], hh.raw()["quiet"]), ("af_heart", {"from": "22:00", "to": "06:30"}))
+        code, said = self.run_it([""] * 60, keys=[FAKE_KEY, "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual(hh.mac_state(), was)
         self.assertTrue(hh.load().mac_use["only_owner"])
         self.assertEqual(credentials.get("brave-search"), FAKE_KEY)
         self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
         self.assertEqual(config.load()["ptt_key"], "f13")
+        self.assertEqual((config.load()["voice"], hh.raw()["quiet"]), ("af_heart", {"from": "22:00", "to": "06:30"}))
         self.assertEqual(choices.get("clean_language"), choices.OFF)
         self.assertEqual(self.agents, ["main", "watchdog"])
         mac_use.alerts.owner.assert_not_called()                           # nothing was opened further
 
     def test_a_home_key_they_picked_is_kept(self):
-        self.run_it([*self.HOUSEHOLD[:13], "home", *self.HOUSEHOLD[14:]], keys=["", "", ""])
+        self.run_it(self.but(talk_key=["home", "no"]), keys=["", "", ""])
         self.assertEqual(config.load()["ptt_key"], "home")
         undo("talk key")
-        self.run_it([""])
+        self.run_it(["", "", ""])
         self.assertEqual(config.load()["ptt_key"], "home")
 
     # ---- the styles ----
 
     def test_a_style_is_offered_by_name_and_kept(self):
-        code, said = self.run_it([*self.HOUSEHOLD[:9], "robot", "butler", *self.HOUSEHOLD[11:]], keys=["", "", ""])
+        code, said = self.run_it(self.but(personality=["robot", "butler"]), keys=["", "", ""])
         self.assertEqual(code, 0, said)
         for name in boot_file.STYLES:
             self.assertIn(f"  {name} ", said)
@@ -260,8 +312,7 @@ class Setup(Typed):
         program.remove_agents.assert_called_once()                         # nothing there to take out
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "", "no", "read", "read", *[""] * 7,
-                 *[""] * len(choices.CHOICES), "no"]
+        typed = self.alone(["no", "read", "read", *[""] * 7], start=["no"])
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         undo("household")
@@ -301,8 +352,7 @@ class Setup(Typed):
         self.assertTrue(hh.mac_answered())                                 # the same people, so it still stands
 
     def test_a_letter_is_not_offered_as_the_talk_key(self):
-        typed = ["Juniper", "one", "Sam Example", "", "", "", "", "j", "f13", "", "yes", "", "", "no"]
-        code, said = self.run_it(typed, keys=["", "", ""])
+        code, said = self.run_it(["j", "f13", "no"])
         self.assertIn("Type one of those names.", said)
         self.assertEqual(config.load()["ptt_key"], "f13")
 
@@ -370,7 +420,7 @@ class Setup(Typed):
             self.assertNotEqual(hooks.check("Bash", {"command": fine}, notes), hooks.DRIVES, fine)
 
     def test_the_progress_file_is_private_and_damage_starts_over(self):
-        self.run_it(self.HOUSEHOLD[:3])
+        self.run_it(["right_option", "no"])
         f = private_logs.HOME / "setup.json"
         self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
         f.write_text("{")
@@ -441,7 +491,7 @@ class Setup(Typed):
         self.assertEqual(setup.progress()["done"], [])
 
     def test_understood_is_kept_with_the_date_and_not_asked_again(self):
-        code, said = self.run_it(["i understand."], notice=False)              # then stops at the name
+        code, said = self.run_it(["i understand."], notice=False)              # then stops at the next one
         self.assertEqual(setup.progress()["done"][:2], ["notice", "claude"])
         when = setup.acknowledged()
         self.assertRegex(when, r"\d{4}-\d\d-\d\d \d\d:\d\d")
@@ -460,8 +510,7 @@ class Setup(Typed):
         self.assertIn("Use at your own risk.", said)
 
     def test_the_choices_step_asks_with_our_recommendation(self):
-        typed = [*self.HOUSEHOLD[:-1 - len(choices.CHOICES)], "off", *[""] * (len(choices.CHOICES) - 1), "yes"]
-        code, said = self.run_it(typed, keys=["", "", ""])
+        code, said = self.run_it(self.but(choices=["off", *[""] * (len(choices.CHOICES) - 1)]), keys=["", "", ""])
         self.assertEqual(code, 0, said)
         self.assertIn("We recommend: on", said)
         self.assertEqual(choices.get("clean_language"), choices.OFF)
@@ -546,8 +595,8 @@ class Setup(Typed):
         self.assertNotIn("mail and calendar", setup.progress()["done"])
 
 
-class OneByItself(Typed):
-    """./setup.sh open: one thing, asked alone, and nothing else moved."""
+class Alone(Typed):
+    """Set up already, to open one thing."""
 
     def setUp(self):
         super().setUp()
@@ -560,8 +609,9 @@ class OneByItself(Typed):
         mac_use.alerts.owner.reset_mock()
         program.install_agents.reset_mock()
 
-    ALONE = ["Juniper", "one", "Sam Example", "", "butler", "", "", "f13", "no", "read", "read", *[""] * 7,
-             *[""] * len(choices.CHOICES), "yes"]
+    @property
+    def ALONE(self):
+        return self.alone(["no", "read", "read", *[""] * 7])
 
     def open(self, which, typed=(), keys=()):
         code, said = self.run_it(typed, keys=keys, argv=["open", *which.split()])
@@ -570,6 +620,10 @@ class OneByItself(Typed):
     def everything(self):
         return (hh.path().read_text(), config.load(), choices.path().read_text(), (self.notes / "CLAUDE.md").read_text(),
                 [credentials.get(k.secret) for k in setup_steps.KEYS])
+
+
+class OneByItself(Alone):
+    """./setup.sh open: one thing, asked alone, and nothing else moved."""
 
     def test_return_keeps_each_one_as_it_is(self):
         self.set_up(self.ALONE)
@@ -587,24 +641,24 @@ class OneByItself(Typed):
 
     def test_the_talk_key_asks_only_that_and_starts_again_to_take_hold(self):
         self.set_up()
-        code, said = self.open("talk key", ["f13"])
+        code, said = self.open("talk key", ["f13", "no"])
         self.assertEqual(code, 0, said)
         self.assertEqual(config.load()["ptt_key"], "f13")
         self.assertEqual(said.count("== "), 1)
         self.restarted.assert_called_once()
         program.install_agents.assert_not_called()
         self.restarted.return_value = False
-        self.assertIn("couldn't be started again at a quiet moment", " ".join(self.open("talk key", ["home"])[1].split()))
+        self.assertIn("couldn't be started again at a quiet moment", " ".join(self.open("talk key", ["home", "no"])[1].split()))
         self.agents.clear()                                                # not running: nothing to start again
         self.restarted.reset_mock()
-        self.assertIn("takes hold the next time you start it", self.open("talk key", ["f13"])[1])
+        self.assertIn("takes hold the next time you start it", self.open("talk key", ["f13", "no"])[1])
         self.restarted.assert_not_called()
 
     def test_coming_back_takes_an_old_card_down(self):
         self.set_up()
         for what, stays in (("setup", False), ("install", True)):
             install_steps.Shown(what, "Setup stopped", ()).stopped("It couldn't be saved.")
-            self.open("talk key", ["f13"])
+            self.open("talk key", ["f13", "no"])
             self.assertEqual(bool(install_steps.record()), stays)
 
     def test_one_key(self):
@@ -693,7 +747,7 @@ class OneByItself(Typed):
         self.assertNotIn("notice", said)
         names = [i.name for i in setup_steps.items()]
         self.assertEqual(len(set(names)), len(names))
-        code, said = self.run_it([str(names.index("talk key") + 1), "f13"], argv=["open"])
+        code, said = self.run_it([str(names.index("talk key") + 1), "f13", "no"], argv=["open"])
         self.assertEqual(config.load()["ptt_key"], "f13")
         self.assertEqual(self.open("nothing like it")[0], 2)
         self.assertEqual(self.open("key")[0], 2)                           # several have that in their name
@@ -820,7 +874,7 @@ class OneByItself(Typed):
             code, said = self.run_it(["I understand"], notice=False)
             self.assertEqual(code, 0, said)
             self.assertIn("Use at your own risk.", said)
-            self.assertEqual(self.open("talk key", [""])[0], 0)
+            self.assertEqual(self.open("talk key", ["", "no"])[0], 0)
 
     def test_a_window_left_waiting_goes_by_what_another_one_changed(self):
         self.set_up()
@@ -844,10 +898,10 @@ class OneByItself(Typed):
                 self.assertEqual(json.loads(json.dumps(shown)), shown)
                 self.assertNotIn(FAKE_KEY, str(shown))
                 seen.append(shown["key"])
-                s.answer("yes" if shown["must"] and shown["kind"] == "yes or no" else "")
+                s.watched() if shown["kind"] == "watch" else s.answer("yes" if shown["must"] and shown["kind"] == "yes or no" else "")
         self.assertEqual(s.left, [])
         self.assertIn("keys.brave-search", seen)
-        self.assertEqual({s.name for s in setup_steps.STEPS if not s.owner_only}, {"name", "personality", "talk key"})
+        self.assertEqual({s.name for s in setup_steps.STEPS if not s.owner_only}, {"name", "personality", "talk key", "voice"})
 
 
 if __name__ == "__main__":

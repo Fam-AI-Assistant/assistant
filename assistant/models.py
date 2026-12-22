@@ -11,7 +11,7 @@ unless the settings name one that isn't here.
 Moving one to a newer version is a release step: the new version's id and
 checksums here, then hear it talk and talk to it.
 
-    python -m assistant.models      brings down the ones the settings name, and checks them
+    python -m assistant.models      brings down the ones the settings name and the voices setup offers, and checks them
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ FROM = "https://huggingface.co/{repo}/resolve/{version}/{file}"
 FOLDER = private_logs.HOME / "models"
 BIGGEST = 2_000_000_000
 DEFAULT_VOICE = "bm_lewis"
+SAMPLES = ("bm_lewis", "af_heart", "am_michael")          # the ones setup lets the owner hear (voice_samples.py)
 
 LISTENING_REPO = "mlx-community/whisper-{}-mlx"
 # setting: (the version, {file: checksum})
@@ -158,7 +159,8 @@ def main(argv: list[str]) -> int:
     try:
         listening(cfg["stt_model"], check=True)
         speaking(check=True)
-        voice(cfg["voice"], check=True)
+        for one in dict.fromkeys((cfg["voice"], *SAMPLES)):
+            voice(one, check=True)
         clear_old()
     except (downloads.Failed, OSError) as e:
         print(f"The speech models aren't all here: {e}.")

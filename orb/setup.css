@@ -59,6 +59,10 @@ label.pick:hover, label.pick:has(:checked) { border-color: rgb(110 200 255); bac
 label.pick input { margin: 4px 0 0; accent-color: rgb(110 200 255); }
 label.pick b { display: block; font-weight: 600; }
 
+.plays { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
+.plays .pick { flex: 1; margin: 0; }
+.plays button { flex: none; width: 88px; }
+
 #field {
   width: 100%;
   margin: 0 0 12px;

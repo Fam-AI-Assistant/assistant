@@ -100,7 +100,7 @@ class WhoGetsIn(Typed):
         self.assertIn("opened from the orb", got.stderr)
 
 
-class Clicked(Typed):
+class InIt(Typed):
     """The whole of setup, with a made-up orb on the other end: `do` is given each
     screen that waits for a click and says what's clicked."""
 
@@ -142,6 +142,12 @@ class Clicked(Typed):
             return {"do": "answer", "words": next(keys if hidden else typed)}
         return do
 
+    def all_set(self):
+        self.run_it(self.answering(self.HOUSEHOLD, ["", "", ""]))
+        self.shown.clear()
+
+
+class Clicked(InIt):
     def test_a_household_from_start_to_finish(self):
         end = self.run_it(self.answering(self.HOUSEHOLD, [FAKE_KEY, "", ""]))
         self.assertEqual((end["view"], end["title"]), ("over", "Juniper is set up"))
@@ -177,11 +183,10 @@ class Clicked(Typed):
 
     def test_nor_how_anything_is_now(self):
         """Every one that can be opened, with all of it answered already: who's listed, how it talks, what's open."""
-        self.run_it(self.answering(["Juniper", "household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no", "own",
-                                    "Calm and brief, like a librarian who likes jokes.", "", "no", "f13", "yes", "no",
-                                    *["read"] * 3, *[""] * 40], ["", "", ""]))
+        self.run_it(self.answering(self.but(the_mac=["yes", "no", *["read"] * 3, *[""] * 6], quiet_hours=["other", "10 pm", "6 am"]),
+                                   ["", "", ""]))
         self.assertEqual(hh.mac_level("mail"), hh.READ)
-        config.apply(ptt_key="f19")
+        config.apply(ptt_key="f19", voice="bf_emma")
         self.records.clear()
         self.shown.clear()
         asked = []
@@ -195,7 +200,8 @@ class Clicked(Typed):
                 return next(opened, "")
             self.run_it(do, want="list")
         told, there = json.dumps([r for r in self.records if r]), json.dumps(asked)
-        for now in ("Robin Example", "Sam Example", "librarian", "Open here now", "Already listed", "you have now", "It does that now"):
+        for now in ("Robin Example", "Sam Example", "librarian", "Open here now", "Already listed", "you have now", "It does that now",
+                    "10:00 PM", "what's for dinner"):
             self.assertNotIn(now, told)
             self.assertIn(now, there)         # it was on the screen
 
@@ -230,13 +236,13 @@ class Clicked(Typed):
             if now["step"] == "name" and now["wrong"]:
                 wrong.append((now["wrong"], now["question"]["key"]))
                 return ""
-            return {"do": "answer", "words": "x" * 5000}
+            return {"do": "answer", "words": "x" * 5000} if now["step"] == "name" else {"do": "later"}
         self.run_it(do)
         self.assertEqual(len(wrong), 1)
         self.assertIn("30 letters", wrong[0][0])
 
     def test_leaving_a_step_for_later(self):
-        answers = self.answering([*self.HOUSEHOLD[:12], *self.HOUSEHOLD[13:]], [])
+        answers = self.answering(self.but(keys=[]), [])
 
         def do(now):
             return {"do": "later"} if now["step"] == "keys" else answers(now)
@@ -250,17 +256,14 @@ class Clicked(Typed):
         self.run_it(lambda now: "")           # and that's where it goes on from
         self.assertEqual(self.shown[-1]["step"], "keys")
 
-    def all_set(self):
-        self.run_it(self.answering(self.HOUSEHOLD, ["", "", ""]))
-        self.shown.clear()
-
     def test_one_thing_changed_from_the_list(self):
         self.all_set()
         do = iter([{"do": "open", "words": "talk key"}, {"do": "later"}, {"do": "open", "words": "nothing like it"},
-                   {"do": "open", "words": "talk key"}, {"do": "answer", "words": "f13"}, {"do": "list"}, ""])
+                   {"do": "open", "words": "talk key"}, {"do": "answer", "words": "f13"}, {"do": "answer", "words": "no"},
+                   {"do": "list"}, ""])
         self.run_it(lambda now: next(do), want="list")
         self.assertEqual([s["view"] for s in self.shown if s["view"] != "working"],
-                         ["list", "asking", "list", "list", "asking", "over", "list"])
+                         ["list", "asking", "list", "list", "asking", "asking", "over", "list"])
         self.assertEqual(next(s for s in self.shown if s["view"] == "asking")["later"], "Back")
         self.assertEqual(config.load()["ptt_key"], "f13")
         first = self.shown[0]
@@ -286,17 +289,17 @@ class Clicked(Typed):
         install_steps.open_orb.assert_called_once_with()
 
     def test_closing_it_partway_keeps_whats_done_and_lets_go(self):
-        do = iter([{"do": "answer", "words": "I understand"}, {"do": "answer", "words": "Juniper"}, ""])
+        do = iter([{"do": "answer", "words": w} for w in ("I understand", "f13", "no")] + [""])
         self.run_it(lambda now: next(do))
-        self.assertEqual(setup.progress()["done"], ["notice", "claude", "name"])
+        self.assertEqual(setup.progress()["done"], ["notice", "claude", "talk key"])
         self.assertEqual(install_steps.record(), {})                       # nobody needs a card about that
         with setup_engine.Session(setup_steps.STEPS, print):
             pass
 
     def test_what_couldnt_be_saved_is_said_and_can_be_tried_again(self):
         self.all_set()
-        do = iter([{"do": "open", "words": "talk key"}, {"do": "answer", "words": "f13"}, {"do": "again"},
-                   {"do": "answer", "words": "f13"}, ""])
+        f13 = [{"do": "answer", "words": "f13"}, {"do": "answer", "words": "no"}]
+        do = iter([{"do": "open", "words": "talk key"}, *f13, {"do": "again"}, *f13, ""])
         real, fail = config.apply, [OSError("full")]
 
         def apply(**what):
@@ -312,7 +315,7 @@ class Clicked(Typed):
 
     def test_anything_going_wrong_with_nobody_there_goes_on_a_card(self):
         self.all_set()
-        do = iter([{"do": "open", "words": "talk key"}, {"do": "answer", "words": "f13"}])
+        do = iter([{"do": "open", "words": "talk key"}, {"do": "answer", "words": "f13"}, {"do": "answer", "words": "no"}])
         with mock.patch.object(config, "apply", side_effect=KeyError("x")):
             self.run_it(lambda now: next(do), want="list", gone=lambda now: now["view"] == "trouble")
         card = install_steps.record()
@@ -385,11 +388,11 @@ class Clicked(Typed):
         """The two sides agree on every word that goes between them."""
         page, main = ((orb_build.ORB / name).read_text() for name in ("setup.js", "main.js"))
         self.all_set()
-        for view in ("asking", "working", "list", "over", "trouble"):
+        for view in ("asking", "listening", "working", "list", "over", "trouble"):
             self.assertRegex(page, rf"(?m)^  {view}: {{")
-        for word in ("answer", "later", "open", "go", "list", "again"):
+        for word in ("answer", "later", "open", "go", "list", "again", "say", "play", "stop"):
             self.assertIn(f'"{word}"', main[main.index("SETUP_SAYS"):].split("\n")[0])
-        for kind in (setup_engine.HIDDEN, setup_engine.YES_NO):
+        for kind in (setup_engine.HIDDEN, setup_engine.YES_NO, setup_engine.WATCH):
             self.assertIn(f'"{kind}"', page)
         self.assertIn(f"const MOST_TYPED = {sw.MOST};", main)
         self.assertEqual(sw.KEY, private_logs.HOME / "orb" / "window" / "setup.key")

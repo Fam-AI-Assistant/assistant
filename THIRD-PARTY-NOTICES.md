@@ -51,6 +51,14 @@ Electron has Chromium, Node.js, FFmpeg and more inside it, each under its own
 license. Electron's license and all of theirs are kept in the built orb, in
 `Contents/Resources`, as `Electron LICENSE` and `Electron LICENSES.chromium.html`.
 
+## An app setup can bring
+
+Obsidian isn't part of this project or packed with it. When the owner says yes,
+setup brings the app from its makers' own releases (Dynalist Inc.,
+github.com/obsidianmd/obsidian-releases), at the version and checksum in
+`assistant/obsidian.py`. It isn't open source: it's free to use under its own
+terms, at obsidian.md/terms.
+
 ## Python packages
 
 Two packages in `requirements.txt` are only for Linux (evdev and

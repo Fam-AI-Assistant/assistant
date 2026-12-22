@@ -1,0 +1,79 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""What's here already: this Mac, and whether there's a Home Assistant at home.
+
+Setup looks before it asks. The Mac says for itself what it is and whether it
+stays awake, which is what matters most: the assistant works only while its Mac
+does. Home Assistant tells its own network it's there, so it's listened for,
+only after the owner says to: macOS may ask whether the orb may find things on
+the network. Nothing is sent to it, and nothing leaves the house.
+
+    python -m assistant.what_they_have      what this Mac is
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+
+DNS_SD, PMSET, SYSCTL = "/usr/bin/dns-sd", "/usr/bin/pmset", "/usr/sbin/sysctl"
+LISTEN_S = 5.0
+COMFORTABLE_GB = 16
+
+
+@dataclass(frozen=True)
+class Mac:
+    laptop: bool
+    stays_awake: bool | None                  # plugged in, with nobody using it. None: it didn't say
+    memory_gb: int                            # 0: it didn't say
+
+    def words(self) -> str:
+        what = "a MacBook" if self.laptop else "a Mac that sits on a desk"
+        return f"This is {what}" + (f", with {self.memory_gb} GB of memory." if self.memory_gb else ".")
+
+
+def _said(args: list[str], wait_s: float = 10) -> str:
+    try:
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=wait_s).stdout
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def mac() -> Mac:
+    laptop = "InternalBattery" in _said([PMSET, "-g", "batt"])
+    # The settings for when it's plugged in: "sleep 0" is never.
+    plugged = _said([PMSET, "-g", "custom"]).partition("AC Power:")[2].partition("Battery Power:")[0]
+    sleep = re.search(r"^\s*sleep\s+(\d+)", plugged, re.M)
+    memory = _said([SYSCTL, "-n", "hw.memsize"]).strip()
+    return Mac(laptop, int(sleep.group(1)) == 0 if sleep else None,
+               round(int(memory) / 2 ** 30) if memory.isdigit() else 0)
+
+
+def how_to_stay_awake(laptop: bool) -> str:
+    """Where that's switched on, in macOS 15's own words."""
+    if laptop:
+        return ("System Settings, Battery, Options: turn on \"Prevent automatic sleeping on power adapter when the display "
+                "is off\". Keep it plugged in, with its lid open.")
+    return "System Settings, Energy: turn on \"Prevent automatic sleeping when the display is off\"."
+
+
+def home_assistant(wait_s: float = LISTEN_S) -> str:
+    """The name of a Home Assistant on this network, or "" if none was heard."""
+    try:
+        # It goes on listening until it's ended, so running out of time is how it always goes.
+        subprocess.run([DNS_SD, "-B", "_home-assistant._tcp", "local."], stdin=subprocess.DEVNULL, capture_output=True,
+                       timeout=wait_s)
+        heard = b""
+    except subprocess.TimeoutExpired as e:
+        heard = e.stdout or b""
+    except OSError:
+        return ""
+    found = re.search(r"\sAdd\s.*_home-assistant\._tcp\.\s+(\S.*)$", heard.decode("utf-8", "replace"), re.M)
+    return "".join(c for c in found.group(1) if c.isprintable()).strip()[:60] if found else ""
+
+
+if __name__ == "__main__":
+    here = mac()
+    print(here.words() + {True: " It stays awake.", False: " It's set to go to sleep.", None: ""}[here.stays_awake])
+    sys.exit(0)

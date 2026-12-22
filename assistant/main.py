@@ -82,8 +82,8 @@ from pathlib import Path
 
 from assistant import (
     alerts, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
-    line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, private_logs, reminders,
-    screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
+    line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, permissions, private_logs,
+    reminders, screen_tools, secret_shapes, setup_record, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
 from assistant.vlog import log
 
@@ -548,6 +548,8 @@ class Listening:
                 return
             if self.stopped.is_set():
                 return
+            if permissions.testing():
+                continue                      # setup is trying the key, and hears it itself
             if not self._recording.acquire(blocking=False):
                 continue                      # the other one is already listening
             try:
@@ -576,7 +578,8 @@ class Listening:
         it hears while a question waits counts as the answer."""
         while not self.stopped.is_set():
             try:
-                text = ears.listen_once(gate=lambda: self.line.mouth.speaking, abort=self.stopped.is_set)
+                text = ears.listen_once(gate=lambda: self.line.mouth.speaking or permissions.not_for_the_assistant(),
+                                        abort=self.stopped.is_set)
             except Exception as e:
                 log(f"[main] the open microphone broke off ({type(e).__name__})")
                 time.sleep(2)
@@ -1002,12 +1005,15 @@ def main(argv: list[str]) -> int:
     if argv not in ([], ["--no-voice"]):
         print(__doc__.split("\n\n")[-1])
         return 2
+    if not argv and permissions.wanted():     # setup is trying the talk key: this start is for that, not the assistant
+        return permissions.serve()
     held = one_at_a_time()
     if held is None:
         print("It's already running for this assistant folder. If macOS starts it, "
               "python -m assistant.main agents remove stops that first.")
         return 1
     stay_with_the_helper()
+    permissions.clear()
     try:
         asyncio.run(run(voice=argv != ["--no-voice"]))
     finally:
