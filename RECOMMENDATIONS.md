@@ -100,6 +100,17 @@ crowd of helpers without the gate pricing it, and nothing starts that would
 be billed as extra usage. Conversations are never held. Without it, a
 background job can use up your plan for the week.
 
+**The deep model and effort are yours to choose** (`console.py`). "Go deep"
+and "set effort to high" use your plan faster, so at the Mac they work only
+while your answer in setup says nobody else uses it, and only for that day's
+conversation. Anyone there can clear or sum up the conversation, since it's
+everybody's, or go back to the everyday model. Without it, anyone in the room
+can spend your week's plan on the bigger model.
+
+**Your plan's numbers aren't said at the Mac** (`console.py`, `usage_gate.py`)
+unless you turn on `show_usage`, and then only how full it is, never who used
+it. Without it, whoever is in the room can ask.
+
 **Quiet hours: no background jobs overnight** (`household.py`). We
 recommend 9:30 PM to 7 AM. Setup doesn't ask for them yet, so there are none
 until you add them: ask your own Claude Code to add `"quiet": {"from":

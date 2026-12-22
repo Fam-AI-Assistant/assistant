@@ -190,7 +190,7 @@ def trouble(msg) -> dict | None:
 
 # ---- picking a conversation up again ------------------------------------------------------------------
 
-def _session_file(line, bound: str | None = None):
+def session_file(line, bound: str | None = None):
     return household.folder(line, bound) / "session.json"
 
 
@@ -200,7 +200,7 @@ def last_session(line: str, bound: str | None = None) -> str | None:
     owner opened there is still the same: a conversation that read their mail
     isn't carried on once it's closed."""
     bound = bound or household.binding(line)
-    got = json_state.read(_session_file(line, bound), {})
+    got = json_state.read(session_file(line, bound), {})
     if not isinstance(got, dict) or got.get("who") != bound:
         return None
     if line == household.MAC and got.get("mac") != household.mac_state():
@@ -226,6 +226,25 @@ def mac_changed_at(line: str | None) -> float:
     if isinstance(got, dict) and isinstance(got.get("state"), str):
         _tell_if_opened(got["state"], now)
     return since
+
+
+def clear(line: str, bound: str | None = None) -> None:
+    """Nothing said on this line until now is carried into its next
+    conversation, through a restart too. The record of it stays
+    (transcript.py). Raises OSError if that couldn't be kept."""
+    folder = household.folder(line, bound)
+    json_state.write(folder / "cleared.json", {"at": time.time()})
+    (folder / "session.json").unlink(missing_ok=True)
+    flight_recorder.record(line, "conversation cleared")
+
+
+def carried_from(line: str | None) -> float:
+    """What was said on this line before this time isn't carried into a new
+    conversation."""
+    got = json_state.read(household.folder(line) / "cleared.json", {})
+    at = got.get("at") if isinstance(got, dict) else None
+    cleared = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0
+    return max(mac_changed_at(line), cleared)
 
 
 def _tell_if_opened(was: str, now: str) -> None:
@@ -312,8 +331,10 @@ class Brain:
         self.catch_up = False                 # compacted: the next turn should carry what was said lately
         self._client: ClaudeSDKClient | None = None
         self._resume, self._cut = resume, None
+        self._cut_kept = None                 # the cut it opened with, until something is said in the copy
         self._unchecked = False               # a cut copy is only checked when it's first used
         self._unfinished = False              # something may still be coming from the turn before
+        self._went_wrong: dict | None = None  # why the last command or hidden turn didn't end well
         self._prompt: str | None = None       # this turn's own id
         self._copied: str | None = None
         self.session: str | None = None
@@ -469,7 +490,7 @@ class Brain:
         log(f"[brain] {self.line} has someone else now, or what's open there changed; it starts a new conversation")
         self.bound = now
         self._mac = household.mac_state() if self.line == household.MAC else ""
-        self._resume = self._cut = self._copied = self.session = None
+        self._resume = self._cut = self._cut_kept = self._copied = self.session = None
         self._unfinished = self.catch_up = False
         if CFG["resume_last_session"] and not self.job:
             self._resume = last_session(self.line, now)     # theirs, if they had one: a line coming back
@@ -513,15 +534,19 @@ class Brain:
                 if name == "fresh":
                     self._resume, self._cut = resume, cut      # still there to carry on with, once it can start
                     raise NoBrain(f"Claude Code didn't start ({type(e).__name__})") from e
+            except asyncio.CancelledError:
+                self._resume, self._cut = resume, cut
+                raise
         self.started_as, self._unchecked = name, name == "cut"
+        self._cut_kept = cut if name == "cut" else None
         self._unfinished = False
         self._fresh = name == "fresh"
         self.meter.opened(name)
         flight_recorder.record(self.line, "conversation " + {
             "fresh": "started", "resumed": "picked up again", "cut": "started again without a stopped turn",
             "copy": "started again from a copy"}[name])
-        if name == "fresh":
-            self.session = None
+        if name in ("fresh", "resumed"):
+            self.session = resume if name == "resumed" else None
         self.guard.opened(carried_on=name != "fresh")
         log(f"[brain] {self.line}: {name}")
 
@@ -529,6 +554,23 @@ class Brain:
         client, self._client = self._client, None
         if client:
             await self._let_go(client)
+
+    async def retire(self) -> None:
+        """Stops it for good: another conversation is taking its place, so
+        nothing hidden may start in this one, or open it, again."""
+        self._busy += 1
+        await self._wait_for_hidden()
+        await self.stop()
+
+    async def ready(self) -> None:
+        """Open, with nothing hidden running in it and nothing left over from a
+        turn that was stopped."""
+        self._busy += 1
+        try:
+            await self._wait_for_hidden()
+            await (self.reset() if self._client else self.start())
+        finally:
+            self._busy -= 1
 
     async def interrupt(self) -> None:
         if self._client:
@@ -549,36 +591,51 @@ class Brain:
         await self.stop()
         session, prompt = self.session, self._prompt
         self._resume = session
-        if cut and session and prompt:        # with no prompt, the turn never reached the conversation
+        if self._cut_kept:                    # nothing was said in the copy yet: the same cut again
+            self._resume, self._cut = None, self._cut_kept
+        elif cut and session and prompt:      # with no prompt, the turn never reached the conversation
             at = await asyncio.to_thread(before_turn, session, prompt)
             self._resume, self._cut = None, (session, at, prompt) if at else None
         log("[brain] the last turn didn't finish; starting again without it")
         await self.start()
 
-    async def switch(self, model: str = "", effort: str = "") -> None:
-        """Another model or effort, in the same conversation."""
-        model, effort = model or self.model, effort or self.effort
-        if (model, effort) == (self.model, self.effort):
+    async def switch(self, model: str = "", effort: str | None = None) -> None:
+        """Another model or effort, in the same conversation. An effort of "" is
+        the model's own."""
+        self._busy += 1                       # nothing hidden starts while it's half done
+        try:
+            await self._switch(model or self.model, self.effort if effort is None else effort)
+        finally:
+            self._busy -= 1
+
+    async def _switch(self, model: str, effort: str) -> None:
+        await self._wait_for_hidden()
+        was = self.model, self.effort
+        if (model, effort) == was:
             return
         flight_recorder.record(self.line, "model switched", f"{model}, {effort or 'its own'} effort")
-        if not self._client:
-            self._set(model, effort)
-            return
-        await self._wait_for_hidden()
-        await self.reset()
-        changed, harder = model != self.model, effort != self.effort
         self._set(model, effort)
+        if not self._client:
+            return
         try:
-            if changed:
-                await asyncio.wait_for(self._client.set_model(model), 5)
-            if harder:
-                said = await self._command(f"/effort {effort}", 10)
-                if said is None or re.search(r"error|invalid|unknown", said, re.I):
-                    raise RuntimeError
-        except Exception as e:
-            log(f"[brain] it didn't switch while open ({type(e).__name__}); opening it again")
-            self._prompt, self._unfinished = None, True
+            # Another effort means opening it again: Claude Code's own /effort can save the level as
+            # the owner's default for everything else they use it for.
+            if effort == was[1] and not self._unfinished:
+                try:
+                    await asyncio.wait_for(self._client.set_model(model), 5)
+                    return
+                except Exception as e:
+                    log(f"[brain] it didn't switch while open ({type(e).__name__}); opening it again")
+            if not self._unfinished:
+                self._prompt, self._unfinished = None, True
             await self.reset()
+        except asyncio.CancelledError:        # which one the open one is on isn't known: the next turn opens it again
+            if not self._unfinished:
+                self._prompt, self._unfinished = None, True
+            raise
+        except Exception:
+            self._set(*was)                   # they're told it didn't work, so it mustn't work later by itself
+            raise
 
     def _set(self, model: str, effort: str) -> None:
         self.model, self.effort = model, effort
@@ -610,7 +667,7 @@ class Brain:
     def _saw(self, msg) -> None:
         sid = getattr(msg, "session_id", None)
         if isinstance(sid, str) and sid:
-            self.session = sid
+            self.session, self._cut_kept = sid, None
         for watch in (self.watching if not self._hidden else [self.meter.saw]):   # a hidden turn is only counted
             try:
                 watch(msg)
@@ -627,7 +684,7 @@ class Brain:
         self._unfinished = False
         if CFG["resume_last_session"] and not self.job and self.session:
             with contextlib.suppress(OSError):
-                json_state.write(_session_file(self.line, self.bound), {
+                json_state.write(session_file(self.line, self.bound), {
                     "session": self.session, "who": self.bound,
                     **({"mac": self._mac} if self.line == household.MAC else {})})
 
@@ -652,15 +709,20 @@ class Brain:
         return await self._quietly(text, timeout, stop, kind)
 
     async def _quietly(self, prompt, timeout: float, stop, kind: str) -> str | None:
-        """A turn nobody is waiting to hear: a command, or a hidden one."""
-        self._unfinished = True
+        """A turn nobody is waiting to hear: a command, or a hidden one. What
+        went wrong with it is in `_went_wrong`."""
+        self._unfinished, self._went_wrong = True, None
         self.meter.turn(kind)
-        session, words = self.session, []
+        session, kept, words = self.session, self._cut_kept, []
 
         async def run():
             await self._client.query(prompt)
             async for msg in self._client.receive_response():
+                if self._unchecked and isinstance(msg, ResultMessage) and "resume-drops-turn" in str(msg.result):
+                    return                    # the cut copy was refused; the next turn finds that too, and uses a whole one
                 self._saw(msg)
+                if isinstance(msg, (AssistantMessage, ResultMessage)):      # a good ending outweighs trouble on the way
+                    self._went_wrong = trouble(msg)
                 if isinstance(msg, AssistantMessage):
                     words.extend(b.text for b in msg.content if isinstance(b, TextBlock))
                 elif isinstance(msg, ResultMessage):
@@ -670,6 +732,10 @@ class Brain:
         try:
             while not task.done() and now() < end and not (stop and stop()):
                 await asyncio.wait({task}, timeout=0.25)
+        except asyncio.CancelledError:
+            if session:                       # the next turn goes back to it as it was
+                self.session, self._cut_kept = session, kept
+            raise
         finally:
             if not task.done():
                 task.cancel()
@@ -677,10 +743,11 @@ class Brain:
         if not task.cancelled() and task.exception():
             log(f"[brain] a command broke off ({type(task.exception()).__name__})")
         if self._unfinished:
-            if session:
-                self.session = session        # back to the conversation as it was before it
+            if session:                       # back to the conversation as it was before it
+                self.session, self._cut_kept = session, kept
             await self.reset()
             return None
+        self._unchecked = False
         return " ".join(words).strip()
 
     def _may_hide(self) -> bool:
@@ -693,10 +760,10 @@ class Brain:
         true or it takes too long, it's stopped and the conversation goes on as
         it was. Nobody is shown it. "done", "busy", "stopped", "timeout" or
         "error"."""
+        if not self._may_hide():              # also one that was retired, which isn't open either
+            return "busy"
         if not self._client:
             return "error"
-        if not self._may_hide():
-            return "busy"
         before = self.meter.size
         self._hidden = True                   # before anything waits, so no turn can start under it
         try:
@@ -715,7 +782,7 @@ class Brain:
         if said is None:
             self.meter.size = before
             return "stopped" if self._stopped(stop) else "timeout"
-        if re.search(r"\berror\b|\binvalid\b", said, re.I):
+        if self._went_wrong or re.search(r"\berror\b|\binvalid\b", said, re.I):
             return "error"
         self.meter.size = None                # the next answer says how big it is now
         return "done"
@@ -775,7 +842,7 @@ class Brain:
             self.meter.turn("job" if self.job else "ask")
             if (self._fresh or self.catch_up) and not self.job:
                 earlier = await asyncio.to_thread(transcript.catch_up, self.line, None,
-                                                  await asyncio.to_thread(mac_changed_at, self.line))
+                                                  await asyncio.to_thread(carried_from, self.line))
                 if earlier:
                     own_words = text if own_words is None else own_words
                     text, outside = f"{earlier}\n\nNow:\n{text}", outside or "what was said earlier on this line"

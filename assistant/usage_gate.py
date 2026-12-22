@@ -411,6 +411,17 @@ def check(model: str = "", now: float | None = None) -> tuple[bool, str]:
     return False, "hold: " + why(standing, True)
 
 
+def meters_words(reading: dict | None, now: float | None = None) -> str:
+    """How full each meter is and when it starts again, or "" with no current
+    reading. Whether this line may hear it is the caller's to check."""
+    now = time.time() if now is None else now
+    if not reading or now - float(reading.get("at") or 0) > usage_meters.STALE_S:
+        return ""
+    return " ".join(f"The {NAMES[k]} is {pct:.0f}% used" + (
+        f" and starts again {_clock(resets)}." if resets and resets > now else ".")
+        for k, (pct, resets) in _meters(reading, now).items())
+
+
 def plan_words(line: str | None, now: float | None = None) -> str:
     """How the plan stands, said to the owner. Anyone else hears it's the owner's."""
     if not household.may(line, "usage"):

@@ -86,6 +86,15 @@ def answer(line: str | None, said: str, now: float | None = None) -> int:
     return n
 
 
+def forget_answers(line: str | None) -> None:
+    """Keeps that they answered, not their words: the conversation was cleared
+    (desk.Desk.clear). Raises OSError if that couldn't be kept."""
+    with _record(line) as got:
+        for v in got.values():
+            if v.get("answer"):
+                v["answer"] = "fine"
+
+
 def recent(line: str | None, now: float | None = None, within_s: float = 12 * 3600) -> list[dict]:
     """What this line was told lately, oldest first: {"key", "at", "summary", "answer"}."""
     now = time.time() if now is None else now

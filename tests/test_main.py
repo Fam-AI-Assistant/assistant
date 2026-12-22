@@ -36,6 +36,9 @@ class Mouth:
     def say(self, text):
         self.said.append(("say", text))
 
+    def say_aside(self, text):
+        self.said.append(("aside", text))
+
     def say_chunk(self, text, directions=None):
         self.said.append(("chunk", text))
 

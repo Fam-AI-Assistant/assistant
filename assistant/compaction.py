@@ -67,6 +67,12 @@ async def run(brain, stop=None, **state) -> str:
     standing = await asyncio.to_thread(usage_gate.assess, None, None, False)
     if standing["level"] not in (usage_gate.OK, usage_gate.OFF, usage_gate.UNKNOWN):
         return ""
+    return await at_once(brain, stop)
+
+
+async def at_once(brain, stop=None) -> str:
+    """Compacts it, due or not: `run` once it's due, or because somebody asked
+    (console.py). The outcome, as Brain.compact."""
     started = time.monotonic()
     outcome = await brain.compact(TIMEOUT_S, stop)
     flight_recorder.record(brain.line, "compacted" if outcome == "done" else f"compacting {outcome}",

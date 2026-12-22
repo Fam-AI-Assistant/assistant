@@ -147,6 +147,29 @@ when you log in. Then start it again.
 - **When it asks a question** before doing something, the next thing said at
   the Mac is the answer, whoever says it. Anything but a yes is a no.
 
+### Phrases it does on the spot
+
+Say or type one of these by itself and the program does it right away. In the
+middle of a longer sentence they're just words.
+
+| Say | What happens |
+|---|---|
+| "Clear the session" | It forgets the conversation so far and starts fresh. The record on your Mac is kept, and so are reminders and work in the background |
+| "Compact the session" | It sums the conversation up, so answers come quicker. It can take a minute or two |
+| "Go deep" | It uses the model for harder work, which is slower and uses more of your plan |
+| "Go fast" | Back to the everyday model |
+| "Set effort to high" | How hard it thinks: low, medium, high or max. "Set effort to normal" undoes it |
+| "Usage report" | How full your plan's five-hour window and week are |
+| "Say that again", "Mute yourself", "Unmute yourself", "Stop talking" | The same as the orb's buttons |
+
+"Go deep" and an effort level last for that day's conversation, or until the
+assistant is started again. They use your plan faster, so at the Mac they work
+only if you told setup that nobody else uses it. The usage report is yours too:
+the Mac says it only if you turn on `show_usage`. To do that, open Claude Code
+in the `assistant-app` folder and ask it, "Turn on show_usage in this
+assistant's settings, using the change function in `assistant/config.py`."
+Anyone at the Mac can hear it then.
+
 ## The orb
 
 Setup doesn't build it yet, so for now it's two lines in Terminal, in the

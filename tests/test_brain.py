@@ -403,18 +403,95 @@ class GettingStraight(Conversation):
             await self.say(b, "one", [done()])
         self.assertEqual(brain.last_session(OWNER), SID)
         self.assertIsNone(brain.last_session("mac"))
-        json_state.write(brain._session_file(OWNER), {"session": "../../x"})
+        json_state.write(brain.session_file(OWNER), {"session": "../../x"})
         self.assertIsNone(brain.last_session(OWNER))
 
     async def test_another_model(self):
         b = await self.brain()
-        Claude.script = [[AssistantMessage([TextBlock("Set effort to high")], "x"), done()]]
-        await b.switch("claude-opus-5-5", "high")
-        self.assertEqual((Claude.made[0].models, Claude.made[0].said), (["claude-opus-5-5"], ["/effort high"]))
-        self.assertEqual(len(Claude.made), 1)
-        Claude.script = [[AssistantMessage([TextBlock("Invalid effort")], "x"), done()]]
+        await self.say(b, "one", [done()])
+        await b.switch("claude-opus-5-5")
+        self.assertEqual((Claude.made[0].models, len(Claude.made)), (["claude-opus-5-5"], 1))
         await b.switch(effort="low")
-        self.assertEqual((len(Claude.made), Claude.made[1].options.effort, b.started_as), (2, "low", "resumed"))
+        o = Claude.made[1].options
+        self.assertEqual((o.effort, o.model, o.resume), ("low", "claude-opus-5-5", SID))
+        self.assertFalse(any("/effort" in str(c.said) for c in Claude.made))     # it can save the level as the owner's default
+        with mock.patch.object(Claude, "set_model", side_effect=ConnectionError):
+            await b.switch("claude-sonnet-5-5")
+        self.assertEqual((len(Claude.made), Claude.made[2].options.model), (3, "claude-sonnet-5-5"))
+
+    async def test_a_switch_that_doesnt_work_leaves_it_as_it_was(self):
+        b = await self.brain()
+        await self.say(b, "one", [done()])
+        was = b.model, b.effort
+        Claude.wont = ("resumed", "fresh")
+        with self.assertRaises(brain.NoBrain):
+            await b.switch("claude-opus-5-5", "high")
+        self.assertEqual((b.model, b.effort), was)
+        Claude.wont = ()
+        await self.say(b, "two", [done()])
+        self.assertEqual((Claude.made[-1].options.model, Claude.made[-1].options.resume), (was[0], SID))
+
+    async def test_a_switch_cut_off_partway_is_put_right_by_the_next_turn(self):
+        b = await self.brain()
+        await self.say(b, "one", [done()])
+
+        async def never(_self, _model):
+            await asyncio.Event().wait()
+        with mock.patch.object(Claude, "set_model", never):
+            task = asyncio.ensure_future(b.switch("claude-opus-5-5"))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.wait({task})
+        await self.say(b, "two", [done()])
+        self.assertEqual((b.model, Claude.made[-1].options.model, Claude.made[-1].options.resume),
+                         ("claude-opus-5-5", "claude-opus-5-5", SID))
+
+    async def test_a_stopped_turn_stays_out_through_a_switch(self):
+        b = await self.brain()
+        await self.stuck(b)
+        self.saved({"uuid": "before"}, {"uuid": b._prompt, "parentUuid": "before"})
+        for effort in ("high", "low"):        # the second before anything was said in the copy
+            await b.switch(effort=effort)
+            o = Claude.made[-1].options
+            self.assertEqual((b.started_as, o.resume_session_at, o.effort), ("cut", "before", effort))
+        self.assertEqual(len(Claude.made), 3)     # each opened it once
+        Claude.script = [["hang"]]
+        self.assertIsNone(await b.command("/something", timeout=0.1))
+        self.assertEqual(Claude.made[-1].options.resume_session_at, "before")
+
+    async def test_opening_it_cut_off_loses_nothing(self):
+        b = await self.brain()
+        await self.stuck(b)
+        self.saved({"uuid": "before"}, {"uuid": b._prompt, "parentUuid": "before"})
+
+        async def never(_self):
+            await asyncio.Event().wait()
+        with mock.patch.object(Claude, "connect", never):
+            task = asyncio.ensure_future(b.ready())
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.wait({task})
+        await self.say(b, "two", [done()])
+        self.assertEqual((b.started_as, Claude.made[-1].options.resume), ("cut", SID))
+
+    async def test_a_compact_that_ended_badly_isnt_done(self):
+        b = await self.brain()
+        await self.say(b, "one", [done()])
+        Claude.script = [[done("You've hit your limit", True)]]
+        self.assertEqual(await b.compact(), "error")
+        Claude.script = [[done()]]
+        self.assertEqual(await b.compact(), "done")
+
+    async def test_compacting_a_cut_copy_thats_refused(self):
+        b = await self.brain()
+        await self.stuck(b)
+        self.saved({"uuid": "before"}, {"uuid": b._prompt, "parentUuid": "before"})
+        await b.ready()
+        refusal = done("Resume rejected by --resume-drops-turn", True)
+        Claude.script = [[refusal]]
+        self.assertNotEqual(await b.compact(), "done")
+        self.assertEqual(await self.say(b, "two", [refusal], [words("Two."), done()]), ["Two."])
+        self.assertEqual((b.started_as, Claude.made[-1].options.resume), ("copy", SID))
 
     async def test_a_command_that_never_answers(self):
         b = await self.brain()

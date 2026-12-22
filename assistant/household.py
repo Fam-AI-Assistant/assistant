@@ -311,6 +311,11 @@ def mac_answered() -> bool:
             and answer.get("people") == sorted(house.people) and answer.get("owner") == _owner_id(house))
 
 
+def only_owners_mac() -> bool:
+    """Whether the owner's standing answer is that nobody else uses this Mac."""
+    return mac_answered() and load().mac_use.get("only_owner") is True
+
+
 def mac_state() -> str:
     """What's open at the Mac right now, in a few letters ("mail:read calendar:off"),
     so a conversation there can tell when it changed."""

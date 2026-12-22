@@ -23,11 +23,10 @@
 # also starts every loop that runs behind it (reminders, background jobs,
 # the panels, the morning recap, upkeep, tidying), beats so the watch for
 # dead lines can see it, and can set itself up to start with the Mac. The
-# spoken session commands and asking-mode switches wait for the shared Mac's
-# restricted console; the ones that change a setting stay the owner's, from
-# setup.
+# asking-mode switch stays the owner's, from setup.
 # Changed 2026-12-21: it does what the orb's buttons ask (stop, replay, mute),
-# and macOS starts the orb too, and the program through it.
+# and macOS starts the orb too, and the program through it. A few exact
+# phrases are done by the program itself (console.py).
 """The assistant itself: the voice at the Mac, the typing page, and every loop behind them.
 
 One program, started by macOS when the owner logs in (or by run.sh in a
@@ -37,11 +36,12 @@ Terminal window). It runs:
                     (or the button on the screen) and talk, or type on the
                     typing page; one turn at a time, and a new one cuts off
                     the last. A question it asks waits for the next thing
-                    said. What's said both ways goes in the line's
-                    conversation (transcript.py). Finished background work
-                    is told when nobody's in the middle of anything. The
-                    orb's Stop, Replay and mute are done here too
-                    (orb_controls.py).
+                    said. A few exact phrases ("clear the session") are done
+                    here, not by the model (console.py). What's said both
+                    ways goes in the line's conversation (transcript.py).
+                    Finished background work is told when nobody's in the
+                    middle of anything. The orb's Stop, Replay and mute are
+                    done here too (orb_controls.py).
   keeping it ready  the conversation is opened a little after the start,
                     summed up when it grows long and the line is quiet
                     (compaction.py), and kept warm only if the owner turned
@@ -81,7 +81,7 @@ import time
 from pathlib import Path
 
 from assistant import (
-    alerts, compaction, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
+    alerts, compaction, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, household, job_names,
     line_quiet, line_watchdog, morning_recap, notes_tool, orb_controls, packets, private_logs, reminders,
     screen_tools, secret_shapes, signals, spend_gate, transcript, upkeep, usage_gate, warmup, web_search)
 from assistant.config import CFG, REPO
@@ -139,6 +139,9 @@ class Silent:
     speaking = muted = can_replay = False
 
     def say(self, text: str) -> None:
+        pass
+
+    def say_aside(self, text: str) -> None:
         pass
 
     def say_chunk(self, text: str, directions=None) -> None:
@@ -245,26 +248,35 @@ class MacLine:
             signals.set_state("idle")
             return
         device = TYPED if typed else SPOKEN
-        if self.waiting_answer:
+        verb = console.match(text, household.assistant_name())
+        if verb == "replay" and not self.mouth.can_replay:
+            verb = None                       # nothing to play (no voice, or muted): the conversation can say it again
+        if self.waiting_answer and not verb:
             if spoke_from is None or spoke_from >= self._asked_at:
                 self._question.set_result(text)   # before anything waits, so it can't have run out meanwhile
                 await asyncio.to_thread(transcript.append, self.line, False, text, device)
                 signals.add_said(False, text)
                 return
             self._drop_question()             # they began talking before it was asked: that's a new turn
+        if verb in console.BUTTONS:           # like the orb's, only Stop ends what's being answered or asked
+            self.last_ask = self.now()
+            await self._button(verb, text, device)
+            return
         await self.cut_off()
         self.last_ask = self.now()
-        self.task = asyncio.ensure_future(self._turn(text, device))
+        self.task = asyncio.ensure_future(self._command(verb, text, device) if verb else self._turn(text, device))
 
     async def cut_off(self) -> None:
         """Stops whatever's being answered or told, and waits for it to let go."""
-        task, self.task = self.task, None
+        task = self.task
         if task and not task.done():
             self._drop_question()
             task.cancel()
             self.mouth.shut_up()
         if task:
             await asyncio.wait({task})        # never raises, and our own cancelling still reaches us
+        if self.task is task:                 # busy until now, so finished work isn't told in the middle
+            self.task = None
 
     # ---- the orb's buttons (orb_controls.py) ------------------------------------------------------
 
@@ -298,6 +310,53 @@ class MacLine:
         return {"voice": not isinstance(self.mouth, Silent), "muted": bool(self.mouth.muted),
                 "stop": working or bool(self.mouth.speaking), "asking": self.waiting_answer,
                 "replay": bool(self.mouth.can_replay) and (self.waiting_answer or not working)}
+
+    # ---- said to the program itself (console.py) ------------------------------------------------
+
+    async def _button(self, verb: str, text: str, device: str) -> None:
+        """One of the orb's buttons, said instead of pressed."""
+        await asyncio.to_thread(transcript.append, self.line, False, text, device, kind="command")
+        signals.add_said(False, text)
+        working = self.waiting_answer or bool(self.task and not self.task.done())
+        signals.set_state("thinking" if working else "idle")     # a voice that's about to speak says so itself
+        if verb == "stop":
+            await self.stop_talking()
+        elif verb == "replay":
+            self.replay()
+        else:
+            self.mute(verb == "mute")
+            words = "Muted." if verb == "mute" else "I'm back."
+            signals.add_said(True, words)
+            self.mouth.say_aside(words)       # muted, only the typing page has it
+
+    async def _command(self, verb: str, text: str, device: str) -> None:
+        await asyncio.to_thread(transcript.append, self.line, False, text, device, kind="command")
+        signals.add_said(False, text)
+        signals.set_state("thinking")
+        if not self.mouth.muted:
+            signals.static_start()
+
+        async def do() -> str:
+            if verb == "usage":
+                return await console.run(self.desk, verb)
+            async with self._opening:         # a conversation being opened finishes first
+                return await console.run(self.desk, verb)
+        doing, words = asyncio.ensure_future(do()), ""
+        try:
+            words = await asyncio.shield(doing)
+            self.mouth.say(words)
+        except asyncio.CancelledError:
+            if verb in console.MAY_DROP:
+                doing.cancel()
+            await asyncio.wait({doing})
+            raise
+        finally:
+            signals.static_stop()
+            if words:
+                transcript.append(self.line, True, words, device, kind="command")
+                signals.add_said(True, words)
+                if isinstance(self.mouth, Silent):
+                    signals.set_state("idle")
 
     async def open(self) -> None:
         """Opens the line's conversation if it isn't open. Costs nothing."""

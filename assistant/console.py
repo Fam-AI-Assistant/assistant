@@ -1,0 +1,151 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The few things said to the program itself, not to the conversation.
+
+Each is an exact phrase said (or typed) on its own, and code does it before
+the model hears anything, so it works the moment it's said and nothing in a
+page, an email or a job's report can set it off:
+
+  clear the session       starts the conversation over (the record of what was
+                          said is kept; the assistant just doesn't carry it on)
+  compact the session     sums the conversation up now, so answers come quicker
+  go deep / go fast       the model for harder work, or the everyday one
+  set effort to high      low, medium, high or max; "set effort to normal" is
+                          back to what the settings say
+  usage report            how much of the Claude plan is used
+  mute yourself, unmute yourself, say that again, stop talking
+                          the same as the orb's buttons (main.MacLine)
+
+A model or an effort chosen this way lasts for the day's conversation, never
+longer, and changes no setting: a new day, someone else's line or a restart is
+back on the settings.
+
+Who may: clearing, compacting, and going back to the everyday model or effort
+are anyone's on their own line and at the Mac, where the conversation is
+everybody's. The deep model and an effort level use up the owner's plan
+faster, so they're the owner's: on their own line, and at the Mac only while
+their answer there says nobody else uses it (household.only_owners_mac). The
+plan's numbers are the owner's too; the Mac says them only if they switched on
+showing them there ("show_usage"). Both are read fresh each time.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+
+from assistant import config, household, usage_gate, usage_log, usage_meters
+from assistant.vlog import log
+
+EFFORTS = tuple(e for e in config.CHOICES["effort"] if e)
+_WHAT = r"(?:the |this |our )?(?:session|conversation|context)"
+_TO = r"(?:(?:go |switch |change )?(?:back )?to |use )?(?:the )?"
+_PHRASES = {verb: re.compile(p) for verb, p in {
+    "clear": rf"clear {_WHAT}|(?:start )?(?:a )?(?:new|fresh) (?:session|conversation)|(?:a )?fresh slate",
+    "compact": rf"compact {_WHAT}",
+    "deep": rf"go deep|switch to deep|{_TO}deep model",
+    "fast": rf"go fast|switch to fast|{_TO}(?:fast|everyday) model",
+    "usage": r"(?:give me |show me )?(?:the |a )?usage report",
+    "mute": r"mute yourself",
+    "unmute": r"unmute yourself",
+    "replay": r"(?:say|repeat|replay) that again|(?:repeat|replay) that",
+    "stop": r"stop talking",
+}.items()}
+_EFFORT = re.compile(rf"set (?:the |your )?effort to ({'|'.join(EFFORTS)}|normal)")
+BUTTONS = ("mute", "unmute", "replay", "stop")    # done by the line itself, as the orb's buttons are
+# Cut off partway, these are dropped. The rest take a moment and are finished first: half
+# a model switch would leave it on one model believing it's on the other.
+MAY_DROP = ("compact", "usage")
+
+OWNERS = "That uses up the Claude plan faster, so it's the owner's to change, on their own line."
+OWNERS_AT_MAC = ("That uses up the Claude plan faster, so at this Mac it only works while the owner is the only one "
+                 "who uses it.")
+USAGE_OWNERS = ("The plan's numbers are for the owner to see. They can have me say them here by turning on show usage "
+                "in the settings.")
+SORRY = "That didn't work just then. Try it again in a minute."
+
+
+def _plain(text) -> str:
+    return " ".join(re.sub(r"[^a-z0-9' ]+", " ", str(text or "").lower().replace("\u2019", "'")).split())
+
+
+def match(text: str, name: str = "") -> str | None:
+    """Which command this is, or None. Only the phrase by itself counts, with
+    at most a hey, a please or the assistant's name around it. "effort:high"
+    is a level, "effort:" is back to normal."""
+    whole, called = _plain(text), _plain(name)
+    around = "hey|okay|ok|please|now" + (f"|{re.escape(called)}" if called else "")
+    begun = re.sub(rf"^(?:(?:{around}) )+", "", whole)
+    for said in (begun, re.sub(rf"(?: (?:{around}))+$", "", begun)):      # whole first: an assistant may be called Max
+        for verb, phrase in _PHRASES.items():
+            if phrase.fullmatch(said):
+                return verb
+        if level := _EFFORT.fullmatch(said):
+            return f"effort:{'' if level[1] == 'normal' else level[1]}"
+    return None
+
+
+def may_spend_more(line: str | None) -> bool:
+    """Whether the deep model and an effort level are this line's to choose."""
+    if line == household.MAC:
+        return household.only_owners_mac()
+    return household.tier(line) == household.OWNER and not household.shared(line)
+
+
+def about(line: str | None) -> str:
+    """What the conversation is told, so it can say the phrase when asked."""
+    more = may_spend_more(line)
+    return ("A few exact phrases, said on their own, are done by the program before you hear them: \"clear the "
+            "session\", \"compact the session\", \"go fast\", \"usage report\", \"mute yourself\", \"say that again\""
+            + (", \"go deep\" (the model for harder work), \"set effort to high\" (or low, medium, max, normal)" if more
+               else "") + ". You can't do any of them yourself: if they ask for one another way, tell them the phrase, "
+            "and never say it's done." + ("" if more else " Switching to the deep model or another effort isn't open "
+                                          "here; it's the owner's."))
+
+
+# ---- how much of the plan is used --------------------------------------------------------------------
+
+def usage_words(line: str | None, now: float | None = None) -> str:
+    """The usage report, to be said aloud. Blocking: it may take a new reading."""
+    if household.may(line, "usage"):
+        said = f"{usage_gate.plan_words(line, now)} {usage_log.report(line)}"
+    elif line != household.MAC or not config.load()["show_usage"]:
+        return USAGE_OWNERS if line == household.MAC else usage_log.report(line)
+    else:
+        # What the owner chose to show on this Mac's screen, and no more: never who used it, or what for.
+        now = time.time() if now is None else now
+        said = usage_gate.meters_words(usage_meters.fresh(now), now) or "The plan's meters can't be read right now."
+    return said.replace("%", " percent")
+
+
+# ---- doing one -----------------------------------------------------------------------------------------
+
+async def run(desk, verb: str) -> str:
+    """Does it on this desk's line (desk.Desk), and gives back what to say.
+    Raises nothing but being cancelled."""
+    try:
+        return await _run(desk, verb)
+    except Exception as e:
+        log(f"[console] {verb.partition(':')[0]} didn't work ({type(e).__name__})")
+        return SORRY
+
+
+async def _run(desk, verb: str) -> str:
+    line = desk.line
+    if verb == "usage":
+        return await asyncio.to_thread(usage_words, line)
+    if verb == "clear":
+        await desk.clear()
+        return "Cleared. We're starting fresh."
+    if verb == "compact":
+        return {"done": "Done. It's the same conversation, summed up.",
+                "nothing": "There's nothing to sum up yet."}.get(await desk.compact(), SORRY)
+    what, _, level = verb.partition(":")
+    if (verb == "deep" or level) and not await asyncio.to_thread(may_spend_more, line):
+        return OWNERS_AT_MAC if line == household.MAC else OWNERS
+    if what == "effort":
+        await desk.switch(effort=level or config.CFG["effort"])
+        return f"Effort is {level} now, for today's conversation." if level else "Effort is back to normal."
+    await desk.switch(model=config.CFG["deep_model" if verb == "deep" else "model"])
+    return ("I'm on the deep model now, for today's conversation. Say go fast to switch back." if verb == "deep" else
+            "I'm on the everyday model now.")

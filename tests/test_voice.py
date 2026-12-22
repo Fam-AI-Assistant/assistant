@@ -496,6 +496,17 @@ class SayingItAgain(Speaking):
         self.assertTrue(self.m.replay())      # and again
         self.finished()
 
+    def test_something_said_aside_is_heard_but_never_kept(self):
+        self.m.say("One.")
+        self.finished()
+        self.m.say_aside("Three!")
+        self.finished()
+        self.assertEqual(self.heard()[-1], 6)
+        before = len(self.heard())
+        self.assertTrue(self.m.replay())
+        self.finished()
+        self.assertEqual(list(dict.fromkeys(self.heard()[before:])), [4])
+
     def test_one_that_was_stopped_can_be_heard_from_its_start(self):
         self.hold.clear()
         self.m.say_chunk("One.")

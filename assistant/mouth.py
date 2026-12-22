@@ -294,6 +294,13 @@ class Mouth:
             self.say_chunk(s)
         self.end_reply()
 
+    def say_aside(self, text: str):
+        """Said, but not kept: "say that again" still means what came before it."""
+        with self._lock:
+            for s in split_sentences(text):
+                self._queue(s)
+            self._queue(None)
+
     def say_chunk(self, text: str, directions=None):
         """One stretch said in one go: a few sentences together sound livelier
         than each on its own. `directions` are for the screen, and reach it as
