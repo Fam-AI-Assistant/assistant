@@ -173,7 +173,7 @@ def _name(s: Session, part: str) -> Asking:
     name = yield Question("name", "Its name:", keep=keep or None, say_it=True, short=True, **plain_words(30), about=(
         "What should your assistant be called? It's the name it answers to and uses for itself.",))
     tell = known and name != keep and _told_apart(s)
-    fresh = (yield from _ask_fresh(config.CFG["agent_dir"], name, _style(s.answers)[1])) if tell else None
+    fresh = (yield from _ask_fresh(s, config.CFG["agent_dir"], name, _style(s.answers)[1])) if tell else None
     s.answers["name"] = name
     if known:                                 # the answer about the Mac stays as it was
         household.change(lambda data: {**data, "assistant": name})
@@ -195,7 +195,7 @@ def _this_mac(s: Session, part: str) -> Asking:
     here = yield from setup_extras.stay_awake("this Mac.sleep", here)
     before = s.answers.get("has") if isinstance(s.answers.get("has"), dict) else {}
     got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. If you have it, "
-                          "a later step asks whether the assistant may work one light with it.",)
+                          "a later step connects it, and asks who may do what with it.",)
     while got == "look":
         got = yield Question(
             "this Mac.home assistant", "Do you have Home Assistant?", ONE_OF, about=about,
@@ -335,7 +335,7 @@ def _personality(s: Session, part: str) -> Asking:
         words = yield Question("personality.own", "Say in a sentence or two how you'd like it to talk:", fits=fits, say_it=True,
                                no="A sentence or two, please (10 to 600 letters).")
     tell = words != keep and _told_apart(s)
-    fresh = (yield from _ask_fresh(config.CFG["agent_dir"], household.assistant_name(), words)) if tell else None
+    fresh = (yield from _ask_fresh(s, config.CFG["agent_dir"], household.assistant_name(), words)) if tell else None
     s.answers["personality"] = words
     s.save()
     if tell:
@@ -412,12 +412,19 @@ def _told_apart(s: Session) -> bool:
     return "memory" in s.done or bool(s.only and s.answers.get("notes"))
 
 
-def _ask_fresh(folder: str, name: str, personality: str):
+UNTOUCHED = "untouched"
+
+
+def _ask_fresh(s: Session, folder: str, name: str, personality: str):
     """If the CLAUDE.md in that notes folder says something else, whether to
-    write a fresh one. None when there's nothing to ask."""
+    write a fresh one. None when there's nothing to ask. One that's still
+    word for word what setup wrote has nothing of theirs in it, so it isn't asked."""
     boot = Path(folder) / "CLAUDE.md"
-    if not boot.exists() or boot.read_text(encoding="utf-8") == boot_file.words(name, personality):
+    there = boot.read_text(encoding="utf-8") if boot.exists() else None
+    if there is None or there == boot_file.words(name, personality):
         return None
+    if there == boot_file.words(household.assistant_name(), _style(s.answers)[1]):
+        return UNTOUCHED
     return (yield yes_no("memory.fresh", "Write a fresh one with this name and personality? The old one is kept as "
                          f"{_kept_as(boot).name}.", False,
                          about=("The notes folder already has a CLAUDE.md (the file that says who the assistant is).",)))
@@ -431,18 +438,18 @@ def _kept_as(boot: Path) -> Path:
     return old
 
 
-def _write_the_notes(s: Session, fresh: bool | None) -> list[str]:
+def _write_the_notes(s: Session, fresh: bool | str | None) -> list[str]:
     """That file and the checks beside it. `fresh`: what _ask_fresh was told."""
     boot = Path(config.CFG["agent_dir"]) / "CLAUDE.md"
     if fresh:
-        private_logs.write(_kept_as(boot), boot.read_text(encoding="utf-8"))
-        boot.unlink()
+        if fresh != UNTOUCHED:
+            private_logs.write(_kept_as(boot), boot.read_text(encoding="utf-8"))
     elif fresh is False:
         s.say("Your CLAUDE.md is left as it is. If you just picked a new name or personality, it isn't in that file.")
-    return boot_file.install(_style(s.answers)[1])
+    return boot_file.install(_style(s.answers)[1], again=bool(fresh))
 
 
-def _tell_the_notes(s: Session, fresh: bool | None) -> None:
+def _tell_the_notes(s: Session, fresh: bool | str | None) -> None:
     """A new name or personality picked by itself: the memory step, which would
     have written it down, isn't coming."""
     if _write_the_notes(s, fresh):
@@ -475,7 +482,7 @@ def _memory(s: Session, part: str) -> Asking:
     theirs = False                            # whether there was something in it before
     with contextlib.suppress(OSError):
         theirs = any(f.name != ".DS_Store" for f in folder.iterdir())
-    fresh = yield from _ask_fresh(str(folder), household.assistant_name(), _style(s.answers)[1])
+    fresh = yield from _ask_fresh(s, str(folder), household.assistant_name(), _style(s.answers)[1])
     bring = obsidian.app() is None and (yield yes_no("memory.obsidian", "Put it on this Mac now?", True, about=(
         "Obsidian isn't here yet, and it's how you see what your assistant remembers. Setup can bring it from its makers "
         "(about 230 MB, from their releases on GitHub), check that it's really theirs and put it in Applications.",
@@ -677,8 +684,8 @@ def _mail_and_calendar(s: Session, part: str) -> Asking:
         return False
     opened = [what for what in connections.NAMES if household.mac_level(what) != household.OFF]
     if not opened:
-        s.say("You kept your mail and calendar closed at the Mac, the only place this version is talked to, so "
-              "there's nothing to connect. If you open them later, setup asks this again.")
+        s.say("You kept your mail and calendar closed at the Mac, so there's nothing to connect. If you open them later, "
+              "setup asks this again.")
         return True
     s.say(f"You opened your {' and '.join(opened)} at the Mac. That comes through your own Claude account: you connect "
           "it once at claude.ai, and the assistant never sees a Google password.")
@@ -999,7 +1006,7 @@ def take_hold(say, finished: list[str], before: dict) -> bool:
         if install_steps.bring_in():
             return True
         say("It couldn't be started again at a quiet moment, so that takes hold the next time it starts. "
-            "python -m assistant.main agents install starts it again now.")
+            ".venv/bin/python -m assistant.main agents install starts it again now.")
         return False
     if renamed:
         install_steps.open_orb(new=True)

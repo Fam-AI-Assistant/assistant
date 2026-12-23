@@ -939,7 +939,7 @@ class InSetup(Lived, tsh.Setup):
         self.assertEqual({k: v for k, v in hr.read().speaker.items() if k != "heard"}, {k: v for k, v in ONE.items() if k != "heard"})
         self.assertTrue(hr.read().speaker["heard"])
         self.assertEqual([w["message"] for _, w in self.home.worked()], [home_speaker.TRY])
-        self.assertIn("The speaker in the house: heard on", " ".join(closing_check._house()[0]))
+        self.assertRegex(" ".join(closing_check._house()[0]), r"The speaker in the house: heard on [A-Z][a-z]+ \d")
         self.home.heard.clear()
         self.go({}, "speaker")                                             # Return through it changes nothing and says nothing
         self.assertEqual(self.home.worked(), [])

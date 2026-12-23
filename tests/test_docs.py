@@ -3,6 +3,7 @@
 """What's written down for the owner and their Claude Code is still true of the
 program: every file, command, setup name and part it points to is there, the
 versions it names are the ones that are brought, and each thing is in one place."""
+import ast
 import inspect
 import re
 import tomllib
@@ -41,7 +42,22 @@ def part(text: str, heading: str) -> str:
     return found.group(1)
 
 
+def said(file: Path) -> list[str]:
+    """The words a module can say: every string in it that isn't one of its own notes, put together where they join."""
+    tree = ast.parse(file.read_text(encoding="utf-8"))
+    notes = {id(n.body[0].value) for n in ast.walk(tree)
+             if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.body and isinstance(n.body[0], ast.Expr)}
+    return [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in notes]
+
+
 class WhatItPointsTo(unittest.TestCase):
+    def test_a_command_it_says_to_type_works_on_a_mac_with_no_python(self):
+        for file in sorted((REPO / "assistant").glob("*.py")):
+            for words in said(file):
+                self.assertFalse(re.search(r"(?<![/\w])python3? -m ", words), f"{file.name}: {words[:200]}")
+        for name, text in PAGES.items():
+            self.assertFalse(re.search(r"(?<![/\w])python -m assistant", text), name)
+
     def test_every_link_leads_somewhere(self):
         for name, text in PAGES.items():
             for to in re.findall(r"\]\((?!https?://)([^)\s]+)\)", text):

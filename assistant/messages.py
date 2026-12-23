@@ -96,7 +96,7 @@ def _one_line(text, most: int) -> str:
 
 def record(line: str | None, title: str, body: str, *, packet: dict | None = None, tag: str = "",
            security: bool = False, bound: str | None = None, now: float | None = None, alert: str = "",
-           only_at_the_mac: bool = False, reminder: str = "", house_alarm: bool = False) -> str | None:
+           only_at_the_mac: bool = False, reminder: str = "", house_alarm: bool = False, whole: str = "") -> str | None:
     """Saves one message to this line and gives back its id, or None if it
     couldn't be saved. Never raises: a message that can't be kept is no reason
     for whatever sent it to fail. `bound` (household.binding, taken earlier)
@@ -104,10 +104,14 @@ def record(line: str | None, title: str, body: str, *, packet: dict | None = Non
     `alert` is the mark an alert's copies share, `only_at_the_mac` means a
     phone can't clear it, and `reminder` says which reminder it is, the way a
     phone knows it (reminders.key). `house_alarm`: smoke, water and the like,
-    which gets through whatever else is shut (phone_feed.py)."""
+    which gets through whatever else is shut (phone_feed.py). `whole` is what an
+    alert says in full when `body` doesn't and it goes nowhere else: only the
+    owner's own list at the keyboard reads it (waiting_for_owner)."""
     try:
         entry = {"id": secrets.token_hex(6), "at": 0.0, "title": _one_line(title, TITLE_MAX) or "Message",
                  "body": str(body or "").strip()[:BODY_MAX], "read": False}
+        if security and whole:
+            entry["whole"] = str(whole).strip()[:BODY_MAX]
         entry.update({k: v for k, v in (("security", bool(security)), ("alert", str(alert)), ("reminder", str(reminder)),
                                         ("only_at_the_mac", bool(only_at_the_mac)), ("house_alarm", bool(house_alarm))) if v})
         if packet is not None:
@@ -138,12 +142,13 @@ def record(line: str | None, title: str, body: str, *, packet: dict | None = Non
 
 
 def _shown(m: dict) -> dict:
-    """A message as a screen may have it: never its story."""
-    return {k: v for k, v in m.items() if k != "packet"}
+    """A message as a screen may have it: never its story, or what's for the owner alone."""
+    return {k: v for k, v in m.items() if k not in ("packet", "whole")}
 
 
-def all_of(line: str | None, bound: str | None = None, strict: bool = False) -> list[dict]:
-    """Newest first, without their stories. A list that can't be read gives
+def all_of(line: str | None, bound: str | None = None, strict: bool = False, *, whole: bool = False) -> list[dict]:
+    """Newest first, without their stories. `whole` is only for the owner's list
+    at the keyboard: an alert there says all of it. A list that can't be read gives
     none, unless `strict`: then json_state.Unreadable, for a caller that would
     otherwise say there's nothing."""
     try:
@@ -154,7 +159,8 @@ def all_of(line: str | None, bound: str | None = None, strict: bool = False) -> 
             raise
         return []
     now = time.time()
-    return [_shown(m) for m in reversed(items) if now - float(m.get("at") or 0) <= KEPT_DAYS * 86400]
+    return [{**_shown(m), **({"body": m["whole"]} if whole and m.get("whole") else {})} for m in reversed(items)
+            if now - float(m.get("at") or 0) <= KEPT_DAYS * 86400]
 
 
 def get(line: str | None, ref: str, bound: str | None = None) -> dict | None:
@@ -171,7 +177,7 @@ def get(line: str | None, ref: str, bound: str | None = None) -> dict | None:
         return None
     hits = [m for m in items if m.get("id") == ref or m.get("id", "").startswith(ref)
             or ref in (m.get("replaces") or ())]
-    return dict(hits[0]) if len(hits) == 1 else None
+    return {k: v for k, v in hits[0].items() if k != "whole"} if len(hits) == 1 else None
 
 
 def set_read(line: str | None, ids: list[str] | None, read: bool = True, bound: str | None = None) -> list[str]:
@@ -207,13 +213,13 @@ def is_read(line: str | None, message_id: str, bound: str | None = None) -> bool
     return None if hit is None else bool(hit.get("read"))
 
 
-def waiting_for_owner(line: str = household.MAC) -> list[dict]:
+def waiting_for_owner(line: str = household.MAC, *, whole: bool = False) -> list[dict]:
     """Security alerts on this line the owner hasn't cleared yet, oldest first.
     Closing one on the screen doesn't take it off, and no conversation clears
     one, since anybody could be talking. The owner clears them at the Mac's
     keyboard, in a Terminal window (python -m assistant.mac_use alerts), or by
     a tap on their own phone. Like every message, one goes after 30 days."""
-    return [m for m in reversed(all_of(line)) if m.get("security") and not m.get("cleared")]
+    return [m for m in reversed(all_of(line, whole=whole)) if m.get("security") and not m.get("cleared")]
 
 
 def _clear(line: str, fits, bound: str | None = None, *, strict: bool = False, only_read: bool = False) -> list[dict]:
@@ -228,6 +234,7 @@ def _clear(line: str, fits, bound: str | None = None, *, strict: bool = False, o
                 m["read"] = True
                 if m.get("security") and not m.get("cleared") and not only_read:
                     m["cleared"] = time.strftime("%Y-%m-%d %H:%M")
+                    m.pop("whole", None)
             if hit:
                 json_state.save_list(f, items)
             return [_shown(m) for m in hit]

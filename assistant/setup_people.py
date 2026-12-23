@@ -504,7 +504,7 @@ def _tell(who: str, more: list[str]) -> None:
     after = "If that wasn't you, look at it there: "
     if who == household.MAC:
         _security("Your Mac settings changed", f"At the Mac's keyboard, this was opened further at the Mac: {', '.join(more)}. {after}"
-                  "python -m assistant.mac_use.", None)
+                  ".venv/bin/python -m assistant.mac_use.", None)
         return
     after += "./setup.sh open each person."
     _security("What somebody may have changed", f"At the Mac's keyboard, this was opened further or changed for "
@@ -750,7 +750,7 @@ def damaged() -> str:
         devices.every()
         return ""
     except devices.Damaged as e:
-        why = f"{e}. That's first: python -m assistant.phone_pair start-over. Nothing changed."
+        why = f"{e}. That's first: .venv/bin/python -m assistant.phone_pair start-over. Nothing changed."
         return why[:1].upper() + why[1:]
 
 

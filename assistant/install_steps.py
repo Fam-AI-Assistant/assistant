@@ -635,7 +635,7 @@ def problems() -> list[str]:
     if models.missing():
         out.append("its listening or voice files aren't all here. ./start.sh brings them")
     if orb_build.ORB_APP.exists() and orb_build.behind():
-        out.append("the orb was built before its pages or the assistant's name changed. python -m "
+        out.append("the orb was built before its pages or the assistant's name changed. .venv/bin/python -m "
                    "assistant.install_steps rename builds it again (macOS asks for the login password twice)")
     return out
 

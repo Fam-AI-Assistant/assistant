@@ -41,6 +41,11 @@ status() {
     fi
     return 1
   fi
+  if [ -e release.json ] && ! odd="$(.venv/bin/python -m assistant.release_update check 2>&1)"; then
+    # First, since what's missing can be what the rest of this needs. Only the last line: this may need it too.
+    printf '%s\n' "$odd" | tail -n 1
+    echo "If that's your own doing, it's fine. If not, TROUBLESHOOTING.md says how to put them back."
+  fi
   if ! .venv/bin/python -m assistant.orb_build check; then
     if [ -s .tools/orb-said ]; then
       echo "The last time it was tried: $(tail -n 1 .tools/orb-said)"

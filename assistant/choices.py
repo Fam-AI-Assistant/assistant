@@ -100,7 +100,8 @@ CHOICES = (
            "Nothing: it's a switch.", ON,
            "Off: the same as above, in the same conversation: what it just read could steer what it does next. An "
            "address that came in an email still never opens, and a button that counts on a web page still needs "
-           "words asking for it. With \"Ask before acting\" off too, it could work the light in Home Assistant, if there is one."),
+           "words asking for it. With \"Ask before acting\" off too, it could turn on a light or change the thermostat "
+           "in Home Assistant, never a lock, a door, a camera or the alarm."),
     Choice("show_usage", "Plan usage at the Mac",
            "How full your Claude plan's five-hour window and week are: on the Mac's screen, and said out loud when "
            "somebody asks for a usage report. Only how full, never what was asked or who asked it.",
@@ -206,7 +207,7 @@ def save(answers: dict[str, str]) -> None:
 def describe() -> list[str]:
     stored, why = _stored()
     out = [f"The choices file can't be used ({why}), so the choices kept in it are our recommendation until it's "
-           "mended: run python -m assistant.choices to answer again."] if why else []
+           "mended: run .venv/bin/python -m assistant.choices to answer again."] if why else []
     for c in CHOICES:
         how = stored.get(c.key)
         out.append(f"{c.name}: {how or c.recommended}" + ("" if how else " (our recommendation; not answered yet)"))
@@ -252,7 +253,7 @@ def _tell(before: dict[str, str]) -> None:
         from assistant import alerts
         alerts.owner("Your assistant's settings changed",
                      "At the Mac's keyboard, these were changed from our recommendation: " + "; ".join(loosened)
-                     + ". If that wasn't you, run python -m assistant.choices there.", security=True)
+                     + ". If that wasn't you, run .venv/bin/python -m assistant.choices there.", security=True)
 
 
 def main(argv: list[str]) -> int:
@@ -262,7 +263,7 @@ def main(argv: list[str]) -> int:
             print(line)
         return 0
     if cmd != "ask":
-        print("usage: python -m assistant.choices [ask | show]")
+        print("usage: .venv/bin/python -m assistant.choices [ask | show]")
         return 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
             os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):

@@ -16,7 +16,7 @@ from tests.test_brain import Claude, Conversation
 from tests.test_walls import EVENT, HOUSE, MAIL_READ, MAIL_SEND, OWNER, Case
 
 from assistant import (
-    brain, deferred, flight_recorder, hooks, household as hh, lockdown, mac_use, messages, private_logs, spend_gate,
+    alerts, brain, deferred, flight_recorder, hooks, household as hh, lockdown, mac_use, messages, private_logs, spend_gate,
     system_check, transcript)
 
 PEOPLE = sorted(HOUSE["people"])
@@ -406,6 +406,21 @@ class ClearingAlertsAtTheKeyboard(OnlyTheOwnerAtTheKeyboard):
         self.assertIn("Cleared 1.", said)
         self.assertEqual(messages.waiting_for_owner(), [])
         self.assertTrue(messages.get(hh.MAC, first)["cleared"])
+
+    def test_with_no_phone_or_email_the_owners_list_says_all_of_it(self):
+        whole, screen = "Front door was unlocked from the Mac at 1:17 PM.", "Something in the house was used."
+        with mock.patch.object(alerts, "notify", return_value=True) as shown:
+            alerts.owner("Your house", whole, security=True, on_screen=screen)
+        self.assertEqual(shown.call_args.args[1], screen)
+        entry = messages.all_of(hh.MAC)[0]
+        self.assertEqual(entry["body"], screen)                            # what a screen or a conversation reads
+        self.assertNotIn(whole, repr([entry, messages.get(hh.MAC, entry["id"]), messages.waiting_for_owner()]))
+        self.assertIn(whole, self.run_it(["alerts"], ["yes"])[1])
+        self.assertNotIn(whole, messages.path(hh.MAC).read_text())      # cleared, it isn't kept
+        with mock.patch.object(alerts, "notify", return_value=True), \
+                mock.patch.object(alerts, "owners_phone_lines", return_value=["wren-phone"]):
+            alerts.owner("Your house", whole, security=True, on_screen=screen)
+        self.assertNotIn(whole, self.run_it(["alerts"], [""])[1])          # their phone has it
 
     def test_only_at_the_keyboard(self):
         messages.record(hh.MAC, "Odd", "x", security=True)

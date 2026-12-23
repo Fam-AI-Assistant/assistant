@@ -53,7 +53,7 @@ import threading
 import time
 
 from assistant import canvas, household, install_steps, json_state, orb_build, permissions, private_logs, setup, \
-    setup_engine, setup_phone, setup_steps, signals, voice_samples
+    setup_engine, setup_home, setup_phone, setup_steps, signals, voice_samples
 from assistant.config import REPO
 from assistant.setup_steps import STEPS
 
@@ -330,10 +330,14 @@ class Window:
                 self._left_behind("That hasn't taken hold yet", self._said)
             if "start" in s.finished and CHECK not in s.done:         # which ended the orb this window belonged to
                 on = s.answers.get("start") == "on"
-                phone = PHONE not in s.done and setup_phone.app_here()       # with no app yet it asks nothing
+                has = s.answers.get("has")
+                left = [words for words, asks in (
+                    ("your phone", PHONE not in s.done and setup_phone.app_here()),       # with no app yet it asks nothing
+                    ("Home Assistant", setup_home.STEP not in s.done and isinstance(has, dict) and has.get("home assistant"))) if asks]
+                count = ("One thing is left: ", "Two things are left: ", "Three things are left: ")[len(left)]
                 self._left_behind(f"{household.assistant_name()} is set up", [
-                    ("It's running, and it starts when you log in. " if on else "") + (
-                        "Two things are left: your phone, and" if phone else "One thing is left:") + " a last check of what works" + (
+                    ("It's running, and it starts when you log in. " if on else "") + count + "".join(f"{x}, " for x in left)
+                    + ("and " if left else "") + "a last check of what works" + (
                         ", and whether it all comes back after a restart." if on else ".")], after="check")
             raise Closed
         return s

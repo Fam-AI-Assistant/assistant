@@ -544,7 +544,7 @@ async def keep_swept(stop: asyncio.Event, every_s: float = SWEEP_EVERY_S) -> Non
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1 or argv[0] not in ASKS:
-        print("usage: python -m assistant.orb_controls " + " | ".join(ASKS))
+        print("usage: .venv/bin/python -m assistant.orb_controls " + " | ".join(ASKS))
         return 2
     if argv[0] in ("mute", "unmute"):         # so it holds even with the assistant stopped
         keep_muted(argv[0] == "mute")

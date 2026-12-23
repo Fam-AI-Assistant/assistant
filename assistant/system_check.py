@@ -74,7 +74,7 @@ def orb(now: float | None = None) -> tuple[list[str], list[str]]:
         probs = []
         if _started_by_the_orb():
             probs = ["the orb was taken off this Mac, and the assistant starts through it, so it won't start at the "
-                     "next login. Running python -m assistant.main agents install puts that right"]
+                     "next login. Running .venv/bin/python -m assistant.main agents install puts that right"]
         return probs, [*fine, "The orb isn't built on this Mac, so alerts show as the Mac's own notifications."]
     if orb_controls.up(now):
         return [], ["The orb is up.", *fine]
@@ -145,18 +145,18 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
             probs.append(f"the key for {what} can't be used ({type(e).__name__})")
     if choices.problem():
         probs.append(f"the owner's choices file can't be used ({choices.problem()}), so every choice is our "
-                     "recommendation until the owner answers again (python -m assistant.choices, typed at the Mac)")
+                     "recommendation until the owner answers again (.venv/bin/python -m assistant.choices, typed at the Mac)")
     fine = [] if probs else ["The settings, the household file, Claude Code, the notes folder and the keys are all "
                              "in place."]
     if not house.problem:                     # a safe state either way, so it's said, never a problem
         fine.append("How this Mac is used: " + (
-            "answered by the owner (python -m assistant.mac_use show says what's open)." if household.mac_answered()
+            "answered by the owner (.venv/bin/python -m assistant.mac_use show says what's open)." if household.mac_answered()
             else "not answered yet, so nothing private to the owner is open at the Mac (the owner answers with "
-                 "python -m assistant.mac_use, typed at the Mac)."))
+                 ".venv/bin/python -m assistant.mac_use, typed at the Mac)."))
         from assistant import setup_people    # here, so that nothing else has the owner's questions through this file
         fine.append("What can be looked up at the Mac: " + (
             "answered by the owner, and shown with the rest." if setup_people.answered(household.MAC) else
-            "not answered yet, so it's filtered, with no daily number, and logged for 90 days (python -m assistant.mac_use)."))
+            "not answered yet, so it's filtered, with no daily number, and logged for 90 days (.venv/bin/python -m assistant.mac_use)."))
         others = [p for p in house.people.values() if p.tier != household.OWNER]
         if left := sum(not setup_people.answered(p.id) for p in others):
             fine.append(f"What the others here may have: not answered yet for {left} of {len(others)}, so nothing private is open to them "
@@ -200,12 +200,12 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
         return [], ["The assistant's own folder hasn't been made yet."]
     if not private_logs.is_private(home):
         return ["the assistant's own folder can be opened by other accounts on this Mac. Running "
-                "python -m assistant.system_check tighten closes it"], []
+                ".venv/bin/python -m assistant.system_check tighten closes it"], []
     window = home / "orb" / "window"          # in folders in here the orb's browser keeps its things, with modes of its own
     opened = [p for p in private_logs.open_entries(home) if window not in p.parent.parents]
     if opened:
         return [f"{len(opened)} thing{'s' if len(opened) != 1 else ''} inside the assistant's own folder can be "
-                "opened by other accounts on this Mac. Running python -m assistant.system_check tighten closes "
+                "opened by other accounts on this Mac. Running .venv/bin/python -m assistant.system_check tighten closes "
                 "them"], []
     return [], ["Only this Mac account can open the assistant's own folder."]
 
@@ -221,7 +221,7 @@ def walls(now: float | None = None) -> tuple[list[str], list[str]]:
         hours = int(max(0.0, (time.time() if now is None else now) - got["at"]) // 3600)
         return [], ["Every line has only what the owner gave it, checked " + (f"{hours} hour{'s' if hours != 1 else ''} ago."
                                                                              if hours else "within the hour.")]
-    return [WALLS_SHUT + ". Running python -m assistant.line_walls_check at the Mac says what it found"], []
+    return [WALLS_SHUT + ". Running .venv/bin/python -m assistant.line_walls_check at the Mac says what it found"], []
 
 
 CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk,
@@ -330,7 +330,7 @@ def main(argv: list[str]) -> int:
         return 0
     item = argv[0] if argv else "everything"
     if len(argv) > 1 or item not in ITEMS:
-        print("usage: python -m assistant.system_check [" + " | ".join(ITEMS) + "] | tighten | test-alert")
+        print("usage: .venv/bin/python -m assistant.system_check [" + " | ".join(ITEMS) + "] | tighten | test-alert")
         return 2
     try:
         probs, fine = everything() if item == "everything" else CHECKS[item]()

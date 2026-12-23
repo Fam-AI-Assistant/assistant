@@ -137,7 +137,7 @@ def questions(say, opened: list[str]):
 
 def main(argv: list[str]) -> int:
     if argv:
-        print("usage: python -m assistant.connections")
+        print("usage: .venv/bin/python -m assistant.connections")
         return 2
     print("Checking your Claude account's connectors (a few seconds; nothing is read from them)...")
     got = check()

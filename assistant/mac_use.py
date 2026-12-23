@@ -145,7 +145,7 @@ def describe(house: household.Household | None = None) -> list[str]:
     looks_up = [w for w in (setup_people.mac_words(),) if w]
     if not household.mac_answered():
         return ["Not answered yet, so nothing private to you is open at the Mac. "
-                "Run python -m assistant.mac_use to answer.", *looks_up]
+                "Run .venv/bin/python -m assistant.mac_use to answer.", *looks_up]
     out = ["You said only you use this Mac." if house.mac_use.get("only_owner") is True
            else "You said others use this Mac, so anyone in the room could ask for what's open here."]
     for what in household.AT_THE_MAC:
@@ -184,7 +184,7 @@ def _tell(before: dict[str, str], after: dict[str, str]) -> None:
     if opened:
         alerts.owner("Your Mac settings changed",
                      "At the Mac's keyboard, your " + " and ".join(opened) + " were opened further at the Mac. If "
-                     "that wasn't you, run python -m assistant.mac_use close there.", security=True)
+                     "that wasn't you, run .venv/bin/python -m assistant.mac_use close there.", security=True)
 
 
 def how_far(what: str, level: str) -> str:
@@ -318,7 +318,7 @@ def alerts_at_the_keyboard() -> int:
     to clear them all, on the owner's phone too. With no phone this is the
     only place they're cleared; a phone can clear all but the ones about the
     phones themselves (messages.seen_by_owner)."""
-    waiting = messages.waiting_for_owner()
+    waiting = messages.waiting_for_owner(whole=True)
     if not waiting:
         _say("No security alerts waiting for you.")
         return 0
@@ -331,8 +331,8 @@ def alerts_at_the_keyboard() -> int:
             if line.strip():
                 _say("    " + line.strip())
     _say("")
-    _say("If any of these wasn't you, look into it before clearing: python -m assistant.mac_use show says what's")
-    _say("open now, and python -m assistant.mac_use close closes it all.")
+    _say("If any of these wasn't you, look into it before clearing: .venv/bin/python -m assistant.mac_use show says what's")
+    _say("open now, and .venv/bin/python -m assistant.mac_use close closes it all.")
     clear = setup_engine.yes_no("alerts.clear", "Clear these now that you've seen them? (yes or NO)", False)
     while True:
         try:
@@ -355,7 +355,7 @@ def main(argv: list[str]) -> int:
             print(line)
         return 0
     if cmd not in ("ask", "close", "alerts"):
-        print("usage: python -m assistant.mac_use [ask | show | close | alerts]")
+        print("usage: .venv/bin/python -m assistant.mac_use [ask | show | close | alerts]")
         return 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
             os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):

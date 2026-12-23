@@ -318,8 +318,9 @@ phone here, `.venv/bin/python -m assistant.phone_pair list` says whose each one 
 
 ## 9. Changing your mind
 
-Type these in Terminal, in the `assistant-app` folder. Anywhere the assistant or
-setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
+Type these in Terminal, in the `assistant-app` folder (`cd ~/assistant-app` gets
+you there). So is anything the assistant or setup tells you to run that starts
+with `.venv/bin/python`.
 
 | To do this | Type |
 |---|---|
@@ -409,8 +410,9 @@ one by accident:
    Return keeps each answer from before, but for one: at the memory step, type
    `~/Assistant`, where you just put the notes. If you had them somewhere else, Return
    would start an empty folder there. Paste your keys again, and type the
-   backup password again at the backups step. The GitHub backup goes on in the
-   same repository, from what's there.
+   backup password again at the backups step. If you had Home Assistant, sign in
+   again at its step: your answers about who may do what came back with the rest.
+   The GitHub backup goes on in the same repository, from what's there.
 
 **Moving to a new Mac** is the same thing, with a step before and a step after.
 

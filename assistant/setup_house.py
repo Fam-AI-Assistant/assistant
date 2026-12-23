@@ -151,7 +151,8 @@ def _range(lid: str, moment: str, mine: dict) -> Asking:
     got = yield Question(
         f"house.{lid}.range.{moment}", "How low and how high may it be set?" if usual else f"How low and how high {_WHEN[moment]}?",
         keep=now, keep_says="" if usual or moment in limits else "keeps it the same as usual", about=(
-            Now(f"{_is(lid)}."), "Outside of that it says no, and says these two."
+            Now(f"{_is(lid)}." + ("" if usual or hr.USUAL not in limits else f" Usually {_range_words(limits[hr.USUAL])} {_unit()}.")),
+            "Below the first or above the second it says no, and says both."
             + (f" We suggest {_range_words(ours)} {_unit()}." if ours else "")),
         fits=lambda typed: "same" if not usual and typed.lower().strip(" .") in ("same", "same as usual") else (
             typed if _two(typed) else None),

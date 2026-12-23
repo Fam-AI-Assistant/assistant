@@ -633,7 +633,7 @@ def _first_one(s: Session, kind: str, where: dict, password: str = "") -> str:
           f"It's sent ({size}). It was downloaded again and compared, and it's all there.")
     if got.get("held"):
         s.say(f"{len(got['held'])} of your files seem to have a password or key in, so they stayed home. "
-              "python -m assistant.backups says which.")
+              ".venv/bin/python -m assistant.backups says which.")
     return ""
 
 
@@ -855,8 +855,7 @@ def last_check(s: Session, part: str) -> Asking:
         about = [Now("Seen to work: " + " ".join(tested))] if tested else []
         if not_yet:
             about.append(Now("Not tested here: " + "; ".join(not_yet) + "."))
-        if wrong:
-            about.append(Now("Needs doing: " + "; ".join(w.rstrip(".") for w in wrong) + "."))
+        about += [Now(f"Needs doing: {w.rstrip('.')}.") for w in wrong]           # each on its own: some are long
         done = closing_check.armed() or bool(closing_check.came_back()) or not starts
         if starts and install_steps.waking():
             about.append(Now("The wake name is still being made. A restart stops that, and what it learned so far is lost, so wait with "
@@ -876,7 +875,7 @@ def last_check(s: Session, part: str) -> Asking:
             return got == "done"
         if not closing_check.arm():
             s.say("This Mac doesn't say when it was last started, so a restart can't be watched here. Restart it, then look at "
-                  "the self-check: python -m assistant.system_check")
+                  "the self-check: .venv/bin/python -m assistant.system_check")
             return False
         s.say("Now save what you have open, choose Restart in the Apple menu, and log in as usual. Within a few minutes a card "
               "beside the orb says whether everything came back. If no card comes, that's an answer too: ./setup.sh open last "

@@ -13,16 +13,18 @@ compare with. Last brought up to date 2026-12-23, for version 0.1.0.
 | What | Tried | Not tried |
 |---|---|---|
 | macOS 27.0, on a Mac with Apple's developer tools | Every automatic test | Installing it from the start |
-| macOS 26.6.2, a brand new virtual Mac with nothing on it | See "The full drill", below | A microphone and a voice out loud: that Mac had no microphone, and its sound was off |
+| macOS 26.6.2, a brand new virtual Mac with nothing on it | See "The two drills", below | A microphone and a voice out loud: that Mac had no microphone, and its sound was off |
 | macOS 15 | Nothing. It's the oldest one that every package has a build for | All of it |
 | Less than 16 GB of memory | Nothing | All of it |
 
-## The full drill
+## The two drills
 
-On 2026-12-23 the Claude Code that helped make this went through all of it on that
+On 2026-12-23 the Claude Code that helped make this went through all of it twice on that
 virtual Mac, from a release, by `README.md` and the guide. Claude's sign-in and answers
 came from a stand-in, since nobody's account was put on it. So did GitHub. What was seen
-to work there, after what it found was mended:
+to work there, after what it found was mended.
+
+The first time, without a house:
 
 - **Installing,** from the download to the orb, twice. It stopped where it should with
   no Claude sign-in, and with too little room on the disk.
@@ -41,6 +43,25 @@ to work there, after what it found was mended:
 - **Taking it off** by the guide, a restart, and nothing of it running.
 - **Getting it back** by the guide, from that drive, on the emptied Mac: the notes, the
   people, the settings and the start with the Mac.
+
+The second time, with two adults and a made-up Home Assistant, which answered as a real one
+does and kept a list of what it was told to do:
+
+- **Installing and setup** again, with the power cut in each.
+- **The Home Assistant step,** all of it: finding it, signing in, the warning about an
+  administrator's account, trying a light, who may do what, a thermostat's limits, the
+  alarms, the speaker, and what's told while the owner is out.
+- **Working the house by typing:** lights, a lock, the garage door and the thermostat. What
+  was answered no was refused, and so were a camera and the alarm. An unlock it wasn't sure
+  of waited for a yes.
+- **Alerts:** smoke, water, the house's alarm, a sensor that stopped answering, and something
+  opened while the owner was out. The loud ones were also sent to the kitchen speaker.
+- **Home Assistant going away** and coming back, also right after the Mac started.
+- **Changing one answer,** and giving the assistant another name.
+- **A deleted and a changed program file:** `./start.sh status` names them, and an update
+  waits until they're put back.
+- **Updating, a backup, taking it off, and getting it back** by the guide. After signing in
+  to Home Assistant again, the answers about the house were the ones from before.
 
 ## What the install brings
 
@@ -73,7 +94,7 @@ These update themselves, or you do.
 | Claude Code | 2.1.357 opened a conversation with every option the assistant uses, not signed in. The tests and the drill use a stand-in for its answers | A signed-in conversation with it from this copy, and older ones |
 | Xcode | 27.3. The app's tools ask for 16 or later | Anything older |
 | The iPhone app | Apple's simulators of an iPhone and an iPad, on iOS 27.0 | A real iPhone or iPad, signing it with an Apple account, and any older iOS. It's made for 16.4 and later |
-| Home Assistant | A made-up one | A real one |
+| Home Assistant | A made-up one, in the tests and in the second drill | A real one |
 | Tailscale | A stand-in | A real phone coming in over it |
 
 ## Never tried for real
@@ -89,5 +110,6 @@ real thing, so watch the first time:
 - A real alert email, a real ElevenLabs voice, and web search and pictures with real keys.
 - Mail and calendar, connected to a real account.
 - A backup to a real drive, or to a real GitHub account, and getting one back from GitHub.
-- A phone, a house, or hands-free with a real voice in a real room.
+- A phone, a real house, or hands-free with a real voice in a real room. The second person in
+  the drill had no phone, so `docs/household.md` was tried only as far as the Mac goes.
 - Making a floor plan by the steps in `docs/floor-plan.md`.

@@ -320,6 +320,11 @@ class TypedSessions(Case):
         boot_file.install()
         got = json.loads(settings.read_text())
         self.assertEqual((self.notes / "CLAUDE.md").read_text(), "mine now")
+        with mock.patch.object(boot_file.private_logs, "write", side_effect=OSError(28, "full")), self.assertRaises(OSError):
+            boot_file.install(again=True)
+        self.assertEqual((self.notes / "CLAUDE.md").read_text(), "mine now")          # it couldn't be written, so the old one stays
+        self.assertEqual(boot_file.install(again=True), ["wrote CLAUDE.md"])
+        self.assertIn("# Juniper", (self.notes / "CLAUDE.md").read_text())
         self.assertEqual(got["model"], "x")
         self.assertEqual(len(got["hooks"]["PreToolUse"]), 2)
         got["hooks"]["PreToolUse"][1]["hooks"].append({"type": "command", "command": "theirs"})

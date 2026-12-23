@@ -609,8 +609,12 @@ class WhatTheAssistantSees(PhoneCase):
         self.patch(sw.setup_steps, "at_start", dict)
         self.patch(sw.setup_steps, "take_hold", lambda *_: True)
         self.patch(w, "_left_behind", lambda title, words=(), **k: said.append(" ".join(words)))
-        for done, words in ((["phone"], "One thing is left: a last check"), ([], "Two things are left: your phone, and a last check")):
-            s = mock.MagicMock(question=True, finished=["start"], done=done, answers={"start": "on"})
+        here = {"home assistant": True}
+        for done, has, words in ((["phone"], {}, "One thing is left: a last check"), ([], {}, "Two things are left: your phone, and a last check"),
+                                 (["phone"], here, "Two things are left: Home Assistant, and a last check"),
+                                 ([], here, "Three things are left: your phone, Home Assistant, and a last check"),
+                                 (["phone", "Home Assistant"], here, "One thing is left: a last check"), ([], None, "Two things are left: your phone")):
+            s = mock.MagicMock(question=True, finished=["start"], done=done, answers={"start": "on", "has": has})
             s.__enter__.return_value = s
             self.patch(w, "_ask", mock.Mock(side_effect=sw.Closed))
             with mock.patch.object(sw.setup_engine, "Session", return_value=s), self.assertRaises(sw.Closed):

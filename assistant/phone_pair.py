@@ -232,7 +232,7 @@ def _walls() -> str:
     got = line_walls_check.check()
     return "" if got and got["ok"] else (
         "the check on who can reach what found a problem, so nobody else's phone can be added until it's mended. To see what, "
-        "type python -m assistant.line_walls_check")
+        "type .venv/bin/python -m assistant.line_walls_check")
 
 
 def why_not(who: str = "") -> str:
@@ -246,7 +246,7 @@ def why_not(who: str = "") -> str:
     if why:
         return why
     if person.tier != household.OWNER and not person.answers.given_as:
-        return f"you haven't said yet what {first(person)} may have. python -m assistant.phone_pair asks that first"
+        return f"you haven't said yet what {first(person)} may have. .venv/bin/python -m assistant.phone_pair asks that first"
     why = alerts.email_problem()
     if why:
         return f"alerts couldn't reach you away from the Mac: {why}"
@@ -372,7 +372,7 @@ class Window:
             with contextlib.suppress(OSError):    # it's in either way; only the phone doesn't hear it from here
                 json_state.write(_path(), {**kept, "state": IN})
         log("[phone] a phone was added at the Mac")
-        after = ("If that wasn't you, take it off: in setup's window, or by typing python -m assistant.phone_pair list at the Mac.")
+        after = ("If that wasn't you, take it off: in setup's window, or by typing .venv/bin/python -m assistant.phone_pair list at the Mac.")
         _tell("A phone was added", f"A phone was paired with the assistant{self._for()}, at the Mac. {after}", "phone-added",
               f"A phone was paired with the assistant, at the Mac. {after}")
         return "Added. The phone says so too in a moment."
@@ -525,7 +525,7 @@ def _what_changed(before: set[str] | None) -> str:
     """Read from the list, so it's never said that nothing was added when something was."""
     now = _ids()
     if now is None or before is None:
-        return "Type python -m assistant.phone_pair list to see which phones are in."
+        return "Type .venv/bin/python -m assistant.phone_pair list to see which phones are in."
     return ("The phone was added." if now - before else "The phone was taken off." if before - now else
             "Nothing was added or taken off.")
 
@@ -533,7 +533,7 @@ def _what_changed(before: set[str] | None) -> str:
 def main(argv: list[str]) -> int:
     cmd, *rest = argv or ["add"]
     if (cmd, len(rest)) not in (("add", 0), ("answers", 0), ("list", 0), ("off", 1), ("start-over", 0)):
-        print("usage: python -m assistant.phone_pair [answers | list | off NUMBER | start-over]")
+        print("usage: .venv/bin/python -m assistant.phone_pair [answers | list | off NUMBER | start-over]")
         return 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
             os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):
@@ -558,7 +558,7 @@ def main(argv: list[str]) -> int:
             return 0
         phones = devices.every()
         if not rest[0].isdecimal() or not 0 < int(rest[0]) <= len(phones):
-            print("There's no phone with that number. python -m assistant.phone_pair list shows them.")
+            print("There's no phone with that number. .venv/bin/python -m assistant.phone_pair list shows them.")
             return 1
         phone = phones[int(rest[0]) - 1]
         if input(f"Take {phone.name} off? Type yes: ").strip().lower() not in ("yes", "y"):

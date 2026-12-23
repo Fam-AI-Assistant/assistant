@@ -253,7 +253,7 @@ def main(argv: list[str]) -> int:
     if argv in ([], ["status"]):
         print("\n".join(status_lines()))
         return 0
-    print("usage: python -m assistant.signin_expiry [status | check]")
+    print("usage: .venv/bin/python -m assistant.signin_expiry [status | check]")
     return 2
 
 

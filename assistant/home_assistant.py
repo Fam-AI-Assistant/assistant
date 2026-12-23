@@ -1352,6 +1352,7 @@ class Keeper:
         if self.away and not away_since():    # somebody else got through to it meanwhile
             self.wait = self.again = 0.0
             self.away = False
+            log("[home] Home Assistant is answering again")
         if not _lists_due(now) or now < self.again or 0 <= now - self.read < CHANGED_EVERY_S:
             return
         was = away_since()

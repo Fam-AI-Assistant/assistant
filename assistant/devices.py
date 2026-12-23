@@ -161,7 +161,7 @@ def _read() -> dict[str, Phone]:
         return {pid: _one(pid, d) for pid, d in got["phones"].items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
         raise Damaged("the list of phones can't be used, so no phone gets in. To start it over, and then add each phone again, "
-                      "type python -m assistant.phone_pair start-over") from e
+                      "type .venv/bin/python -m assistant.phone_pair start-over") from e
 
 
 def _write(phones: dict[str, Phone]) -> None:

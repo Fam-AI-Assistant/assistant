@@ -1775,6 +1775,22 @@ class TheSetupWindow(Orb):
         self.assertEqual(self.answers(), [{"n": 3, "do": "answer", "words": "Robin"}])          # a second click waits
         self.assertTrue(self.do("return setupNow().root.classes.has('waiting');"))
 
+    def test_the_answer_kept_sits_where_go_on_was(self):
+        """The one it's safe to press without reading: a second press on Go on never says yes to something that's off."""
+        self.open()
+        for n, (keep, order) in enumerate((("no", ["Yes", "No"]), ("yes", ["No", "Yes"]), ("", ["No", "Yes"])), 3):
+            self.do(f"""asks({{n: {n}, view: "asking", step: "choices", later: "", wrong: "", question: {{ask: "Show them unchecked?",
+                        kind: "yes or no", about: [], title: "", card: [], picks: [], keep: "{keep}", keep_says: "", must: true}}}});""")
+            self.assertEqual(self.there()[-2:], order, keep)
+
+    def test_it_says_what_leaving_a_word_there_does(self):
+        self.open()
+        self.do("""asks({n: 2, view: "asking", step: "Home Assistant", later: "", wrong: "", question: {ask: "Its address:", kind: "text",
+                   about: [], title: "", card: [], picks: [], keep: "look", keep_says: "looks for it on your network", must: false}});""")
+        self.assertIn("Leaving it as it is looks for it on your network.", self.there())
+        self.do(f"asks({self.ASKING});")
+        self.assertNotIn("Leaving it", " ".join(self.there()))
+
     def test_a_double_click_answers_one_question(self):
         self.open()
         yes = """asks({n: %d, view: "asking", step: "start", later: "", wrong: "", question: {ask: "Sure?", kind: "yes or no", about: [],

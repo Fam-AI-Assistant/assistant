@@ -424,7 +424,7 @@ def main(argv: list[str]) -> int:
     if argv == ["check"]:
         poll(force=True)
     elif argv:
-        print("usage: python -m assistant.vendor_status [check]")
+        print("usage: .venv/bin/python -m assistant.vendor_status [check]")
         return 2
     print("\n".join(status_lines(titles=True)))
     return 0

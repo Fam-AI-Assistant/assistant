@@ -328,7 +328,7 @@ def main(argv: list[str]) -> int:
         print("\n".join(status_lines()))
         return 0
     if argv:
-        print("usage: python -m assistant.line_watchdog [status]")
+        print("usage: .venv/bin/python -m assistant.line_watchdog [status]")
         return 2
     try:
         print(check())

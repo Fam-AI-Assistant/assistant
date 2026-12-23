@@ -88,12 +88,14 @@ def _ours() -> dict:
             "PreToolUse": [{"matcher": "Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob", "hooks": [run]}]}
 
 
-def install(personality: str = WARM) -> list[str]:
-    """Puts in what's missing. Returns what it did, for setup's record. ValueError
-    if the settings file there is damaged: writing over it would lose the rest."""
+def install(personality: str = WARM, again: bool = False) -> list[str]:
+    """Puts in what's missing. `again`: a CLAUDE.md that's there is written over,
+    in one step, so there's always one. Returns what it did, for setup's record.
+    ValueError if the settings file there is damaged: writing over it would lose
+    the rest."""
     folder, did = private_logs.owner_only(Path(config.CFG["agent_dir"])), []
     boot, file = folder / "CLAUDE.md", folder / ".claude" / "settings.json"
-    if not boot.exists():
+    if again or not boot.exists():
         private_logs.write(boot, words(household.assistant_name(), personality))
         did.append("wrote CLAUDE.md")
     settings = json_state.strict(file.read_text(encoding="utf-8")) if file.exists() else {}

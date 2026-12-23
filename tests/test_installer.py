@@ -444,6 +444,7 @@ case "$*" in
   "-m assistant.install_steps set-up") [ -e "$WORLD/set-up" ] ;;
   "-m assistant.install_steps damaged") [ ! -e "$WORLD/damaged" ] || cat "$WORLD/damaged" ;;
   "-m assistant.line_quiet") [ ! -e "$WORLD/busy" ] ;;
+  "-m assistant.release_update check") [ ! -e "$WORLD/odd" ] || { cat "$WORLD/odd"; exit 1; } ;;
   "-m assistant.release_update") if [ -e "$WORLD/newer" ]; then cp "$WORLD/newer" release.json; fi ;;
   *ASKS_TWICE*) echo "ASKS TWICE" ;;
   *ORB_APP*) echo "$WORLD/orb" ;;
@@ -626,6 +627,21 @@ class Scripts(unittest.TestCase):
         self.assertNotIn("release_update", self.ran())
         self.now(gone=["slow"])
         self.until(0)
+
+    def test_a_file_of_the_program_thats_gone_is_named(self):
+        self.now("orb")
+        self.run_it("start.sh")
+        self.assertNotIn("Different from release", self.until(0))
+        (self.world / "odd").write_text("Traceback\nDifferent from release 0.1.0: assistant/made_up.py\n")
+        code, said = self.run_it("start.sh", "status")
+        self.assertEqual(code, 0)                                # it may be the owner's own doing
+        self.assertTrue(said.startswith("Different from release 0.1.0: assistant/made_up.py\n"), said)
+        self.assertIn("TROUBLESHOOTING.md", said)
+        self.now(gone=["orb"])                                   # and when that file is one the orb needs
+        self.assertIn("Different from release 0.1.0", self.run_it("start.sh", "status")[1])
+        self.now("orb")
+        (self.app / "release.json").unlink()                     # a copy from git has no list
+        self.assertNotIn("Different", self.run_it("start.sh", "status")[1])
 
     def test_it_goes_on_from_wherever_it_stopped(self):
         self.now("offline")

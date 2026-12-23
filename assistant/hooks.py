@@ -66,10 +66,10 @@ NOTE = ("That has what looks like {} in it. Those never go in a note or a comman
 PAID = ("That service costs money, so it's only used through the program, which asks the owner first. Ask to spend, "
         "and wait for the answer.")
 MAC_USE = ("How the Mac is used is the owner's own answer, given at the Mac: in setup's window (Control "
-           "and a click on the orb) or typed in Terminal (python -m assistant.mac_use). Say that; it isn't changed or run "
+           "and a click on the orb) or typed in Terminal (.venv/bin/python -m assistant.mac_use). Say that; it isn't changed or run "
            "from here.")
 CHOICES = ("How the assistant behaves is the owner's own choice, given at the Mac: in setup's window (Control and "
-           "a click on the orb) or typed in Terminal (python -m assistant.choices). Say that; it isn't changed or run "
+           "a click on the orb) or typed in Terminal (.venv/bin/python -m assistant.choices). Say that; it isn't changed or run "
            "from here.")
 SETUP = ("Setup is the owner's own, answered at the Mac: in its window (Control and a click on the orb) or typed in "
          "Terminal (./setup.sh in the program's folder). Say that; it isn't run from here.")
@@ -80,7 +80,7 @@ DRIVES = ("Nothing here clicks or types in another program's window: that's how 
 
 PHONES = ("The owner's phones are closed to you: which ones are paired, adding one, and taking one off. So is changing "
           "Tailscale, which carries them. The owner does that at the Mac, in setup's window or typed in a "
-          "Terminal window of their own (python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
+          "Terminal window of their own (.venv/bin/python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
 
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)

@@ -135,8 +135,10 @@ class TheFirstTime(Setup):
 
 class Moments(Setup):
     def test_as_suggested_choosing_and_the_same(self):
-        self.go({"house.who": "go through them", f"house.{OWNER}.odd": "no", f"house.{OWNER}.locked": "as you suggest", "house.mac.odd": "choose",
-                 "house.mac.unlock.odd": "no, and tell me", "house.mac.temperature.odd": "yes", "house.mac.range.odd": "65 to 70"})
+        seen = self.go({"house.who": "go through them", f"house.{OWNER}.odd": "no", f"house.{OWNER}.locked": "as you suggest", "house.mac.odd": "choose",
+                        "house.mac.unlock.odd": "no, and tell me", "house.mac.temperature.odd": "yes", "house.mac.range.odd": "65 to 70"})
+        about = " ".join(seen["house.mac.range.odd"][0].about)
+        self.assertIn("Usually 62 to 78 \u00b0F.", about)                    # what it's narrower than
         self.assertEqual(self.mine()["answers"]["unlock"], {hr.USUAL: hr.YES, hr.LOCKED: hr.NO})
         self.assertEqual(self.mine()["answers"]["everyday"], {hr.USUAL: hr.YES})
         self.assertEqual(self.mine()["limits"], {hr.USUAL: [62, 78], hr.LOCKED: [62, 78]})

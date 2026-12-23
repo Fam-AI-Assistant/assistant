@@ -671,7 +671,7 @@ def _tell(got: dict, now: float) -> str:
     after = (("Everybody else's line is shut until it's mended. " if others else "")
              + (f"On your own line and the Mac, this is shut: {shut}. " if shut else "")
              + "It's tried again every fifteen minutes.")
-    text = f"{start}. {after} What it found: {'; '.join(_found(got))}. To see it again, type python -m assistant.line_walls_check at the Mac."
+    text = f"{start}. {after} What it found: {'; '.join(_found(got))}. To see it again, type .venv/bin/python -m assistant.line_walls_check at the Mac."
     about_a_person = any(f["line"] not in ("", household.MAC) for f in got["faults"])
     if alerts.in_hand(alerts.owner(
             "Some lines are shut until something's mended", text, security=True, tag=TAG,

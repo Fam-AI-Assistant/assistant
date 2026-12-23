@@ -30,7 +30,7 @@ import subprocess
 import time
 
 from assistant import (
-    config, device_picture as picture, ha_events, home_assistant as ha, home_basics, home_speaker, house_rules as hr, household,
+    config, device_picture as picture, devices, ha_events, home_assistant as ha, home_basics, home_speaker, house_rules as hr, household,
     install_steps, setup_extras, setup_house, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
@@ -235,7 +235,8 @@ def _lines(s: Session, only: list[str] | None = None) -> Asking:
         else:
             mine = here.person and here.person.tier == household.OWNER
             ask = "And from your phone?" if mine else "And from this phone?"
-            about = ("At home or away. What may be done there is asked next.",) if mine else (Now(f"It's {household.speaker(lid)}'s."),)
+            whose = f"It's {household.speaker(lid)}'s" + ("." if devices.on(lid) else ", for when they have one here. You can answer now.")
+            about = ("At home or away. What may be done there is asked next.",) if mine else (Now(whose),)
         on = on | {lid} if (yield yes_no(f"home.line.{lid}", ask, lid in on, about=about)) else on - {lid}
         household.set_house_lines(on)
         s.kept += 1
@@ -362,7 +363,7 @@ _YOU = {
         "Your phone then shows what the assistant sends without a sound. This Mac's camera or microphone being in use can say it too. An alarm "
         "in the house always makes a sound.",)),
     picture.FOCUS: ("What says you're in a Focus?", ("binary_sensor", "sensor"), re.compile(r"focus|do.?not.?disturb|\bdnd\b", re.I), (
-        "The same: no sound while one is on. It only hears that one is on, never which.",)),
+        "Your phone then shows what the assistant sends without a sound, while one is on. It only hears that one is on, never which.",)),
     picture.EARS: ("What says where your phone's sound goes?", ("binary_sensor", "sensor"), re.compile(r"audio.?output|headphone|headset", re.I), (
         "With headphones on, a reminder that's only yours isn't said in the room.",))}
 

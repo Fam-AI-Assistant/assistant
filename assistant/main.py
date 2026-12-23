@@ -943,7 +943,7 @@ def main(argv: list[str]) -> int:
     held = one_at_a_time()
     if held is None:
         print("It's already running for this assistant folder. If macOS starts it, "
-              "python -m assistant.main agents remove stops that first.")
+              ".venv/bin/python -m assistant.main agents remove stops that first.")
         return 1
     stay_with_the_helper()
     permissions.clear()

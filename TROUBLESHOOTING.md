@@ -28,6 +28,7 @@ happened. `CLAUDE.md` here tells it how to go about it.
 | You closed the install's card | Right-click the orb; it's in the menu |
 | You clicked Always Allow when macOS asked for the password | In Keychain Access, delete the certificate "Assistant, made on this Mac" with its key. Then `./start.sh` |
 | It says a package is missing or damaged | `./start.sh` puts back only what's wrong |
+| A file of the program is gone or was changed by mistake, or it stops right away with "cannot import name" or "No module named 'assistant.…'" | `./start.sh status` names the files that aren't as your release had them. Open Claude Code in this folder and say, "Put those files back from the release `release.json` says this is". `./start.sh` doesn't: it only mends what it downloaded |
 | An update or setup says the orb wasn't signed | The one from before stays. Sit at the Mac, type `./start.sh` in Terminal, and answer both password boxes with Allow |
 | Setup's window doesn't open, or says it stopped | Press Try again, or type `./setup.sh`: it's the same questions |
 | Setup says it only runs in a Terminal window | It was started from Claude Code. Open Terminal yourself and type it there |

@@ -211,6 +211,14 @@ def _others() -> tuple[list[str], list[str]]:
                 "(setup, each person)"] if left else []
 
 
+def _day_words(day: str | None) -> str:
+    """"2026-01-05" as it's said beside the others: "January 5"."""
+    try:
+        return f"{datetime.strptime(day or '', '%Y-%m-%d'):%B %-d}"
+    except ValueError:
+        return day or ""
+
+
 def _house() -> tuple[list[str], list[str]]:
     """The house counts once something in it was worked and read back. Nothing is asked of Home Assistant here."""
     if home_assistant.state() == home_assistant.OFF:
@@ -224,7 +232,7 @@ def _house() -> tuple[list[str], list[str]]:
         [], ["the house, through Home Assistant: ask it to turn a light on"])
     rules = house_rules.read()
     if rules.speaker:
-        heard_on = rules.speaker.get("heard")
+        heard_on = _day_words(rules.speaker.get("heard"))
         (did if heard_on else didnt).append(f"The speaker in the house: heard on {heard_on}." if heard_on else
                                             "the speaker in the house (setup, a speaker in the house, tries it)")
     if rules.alarms and rules.alarms["on"] and ha_events.alarms_in(home_assistant.saved_lists()):

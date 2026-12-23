@@ -5,8 +5,8 @@
 Where home is comes from the settings ("weather": its name, and its latitude
 and longitude), which setup asks for. Only the two numbers, rounded to two
 decimals (about half a mile), ever leave this Mac, and only to the weather
-services. With no phone connection yet, home is the only place the weather is
-for; where someone is right now joins with the phone.
+services. Home is the only place the weather is for: where a phone is isn't
+asked.
 
 The forecast comes from the National Weather Service (free, no key; the
 United States only): its points lookup gives the nearest town and the forecast

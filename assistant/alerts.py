@@ -598,6 +598,15 @@ def _begin_others(kind: str, but: str, title: str, text: str, **how) -> list:
 
 # ---- one alert, every way -----------------------------------------------------------------------
 
+def _nowhere_else(by_email: bool) -> bool:
+    """The owner has no phone here and no email, so an alert says no more than
+    the shared screen may. Their own list at the keyboard then has the rest."""
+    try:
+        return not by_email and not owners_phone_lines()
+    except Exception:                         # never what stops the alert itself
+        return False
+
+
 def owner(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
           on_screen: str | None = None, only_at_the_mac: bool = False, not_on_the_mac: bool = False, loud: bool = False,
           kind: str | None = None, but: str = "", never_on_the_mac: bool = False, email_too: bool = False) -> dict:
@@ -628,9 +637,10 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
             went["kept"] = waiting is not None
         shared = text if on_screen is None else str(on_screen).strip()[:TEXT_MAX]
         copies = {"alert": secrets.token_hex(6), "only_at_the_mac": only_at_the_mac}
+        only_here = {"whole": text} if security and shared != text and _nowhere_else(by_email) else {}
         try:
             mac = {"saved": None, "shown": False} if not_on_the_mac or never_on_the_mac else on_the_mac(
-                title, shared, security=security, tag=tag, packet=packet if on_screen is None else None, **copies)
+                title, shared, security=security, tag=tag, packet=packet if on_screen is None else None, **copies, **only_here)
         except Exception as e:
             log(f"[alerts] an alert didn't get to the Mac ({type(e).__name__})")
             mac = {"saved": None, "shown": False}
@@ -718,7 +728,7 @@ def main(argv: list[str]) -> int:
         for why in problems():
             print("Needs doing: " + why + ".")
     else:
-        print("usage: python -m assistant.alerts status | test-email | email-arrived")
+        print("usage: .venv/bin/python -m assistant.alerts status | test-email | email-arrived")
         return 2
     return 0
 

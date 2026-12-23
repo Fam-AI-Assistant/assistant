@@ -744,10 +744,11 @@ class OneByItself(Alone):
     def test_a_new_name_reaches_the_notes_and_the_orb(self):
         self.set_up()
         with mock.patch.object(setup_steps, "name_the_orb", return_value=True) as orb:
-            code, said = self.open("name", ["Rowan", "yes"])
+            code, said = self.open("name", ["Rowan"])
         self.assertEqual((code, hh.assistant_name()), (0, "Rowan"), said)
         self.assertIn("You're Rowan", (self.notes / "CLAUDE.md").read_text())
-        self.assertIn("You're Juniper", (self.notes / "CLAUDE.md.old").read_text())
+        self.assertNotIn("Write a fresh one", said)                        # it was still word for word what setup wrote
+        self.assertFalse((self.notes / "CLAUDE.md.old").exists())
         self.assertTrue(hh.mac_answered())                                 # the answer about the Mac still stands
         orb.assert_called_once()
         self.restarted.assert_called_once()
@@ -822,6 +823,8 @@ class OneByItself(Alone):
 
     def test_stopping_at_the_last_question_of_a_new_name_changes_nothing(self):
         self.set_up()
+        boot = self.notes / "CLAUDE.md"
+        boot.write_text(boot.read_text() + "One line of theirs.\n")
         was, answers = self.everything(), setup.progress()["answers"]
         for which, typed in (("name", ["Rowan"]), ("personality", ["butler"])):
             code, said = self.open(which, typed)                           # stops at "Write a fresh one"
@@ -852,6 +855,7 @@ class OneByItself(Alone):
         boot = self.notes / "CLAUDE.md"
         boot.write_text("Theirs.")
         self.open("name", ["Rowan", "yes"])
+        boot.write_text(boot.read_text() + "One line of theirs.\n")
         code, said = self.open("personality", ["butler", "yes"])
         self.assertIn("CLAUDE.md.old-2", said)
         self.assertEqual((self.notes / "CLAUDE.md.old").read_text(), "Theirs.")

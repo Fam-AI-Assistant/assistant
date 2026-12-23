@@ -860,6 +860,15 @@ class WhenItDoesntAnswer(Connected):
         k.once(now)
         self.assertEqual((k.wait, ha.away_since()), (0, 0))
         self.assertEqual(self.home.worked(), [])
+        self.home.stop()                                                   # and when somebody's question found it first, it's still said
+        now += ha.LISTS_EVERY_S + 1
+        k.once(now)
+        self.home.start()
+        ha.read_lists()
+        with mock.patch.object(ha, "log") as log:
+            k.once(now + 1)
+            k.once(now + 2)
+        self.assertEqual([c.args[0] for c in log.call_args_list], ["[home] Home Assistant is answering again"])
 
     def test_the_lists_are_read_again_every_quarter_of_an_hour_and_not_between(self):
         k = ha.Keeper()

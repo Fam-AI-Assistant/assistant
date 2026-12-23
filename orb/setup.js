@@ -101,7 +101,8 @@ function question(now) {
   if (now.later) buttons.append(button(now.later, "later", "first"));
   if (q.say_it) buttons.append(button("Say it", "say"));
   if (q.kind === "yes or no") {
-    for (const word of ["no", "yes"]) buttons.append(button(capital(word), "answer", word === q.keep ? "main" : "", word));
+    // What Return would do is at the right, where Go on was: somebody clicking ahead says yes to nothing new.
+    for (const word of q.keep === "no" ? ["yes", "no"] : ["no", "yes"]) buttons.append(button(capital(word), "answer", word === q.keep ? "main" : "", word));
   } else if (q.kind === "watch") {            // its picks are what else can be done meanwhile
     for (const p of q.picks) buttons.append(button(capital(p.word), "answer", "", p.word));
   } else if (q.picks.length === 1) {
@@ -109,6 +110,7 @@ function question(now) {
   } else {
     main.append(...(q.picks.length ? picks(q, now) : [field(q, now)]));
     if (q.kind === "hidden") main.append(part("p", `Leaving it empty ${q.keep_says || "skips it"}.`, "small"));
+    else if (q.keep && q.keep_says && !q.picks.length) main.append(part("p", `Leaving it as it is ${q.keep_says}.`, "small"));
     const go = button("Go on", "answer", "main");
     go.id = "go";
     if (q.picks.length) {                     // one that has to be picked has none picked for them

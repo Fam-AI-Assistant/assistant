@@ -1000,7 +1000,7 @@ def describe(now: float | None = None) -> list[str]:
             if compared else "."
         if held := _many(got, "held"):
             line += (f" {held} seem{'s' if held == 1 else ''} to have a password or key in, so what's there now wasn't "
-                     "sent (python -m assistant.backups, typed at the Mac, says which).")
+                     "sent (.venv/bin/python -m assistant.backups, typed at the Mac, says which).")
         if got.get("missed"):
             line += (f" {got['missed']} couldn't be read, so they aren't in it." if kind == DRIVE else
                      f" {got['missed']} aren't plain text, like pictures, or couldn't be read, so they aren't there.")

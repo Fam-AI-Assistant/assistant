@@ -196,7 +196,7 @@ def what_next(where: str = "in this window") -> str:
     if "main" not in program.agents_set():
         return f"Next: ./run.sh to try it {where}"
     if not program.running_with_the_mac():
-        return ("It's set to start when you log in, but it isn't running right now. python -m assistant.main agents "
+        return ("It's set to start when you log in, but it isn't running right now. .venv/bin/python -m assistant.main agents "
                 "install starts it")
     cfg = config.load()
     talk = "just talk" if cfg["mic_mode"] == "open" else f"hold your talk key ({cfg['ptt_key'].replace('_', ' ')}) and talk"
@@ -224,7 +224,7 @@ def _all(again: bool) -> int:
         say("  " + line)
     say()
     say(what_next() + ".")
-    say("python -m assistant.system_check, any time, says whether everything's right.")
+    say(".venv/bin/python -m assistant.system_check, any time, says whether everything's right.")
     return 1 if s.left else 0
 
 

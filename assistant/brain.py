@@ -331,7 +331,7 @@ def _tell_if_opened(was: str, now: str) -> None:
         from assistant import alerts
         alerts.owner("Your Mac settings changed",
                      "What the assistant at the Mac may open changed without its own setup command: "
-                     + ", ".join(opened) + " opened further. If that wasn't you, run python -m assistant.mac_use "
+                     + ", ".join(opened) + " opened further. If that wasn't you, run .venv/bin/python -m assistant.mac_use "
                      "close at the Mac's keyboard.", security=True)
     except Exception as e:
         log(f"[brain] a change at the Mac couldn't be checked ({type(e).__name__})")
