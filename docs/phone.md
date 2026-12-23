@@ -4,12 +4,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 # Your iPhone
 
-**The app isn't ready yet.** Its beginning is in `ios/`: adding the phone, and
-its settings. Everything on the Mac's side is built: the way in, adding a
-phone, talking and typing, what the screens show, and the part of setup below.
-All of it is switched off, and setup asks nothing about a phone until the app
-can be put on one. None of it has been tried with a real phone yet. This page
-is what it will be like, so you can decide now whether you'll want it.
+**The app isn't ready yet.** What there is of it is in `ios/`: adding the
+phone, its settings, and talking and typing. Everything on the Mac's side is
+built: the way in, adding a phone, talking and typing, what the screens show,
+and the part of setup below. All of it is switched off, and setup asks nothing
+about a phone until the app can be put on one. None of it has been tried with a
+real phone yet. This page is what it will be like, so you can decide now
+whether you'll want it.
 
 ## What it takes
 

@@ -314,6 +314,37 @@ class ATurn(Conversation):
                 (EVENT, {}, "use Google Calendar to create event"), ("SomethingNew", None, "use something new")):
             self.assertEqual(brain.doing(tool, given), want)
 
+    async def test_a_question_says_who_its_to(self):
+        for given, want in (
+                ({"to": ["pat@example.com"], "subject": "Lunch"}, "send message to pat@example.com, about \u201cLunch\u201d?"),
+                ({"to": "pat@example.com", "cc": ["a@example.com", "b@example.com"], "bcc": ["c@example.com"],
+                  "attachments": [{}, {}]},
+                 "send message to pat@example.com, with a copy to a@example.com and b@example.com, "
+                 "with a hidden copy to c@example.com, with 2 files?"),
+                ({"to": [f"{c}@example.com" for c in "abcdef"]},
+                 "send message to a@example.com, b@example.com, c@example.com, d@example.com and 2 more?"),
+                ({"to": ["pat@example.com\u202e\n"]}, "send message to pat@example.com??"),
+                ({"to": ["x" * 90 + "@example.com"]}, f"send message to {'x' * 30} ... {'x' * 18}@example.com?")):
+            self.assertEqual(brain.question(MAIL_SEND, given), "Can I use Gmail to " + want)
+        # A draft goes as it is, whoever the rest of the call names.
+        got = brain.question(MAIL_SEND, {"draftId": "d1", "to": ["pat@example.com"]})
+        self.assertNotIn("pat", got)
+        self.assertIn("can't tell from here who it's to", got)
+        reply = "mcp__claude_ai_Gmail__reply"
+        self.assertTrue(brain.question(reply, {"messageId": "1"}).endswith("reply to whoever wrote it?"))
+        self.assertTrue(brain.question(reply, {"messageId": "1", "replyAll": True}).endswith("reply to everybody on it?"))
+        self.assertEqual(brain.question(EVENT, {"summary": "Lunch", "attendees": [{"email": "pat@example.com"}]}),
+                         "Can I use Google Calendar to create event called \u201cLunch\u201d, inviting pat@example.com?")
+        self.assertTrue(brain.question(reply, {"messageId": "1", "replyAll": True, "to": ["pat@example.com"]}).endswith(
+            "reply to pat@example.com and everybody it was copied to?"))
+        self.assertTrue(brain.question(reply, {"messageId": "1", "to": ["pat@example.com"]}).endswith("reply to pat@example.com?"))
+        self.assertEqual(
+            brain.question(EVENT.replace("create", "update"), {
+                "eventId": "1", "addedAttendees": [{"email": "pat@example.com"}], "addedAttendeeEmails": ["b@example.com"],
+                "removedAttendeeEmails": ["c@example.com"]}),
+            "Can I use Google Calendar to update event, inviting pat@example.com and b@example.com, taking c@example.com off it?")
+        self.assertEqual(brain.question("Grep", None), "Can I search the files?")
+
 
 class GettingStraight(Conversation):
     def saved(self, *entries):

@@ -145,6 +145,66 @@ def doing(tool: str, given: dict | None) -> str:
     return f"use {service} to {what}" if service else f"use {what}"
 
 
+def _plain(said, most: int) -> str:
+    """On one line and cut to size, with whatever can't be seen or could turn the
+    line around shown as "?". A long one keeps both ends: an address says whose it is at its end."""
+    said = "".join(c if c.isprintable() else "?" for c in " ".join(str(said or "").split()))
+    return said if len(said) <= most else f"{said[:most // 2]} ... {said[-(most // 2):]}"
+
+
+def _people(*lists) -> list[str]:
+    """Everybody in these, each once, however the call wrote them."""
+    out = []
+    for them in lists:
+        for p in them if isinstance(them, (list, tuple)) else [them] if them else []:
+            out.append(_plain(p.get("email") or p.get("displayName") or "somebody" if isinstance(p, dict) else p, 60))
+    return list(dict.fromkeys(p for p in out if p))
+
+
+def _named(people: list[str], most: int = 4) -> str:
+    """Never leaves anybody out without saying how many."""
+    if len(people) > most:
+        return f"{', '.join(people[:most])} and {len(people) - most} more"
+    return " and ".join(p for p in (", ".join(people[:-1]), people[-1]) if p)
+
+
+def _whom(tool: str, d: dict) -> str:
+    """Who a message or an invitation goes to, and what about. "" for anything else."""
+    server, called = lockdown.split(tool)
+    said = ""
+    if server == lockdown.GMAIL and called in ("send_message", "reply", "forward", "create_draft", "update_draft"):
+        to, cc, hidden = (_people(d.get(k)) for k in ("to", "cc", "bcc"))
+        if to:
+            said = f" to {_named(to)}"
+            if called == "reply" and d.get("replyAll") and not cc:
+                said += " and everybody it was copied to"      # naming who it's to doesn't take them off
+        elif called == "reply":
+            said = " to everybody on it" if d.get("replyAll") else " to whoever wrote it"
+        said += f", with a copy to {_named(cc)}" if cc else ""
+        said += f", with a hidden copy to {_named(hidden)}" if hidden else ""
+        said += f", about \u201c{_plain(d['subject'], 80)}\u201d" if d.get("subject") else ""
+        files = d.get("attachments")
+        said += f", with {len(files)} file{'s' * (len(files) != 1)}" if isinstance(files, list) and files else ""
+    elif server == lockdown.CALENDAR and called in ("create_event", "update_event"):
+        said = f" called \u201c{_plain(d['summary'], 80)}\u201d" if d.get("summary") else ""
+        guests = _people(*(d.get(k) for k in ("attendees", "attendeeEmails", "addedAttendees", "addedAttendeeEmails")))
+        said += f", inviting {_named(guests)}" if guests else ""
+        off = _people(d.get("removedAttendeeEmails"))
+        said += f", taking {_named(off)} off it" if off else ""
+    return said
+
+
+def question(tool: str, given: dict | None) -> str:
+    """What the person is asked before a call that acts. Their yes is to this,
+    so it says who a message goes to. `doing` leaves that out: it's also what a
+    status shows on a screen others may see."""
+    given = given if isinstance(given, dict) else {}
+    if lockdown.split(tool) == (lockdown.GMAIL, "send_message") and given.get("draftId"):
+        # Gmail then takes no notice of the rest of the call, whoever it names.
+        return f"Can I {doing(tool, given)}? It's a draft that's in the mailbox already, and I can't tell from here who it's to."
+    return f"Can I {doing(tool, given)}{_whom(tool, given)}?"
+
+
 def progress(msg) -> list[tuple[str, str, str | None]]:
     """What one message means to somebody watching: ("started", what, id),
     ("finished", "" or "it failed", id), ("said", words, None)."""
@@ -412,7 +472,7 @@ class Brain:
             return PermissionResultDeny(message="That needs somebody's yes and there's nobody here to ask, so it isn't "
                                                 "done. Say what you'd have done.")
         try:
-            said = str(await self._ask(f"Can I {doing(tool, given)}?") or "")
+            said = str(await self._ask(question(tool, given)) or "")
         except Exception as e:
             log(f"[brain] the question wasn't asked ({type(e).__name__})")
             said = ""

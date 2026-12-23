@@ -5,12 +5,19 @@ import XCTest
 
 /// Does what Tailscale does between the phone and the door: takes the request
 /// in for the Mac's name, says who's signed in, and hands it on inside the Mac.
-private final class ThroughTailscale: URLProtocol {
+/// The answer comes back as it's made, as Tailscale's does.
+private final class ThroughTailscale: URLProtocol, URLSessionDataDelegate {
     static var port = 0
+    /// The phone loses its signal once this much of an answer to this has come.
+    static var cut: (path: String, after: Int)?
+    static var cuts = 0
+
+    private var inside: URLSession?
+    private var had = 0
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { inside?.invalidateAndCancel() }
 
     override func startLoading() {
         var to = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
@@ -28,15 +35,30 @@ private final class ThroughTailscale: URLProtocol {
             body.close()
             on.httpBody = all
         }
-        URLSession(configuration: .ephemeral).dataTask(with: on) { data, answer, error in
-            guard let data, let answer else {
-                self.client?.urlProtocol(self, didFailWithError: error ?? URLError(.unknown))
-                return
-            }
-            self.client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
-            self.client?.urlProtocol(self, didLoad: data)
-            self.client?.urlProtocolDidFinishLoading(self)
-        }.resume()
+        inside = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        inside?.dataTask(with: on).resume()
+    }
+
+    func urlSession(_: URLSession, dataTask _: URLSessionDataTask, didReceive answer: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask _: URLSessionDataTask, didReceive data: Data) {
+        client?.urlProtocol(self, didLoad: data)
+        had += data.count
+        guard let cut = ThroughTailscale.cut, request.url?.path == cut.path, had >= cut.after else { return }
+        (ThroughTailscale.cut, ThroughTailscale.cuts) = (nil, ThroughTailscale.cuts + 1)
+        client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+        inside = nil
+        session.invalidateAndCancel()
+    }
+
+    func urlSession(_ session: URLSession, task _: URLSessionTask, didCompleteWithError error: Error?) {
+        guard inside != nil else { return }
+        if let error { client?.urlProtocol(self, didFailWithError: error) } else { client?.urlProtocolDidFinishLoading(self) }
+        session.finishTasksAndInvalidate()
     }
 }
 
@@ -79,6 +101,8 @@ final class DoorTests: XCTestCase {
         let blocks = try await there.opened(can: [])
         XCTAssertFalse(blocks.isEmpty)
 
+        try await talk(settings)
+
         var slow = there
         slow.now = { Date(timeIntervalSinceNow: -900) }
         do {
@@ -93,5 +117,86 @@ final class DoorTests: XCTestCase {
             _ = try await there.me()
             XCTFail("it's off, and still got in")
         } catch { XCTAssertEqual(error as? DoorError, .notPaired) }
+    }
+
+    /// Everything in the conversation, with the Mac's real answers to it.
+    private func talk(_ settings: SettingsStore) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        UserDefaults().removePersistentDomain(forName: "door-tests")
+        let mic = MadeUpMic(), player = AudioPlayer()
+        (player.take, player.letGo, player.make) = ({}, {}, { _ in QuietSound() })
+        let talk = Conversation(settings: settings, player: player, microphone: mic, voice: MadeUpVoice(),
+                                store: PendingStore(file: nil), kept: KeptSpeech(folder: folder),
+                                saved: UserDefaults(suiteName: "door-tests")!, inEars: { false })
+        func until(_ what: String, _ yes: () -> Bool, line: UInt = #line) async {
+            for _ in 0..<1500 where !yes() { try? await Task.sleep(nanoseconds: 10_000_000) }
+            XCTAssertTrue(yes(), "never happened: \(what), \(talk.turns), \(String(describing: settings.trouble))", line: line)
+        }
+        func said() -> [String] { talk.rows.map(\.entry.text) }
+        func over(_ what: String, line: UInt = #line) async { await until(what, { talk.turns.isEmpty }, line: line) }
+        talk.cameBack()
+
+        talk.draft = "what's it like out"
+        talk.send()
+        await over("a typed message is answered")
+        XCTAssertEqual(said(), ["what's it like out", "You asked: what's it like out."])
+
+        talk.openMic()
+        await until("the microphone opens") { talk.mic == .open }
+        talk.closeMic()                                                     // 64,000 bytes of it
+        let spoken = talk.newest
+        await until("it's heard") { player.message == spoken }
+        await over("what was said is answered")
+        XCTAssertEqual(said().suffix(2), ["what's the weather", "You asked: what's the weather."])
+        XCTAssertEqual(player.clip(spoken).pcm.count, 24_000)
+        XCTAssertTrue(player.has(spoken))
+
+        ThroughTailscale.cut = ("/say", 60)                                  // the signal goes in the middle
+        talk.draft = "a long one"
+        talk.send()
+        let long = "This is part 1. This is part 2. This is part 3. This is part 4. This is part 5. This is part 6."
+        await until("it's all there") { talk.turns.last?.pieces.filter { !$0.mine }.map(\.words).joined(separator: " ") == long
+            || said().last == long }
+        XCTAssertEqual(ThroughTailscale.cuts, 1)
+        await over("it's over")
+        XCTAssertEqual(said().filter { $0 == "a long one" }.count, 1)
+
+        for spokenAnswer in [false, true] {
+            talk.draft = "the lamp, please"
+            talk.send()
+            await until("it asks") { talk.asking?.question.text == "Can I turn on the porch lamp?" }
+            if spokenAnswer {
+                mic.clip = Clip(pcm: Data(count: 32_000), spoken: 0.5)
+                talk.openMic()
+                await until("the microphone opens") { talk.mic == .open }
+                talk.closeMic()
+            } else {
+                let got = await talk.answer("No")
+                XCTAssertTrue(got)
+            }
+            await over("the question is settled")
+            XCTAssertNil(talk.asking)
+            XCTAssertEqual(said().suffix(2), spokenAnswer ? ["yes", "You said yes."] : ["No", "You said No."])
+        }
+
+        talk.draft = "another long one"
+        talk.send()
+        await until("it has begun") { talk.turns.last?.pieces.count ?? 0 > 1 }
+        talk.stop()
+        await over("it's stopped")
+        XCTAssertTrue(said().last?.hasSuffix(ConversationThread.cutOff) == true, said().last ?? "")
+
+        talk.draft = "mute yourself"
+        talk.send()
+        await over("it's muted")
+        XCTAssertFalse(talk.wantsSound)
+        talk.toggleSound()
+        await over("it's back")
+        XCTAssertTrue(talk.wantsSound)
+        XCTAssertEqual(said().last, "I'm back.")
+        XCTAssertNil(talk.note)
+        talk.wentAway()
     }
 }

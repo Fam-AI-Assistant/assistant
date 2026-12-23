@@ -47,6 +47,8 @@ struct BridgeClient {
     let key: PhoneKey
     var session: URLSession = BridgeClient.own
     var now: () -> Date = { Date() }
+    /// Whether "not paired" is asked once more, signed afresh.
+    var again = true
 
     /// Nothing kept: no cookies, no saved answers.
     static let own: URLSession = {
@@ -104,23 +106,118 @@ struct BridgeClient {
         return try read(try await ask("POST", "/pair", body: said, again: false))
     }
 
+    // MARK: talking and typing (assistant/phone_turns.py)
+
+    /// POST /say. The answer's frames go to `each` as they come.
+    func say(_ id: String, _ text: String, sound: Bool, each: @escaping SafeSend.Each) async throws {
+        struct Said: Encodable { let id, text: String, sound: Bool }
+        try await frames("POST", "/say", body: try JSONEncoder().encode(Said(id: id, text: text, sound: sound)), each: each)
+    }
+
+    /// POST /talk, with what was said as a Clip's sound.
+    func talk(_ id: String, _ pcm: Data, sound: Bool, each: @escaping SafeSend.Each) async throws {
+        try await frames("POST", "/talk", query: [("id", id), ("sound", sound ? "1" : "0")], body: pcm, kind: BridgeClient.bytes, each: each)
+    }
+
+    /// GET /reply: an answer from this frame on.
+    func rest(_ id: String, from: Int, each: @escaping SafeSend.Each) async throws {
+        try await frames("GET", "/reply", query: [("id", id), ("from", String(from))], each: each)
+    }
+
+    /// POST /finished: tell what background jobs have finished.
+    func finished(_ id: String, sound: Bool, each: @escaping SafeSend.Each) async throws {
+        struct Said: Encodable { let id: String, sound: Bool }
+        try await frames("POST", "/finished", body: try JSONEncoder().encode(Said(id: id, sound: sound)), each: each)
+    }
+
+    /// POST /answer: the answer to a question that's waiting.
+    func answer(_ question: String, _ words: String) async throws {
+        _ = try await ask("POST", "/answer", body: try JSONEncoder().encode(["question": question, "words": words]))
+    }
+
+    struct Heard: Decodable, Equatable {
+        let heard: String
+        /// False: no words could be made out, and the question goes on waiting.
+        let ok: Bool
+    }
+
+    /// The same, said.
+    func answer(_ question: String, _ pcm: Data) async throws -> Heard {
+        try read(try await ask("POST", "/talk", query: [("answers", question)], body: pcm, kind: BridgeClient.bytes, timeout: 90))
+    }
+
+    /// POST /stop: enough of that one.
+    func stop(_ id: String) async throws {
+        _ = try await ask("POST", "/stop", body: try JSONEncoder().encode(["id": id]))
+    }
+
+    /// GET /thread: the page before this time, or the newest.
+    func thread(before: Double? = nil) async throws -> ThreadPage {
+        // Down to the thousandth, as the Mac takes it. Rounded up, so that nothing falls between two pages.
+        let query = before.map { [("before", String(format: "%.3f", ($0 * 1000).rounded(.up) / 1000))] } ?? []
+        return try read(try await ask("GET", "/thread", query: query))
+    }
+
+    /// GET /feed (assistant/phone_feed.py), for now only the jobs that have finished.
+    struct Feed: Decodable, Equatable {
+        struct Job: Decodable, Equatable { let id: String }
+        let mark: String
+        let same: Bool?
+        /// Not there when background jobs aren't on this phone's menu.
+        let finished: [Job]?
+    }
+
+    /// Answers when something is new, or after 25 seconds.
+    func feed(since: String) async throws -> Feed {
+        try read(try await ask("GET", "/feed", query: [("since", since), ("wait", "1")], timeout: 45))
+    }
+
     // MARK: one request
+
+    static let bytes = "application/octet-stream"
+    /// The Mac says something at least every quarter minute once an answer has
+    /// begun, and before that it may be making out five minutes of talking.
+    static let quietMost: TimeInterval = 90
+
+    /// One whose answer comes in frames.
+    private func frames(_ method: String, _ path: String, query: [(String, String)] = [], body: Data = Data(),
+                        kind: String = "application/json", each: @escaping SafeSend.Each) async throws {
+        func once() async throws {
+            let request = try request(method, path, query: query, body: body, kind: kind, timeout: BridgeClient.quietMost)
+            var reader = FrameReader()
+            do {
+                let (bytes, answer) = try await session.bytes(for: request, delegate: NoRedirects.one)
+                try check(answer)
+                for try await byte in bytes {
+                    if let frame = try reader.take(byte) { await each(frame) }
+                }
+            } catch let e as DoorError {
+                throw e
+            } catch is FrameReader.Broken {
+                throw DoorError.trouble
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw DoorError.noAnswer
+            }
+        }
+        do { try await once() } catch DoorError.notPaired where again { try await once() }
+    }
 
     /// `again`: iOS may send a request twice by itself when a connection drops,
     /// and the door turns the second away as already used. So a "not paired" is
     /// asked once more, signed afresh, before it's believed.
     func ask(_ method: String, _ path: String, query: [(String, String)] = [], body: Data = Data(),
-             timeout: TimeInterval = 30, again: Bool = true) async throws -> Data {
+             kind: String = "application/json", timeout: TimeInterval = 30, again: Bool = true) async throws -> Data {
         do {
-            return try await once(method, path, query, body, timeout)
-        } catch DoorError.notPaired where again {
-            return try await once(method, path, query, body, timeout)
+            return try await once(method, path, query, body, kind, timeout)
+        } catch DoorError.notPaired where again && self.again {
+            return try await once(method, path, query, body, kind, timeout)
         }
     }
 
-    private func once(_ method: String, _ path: String, _ query: [(String, String)], _ body: Data,
+    private func once(_ method: String, _ path: String, _ query: [(String, String)], _ body: Data, _ kind: String,
                       _ timeout: TimeInterval) async throws -> Data {
-        let request = try request(method, path, query: query, body: body, timeout: timeout)
+        let request = try request(method, path, query: query, body: body, kind: kind, timeout: timeout)
         let data: Data, answer: URLResponse
         do {
             (data, answer) = try await session.data(for: request, delegate: NoRedirects.one)
@@ -128,9 +225,15 @@ struct BridgeClient {
             if Task.isCancelled { throw CancellationError() }
             throw DoorError.noAnswer
         }
+        try check(answer)
+        return data
+    }
+
+    /// Throws what a refusal means.
+    private func check(_ answer: URLResponse) throws {
         guard let http = answer as? HTTPURLResponse else { throw DoorError.trouble }
         switch http.statusCode {
-        case 200: return data
+        case 200: return
         case 401: throw clockIsOff(http) ? DoorError.clock : DoorError.notPaired
         case 403: throw DoorError.anotherLogin
         case 404: throw DoorError.notHere
@@ -142,7 +245,7 @@ struct BridgeClient {
     /// The request, signed. What's signed has to be exactly what goes out, so
     /// the address is put together here, in characters nothing on the way rewrites.
     func request(_ method: String, _ path: String, query: [(String, String)] = [], body: Data = Data(),
-                 timeout: TimeInterval = 30) throws -> URLRequest {
+                 kind: String = "application/json", timeout: TimeInterval = 30) throws -> URLRequest {
         let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         func safe(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: plain) ?? "" }
         let whole = path + (query.isEmpty ? "" : "?" + query.map { "\(safe($0))=\(safe($1))" }.joined(separator: "&"))
@@ -151,7 +254,7 @@ struct BridgeClient {
         out.httpMethod = method
         if !body.isEmpty {
             out.httpBody = body
-            out.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            out.setValue(kind, forHTTPHeaderField: "Content-Type")
         }
         do {
             for (k, v) in try key.headers(method: method, path: whole, body: body, now: now()) {

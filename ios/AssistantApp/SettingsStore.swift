@@ -90,7 +90,11 @@ final class SettingsStore: ObservableObject {
         (try? PhoneKey(saved: p.key)).map { BridgeClient(host: p.host, port: p.port, key: $0) }
     }
 
-    func makeClient() -> BridgeClient? { pairing.flatMap(client) }
+    func makeClient() -> BridgeClient? {
+        var there = pairing.flatMap(client)
+        there?.again = held.refused == nil    // once it has said "not paired", each thing they do is one try, not two
+        return there
+    }
 
     /// Looks again at what's kept, for a start that was too early to read it.
     func load() {
@@ -175,23 +179,29 @@ final class SettingsStore: ObservableObject {
             let got = try await client.me(again: held.refused == nil)
             guard mine == round else { return }
             me = got
-            trouble = nil
+            saw(nil)
             var next = held
-            next.refused = nil
             if !got.assistant.isEmpty { next.pairing?.assistant = got.assistant }      // renamed at the Mac
             if next != held { _ = keep(next) }
             // What it can draw is said here as each screen is built; none is yet.
             _ = try? await client.opened(can: [])
         } catch let e as DoorError {
             guard mine == round else { return }
-            trouble = e
-            if e == .notPaired {
-                var next = held
-                next.refused = now()
-                _ = keep(next)
-            }
+            saw(e)
         } catch {}                            // stopped halfway
     }
+
+    /// What another part of the app was told by the Mac, or nil when it answered
+    /// as it should. "Not paired" quiets everything that asks by itself.
+    func saw(_ e: DoorError?) {
+        if trouble != e { trouble = e }
+        var next = held
+        if e == .notPaired { next.refused = now() } else if e == nil { next.refused = nil }
+        if next != held { _ = keep(next) }
+    }
+
+    /// Whether anything may ask the Mac by itself.
+    var mayAsk: Bool { pairing != nil && held.refused == nil }
 
     /// Takes this phone off, at the Mac and here. What went wrong, or nil. One
     /// the Mac doesn't know any more is just forgotten.

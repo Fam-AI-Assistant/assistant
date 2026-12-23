@@ -31,6 +31,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>$(ASSISTANT_NAME) uses the camera to scan the code your Mac shows when you add this phone. The picture isn't kept or sent.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>$(ASSISTANT_NAME) listens while you hold the talk button, or between two taps of it. What you say goes to your own Mac, and nowhere else.</string>
+	<!-- So an answer that has begun, or is coming into headphones, goes on with the phone locked. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations~iphone</key>

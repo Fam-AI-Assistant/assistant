@@ -119,6 +119,13 @@ class LineCase(Case, unittest.IsolatedAsyncioTestCase):
     def said(self):
         return [(e["from_assistant"], e["text"]) for e in transcript.recent(hh.MAC)]
 
+    async def begun(self):
+        """Until the brain has been asked, however busy the Mac is."""
+        for _ in range(500):
+            if self.line.desk.asked:
+                break
+            await asyncio.sleep(0.01)
+
     async def settle(self):
         if self.line.task:
             await asyncio.wait({self.line.task}, timeout=5)
@@ -176,7 +183,7 @@ class Turns(LineCase):
     async def test_a_new_turn_cuts_off_the_last(self):
         self.line.desk.hang = asyncio.Event()
         await self.line.heard("tell me a long story")
-        await asyncio.sleep(0.05)
+        await self.begun()
         first = self.line.task
         self.line.desk.hang = None
         await self.line.heard("never mind")
@@ -205,7 +212,7 @@ class Turns(LineCase):
         """It lets go a moment after the press, and mustn't say idle over it."""
         self.line.desk.hang = asyncio.Event()
         await self.line.heard("tell me a story")
-        await asyncio.sleep(0.05)
+        await self.begun()
         self.line.pressed()
         await self.settle()
         self.assertEqual((signals.folder() / "voice_state").read_text(), "listening")
@@ -382,7 +389,7 @@ class Buttons(LineCase):
     async def test_stop_ends_an_answer_that_is_being_made(self):
         self.line.desk.hang = asyncio.Event()
         await self.line.heard("tell me a long story")
-        await asyncio.sleep(0.05)
+        await self.begun()
         self.assertTrue(self.line.controls()["stop"])
         task = self.line.task
         await self.line.stop_talking()
@@ -457,7 +464,7 @@ class Buttons(LineCase):
         self.assertEqual(self.mouth.replayed, 1)
         self.line.desk.hang = asyncio.Event()
         await self.line.heard("tell me a story")
-        await asyncio.sleep(0.05)
+        await self.begun()
         self.mouth.can_replay = True
         self.assertFalse(self.line.controls()["replay"])
         self.line.replay()                    # not over an answer that's being made
