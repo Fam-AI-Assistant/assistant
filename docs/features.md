@@ -27,6 +27,7 @@ for a business: Google's page check, Tailscale and Open-Meteo say so.
 | [Documents and the morning briefing](#documents-and-the-morning-briefing) | Nothing | Your yes |
 | [The morning recap](#the-morning-recap) | Nothing | The briefing, or alert email |
 | [Traffic, and when to leave](#traffic-and-when-to-leave) | Nothing | A TomTom key, and your home's address |
+| [The globe](#the-globe) | Nothing | God's Eye View and Node, which you put on the Mac |
 | [The weather](#the-weather) | Nothing | Your town's name |
 | [Teams, news and stocks](#teams-news-and-stocks) | Nothing | Your picks |
 | [Alerts by email](#alerts-by-email) | Nothing | A mail account of yours |
@@ -154,6 +155,20 @@ set up...".
 - **What leaves the Mac:** the places asked about, where your home is and when the drive
   would be go to TomTom. Never who asked. No phone is asked where it is.
 - **On and off:** `./setup.sh open traffic`.
+
+## The globe
+
+- **What you get:** "Show me the Eiffel Tower on the globe": a live 3D Earth on the Mac's
+  screen, with planes, satellites, storms and more if you ask. And answers with nothing on
+  the screen, like "any earthquakes today?" Nobody has lived with it yet.
+  [More about it](globe.md).
+- **It needs:** God's Eye View, somebody else's free program, and Node. You put both on
+  the Mac yourself, in about ten minutes.
+- **It costs:** nothing. Keys are optional: the one setup asks for, from TomTom, is free
+  with no payment card, and it's apart from the one for drive times.
+- **What leaves the Mac:** the places you ask for and what part of the Earth is on the
+  screen go to the map and data services it uses. Never who asked, or where anybody is.
+- **On and off:** `./setup.sh open globe`.
 
 ## The weather
 

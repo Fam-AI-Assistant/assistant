@@ -1,0 +1,106 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Project Maintainers
+     SPDX-License-Identifier: AGPL-3.0-or-later
+
+     The page the globe is in (gev_globe.py): God's Eye View showing only its
+     globe, in a frame, and a way between it and the assistant. What the
+     assistant asks for goes to gev_steer.js inside the frame, and its answer
+     goes back. This page decides nothing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The globe</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #e8eef6; overflow: hidden; font: 15px -apple-system, sans-serif; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+  #top { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; align-items: center; }
+  #says, button { font: inherit; padding: 6px 12px; border-radius: 14px; color: inherit; background: rgba(12, 18, 28, .78);
+    border: 1px solid rgba(160, 185, 215, .5); }
+  #says:empty { display: none; }
+  button { cursor: pointer; }
+  button:hover, button:focus-visible { background: rgba(48, 66, 92, .92); }
+</style>
+</head>
+<body>
+<div id="top"><span id="says" role="status">The globe is starting…</span><button id="all" type="button">Open the whole app</button></div>
+<script>
+"use strict";
+const APP = "__APP__";
+const says = document.getElementById("says");
+let frame = null, page = "", ready = false, moving = 0;
+
+const tell = (event, more) => fetch("/page", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ page, event, ...more }) }).catch(() => {});
+const send = (what) => frame && frame.contentWindow.postMessage(what, APP);
+
+function begin() {
+  frame = document.createElement("iframe");
+  frame.title = "A globe of the Earth, from God's Eye View";
+  frame.allow = "fullscreen";
+  frame.src = `${APP}/?embed=1`;
+  frame.addEventListener("load", () => {      // again too: it loads itself again when its server says to
+    ready = false;
+    tell("loading");
+  });
+  document.body.prepend(frame);
+}
+
+// The steering script says when it's ready, but it may say so before anybody listens.
+setInterval(() => { if (!ready) send({ type: "assistant:hello" }); }, 500);
+
+window.addEventListener("message", (e) => {
+  if (!frame || e.source !== frame.contentWindow || e.origin !== APP) return;
+  const { type, id, answer } = e.data || {};
+  if (type === "assistant:ready" && !ready) {
+    ready = true;
+    says.textContent = "";
+    tell("ready");
+  } else if (type === "assistant:answer") {
+    moving = Math.max(0, moving - 1);
+    if (!moving) says.textContent = "";
+    tell("answer", { id, answer });
+  }
+});
+
+function putAway() {
+  events.close();
+  if (frame) frame.remove();
+  frame = null;
+  document.getElementById("all").hidden = true;
+  says.textContent = "The globe was put away. Ask for it again, and it opens in a new tab. You can close this one.";
+}
+
+const events = new EventSource("/events");
+events.addEventListener("message", (e) => {
+  const told = JSON.parse(e.data);
+  if (told.type === "hello") {
+    if (page) return location.reload();       // a new server: begin again with it
+    page = told.page;
+    begin();
+  } else if (told.type === "bye") {
+    putAway();
+  } else {
+    if (told.type === "steer") {
+      moving += 1;
+      says.textContent = "Moving…";
+    }
+    send({ ...told, type: `assistant:${told.type}` });
+  }
+  return undefined;
+});
+events.addEventListener("error", () => { if (events.readyState === EventSource.CLOSED) putAway(); });
+
+// Closed: the server would only find out by itself some seconds later, and might ask this one meanwhile.
+window.addEventListener("pagehide", () => navigator.sendBeacon("/page",
+  new Blob([JSON.stringify({ page, event: "gone" })], { type: "application/json" })));
+window.addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+
+// While somebody can see it, it's in use, and isn't put away.
+setInterval(() => { if (page && !document.hidden) tell("seen"); }, 60000);
+document.addEventListener("visibilitychange", () => { if (page && !document.hidden) tell("seen"); });
+
+document.getElementById("all").addEventListener("click", () => window.open(`${APP}/`, "_blank", "noopener"));
+setTimeout(() => { if (!ready && frame) says.textContent = "The globe is still starting. The first time takes longest."; }, 20000);
+</script>
+</body>
+</html>

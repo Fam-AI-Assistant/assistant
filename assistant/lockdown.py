@@ -98,6 +98,9 @@ SERVERS = {
     "weather": Server("weather", outside=False),
     # traffic.py. A drive time is a number, and a place's name is cut to plain letters. A reminder to leave is a reminder.
     "traffic": Server("reminders", outside=False, acts="plans", looks=re.compile(r"drive_time")),
+    # globe_tool.py. Moving the globe hands back this program's own words. What it's told about the world has names in it that
+    # anybody may have written. Whether other people's lines have it is a second answer of the owner's, asked in the tool itself.
+    "globe": Server("screen", outside=True, acts="globe", looks=re.compile(r"world")),
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),
@@ -119,7 +122,7 @@ SERVERS = {
 }
 # What only puts something in front of the person who asked for it. "Can I show you that?" isn't asked first (brain.py).
 SHOWS = frozenset({"mcp__documents__show_document", "mcp__documents__put_up", "mcp__briefing__make_briefing",
-                   "mcp__pictures__show_pictures", "mcp__phone__show_on_phone"})
+                   "mcp__pictures__show_pictures", "mcp__phone__show_on_phone", "mcp__globe__globe"})
 # Small things that are easy to put right, so they aren't asked about first either. After anything from outside has
 # been read, they still need the person's own words (web_guard.py).
 EVERYDAY = frozenset({"mcp__lists__add_to_list", "mcp__lists__tick_off", "mcp__day__add_to_my_day"})

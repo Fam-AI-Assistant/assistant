@@ -65,6 +65,10 @@ KINDS = {
     "screen": ("putting something on their screen or changing what's on it", r"show|display|see|look at|view|"
                r"put (?:\w+ )?(?:up|on)|pull (?:\w+ )?up|bring (?:\w+ )?up|(?:on|to) (?:the |my |our |your )?screen|"
                r"mark|handled|dealt with|took care|done|settle|answer|update|change|edit|add|fix|redo|pictures?|photos?"),
+    # any way of asking for the view to change; it changes nothing but that
+    "globe": ("moving the globe", r"show|display|see|look|view|globe|earth|map|fly|go|take (?:me|us)|zoom|closer|nearer|farther|further|"
+              r"in|out|up|down|over|around|tilt|turn|spin|rotate|orbit|circle|pan|left|right|north|south|east|west|street level|overhead|"
+              r"stop|layers?|switch|put|clouds?|radar|planes?|ships?|satellites?|mark|pin|clear|follow|track"),
     "app": ("opening one of their app's screens", r"show|display|see|look at|view|open|go (?:back )?to|take me (?:back )?to|"
             r"switch to|bring (?:\w+ )?up|pull (?:\w+ )?up|put (?:\w+ )?(?:up|on)|(?:on|to) (?:the |my )?(?:screen|phone)"),
     "press": ("pressing something on a web page that counts", r"buy|purchase|order|check ?out|pay|book|reserve|register|"

@@ -218,6 +218,12 @@ DEFAULTS = {
     # how many minutes there are to spare. The TomTom key and where home is are
     # saved secrets, never here. Off until setup turns it on.
     "traffic": {"on": False, "calendar": False, "over_min": 20, "early_min": 10},
+    # The globe (gev_globe.py): God's Eye View, which the owner puts on the Mac
+    # themselves, in "folder", or "" for the usual one. "port" is its page's,
+    # and the one after it is God's Eye View's own. "others" is whether other
+    # people's own lines may use it too, and "node" is the Node setup found.
+    # Off until setup has tried it.
+    "globe": {"on": False, "folder": "", "port": 8871, "others": False, "node": ""},
     # Backups, once a day (backups.py): to a drive, known by the id in a small
     # file on it, and to a private GitHub repository, known by GitHub's own
     # number for it. Setup fills these in once the first one has worked. The
@@ -236,7 +242,8 @@ LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "phone.port": (1
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
           "transcript_days": (1, 3650), "alert_email.port": (1, 65535), "weather.lat": (-90, 90),
           "weather.lon": (-180, 180), "hands_free.minutes": (0, 120), "hands_free.follow_up_s": (0, 300),
-          "traffic.over_min": (0, 120), "traffic.early_min": (0, 60)}
+          "traffic.over_min": (0, 120), "traffic.early_min": (0, 60),
+          "globe.port": (1024, 65534)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (

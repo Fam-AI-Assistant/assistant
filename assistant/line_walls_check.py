@@ -68,6 +68,7 @@ OPENS = {
     "search": "web_search", "pictures": "web_search", "browser": "browser", "spend": "paid", "usage": "usage",
     "helpers": "jobs", "desk": "jobs", "reminders": "reminders", "messages": "reminders", "screen": "screen", "phone": "screen",
     "documents": "documents", "drafts": "documents", "weather": "weather", "briefing": "briefing", "upkeep": "upkeep", "traffic": "reminders",
+    "globe": "screen",
     "house": "house", "notes": "notes", "lists": "shared_lists", "day": "my_day", "grown_ups": "tell_grown_up",
     "child": "about_child", "claude_ai_Gmail": "mail", "claude_ai_Google_Calendar": "calendar"}
 A_JOBS = ("search", "drafts", "notes", "helpers")            # all a background job is ever handed

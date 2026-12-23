@@ -59,6 +59,7 @@ happened. `CLAUDE.md` here tells it how to go about it.
 | It finds no pictures | They need all three keys: `./setup.sh open keys`. And they show only beside the orb, so it has to be open and the screen unlocked |
 | It can't say how long a drive takes | `.venv/bin/python -m assistant.system_check` says whether it's your TomTom key or home's address, then `./setup.sh open traffic` |
 | No reminder to leave came for an appointment | `docs/traffic.md`, "From your calendar", says which ones it leaves alone. The calendar has to be connected, and the appointment needs one full address |
+| The globe doesn't open, or the page is black | `.venv/bin/python -m assistant.system_check` says whether it can start. Then `docs/globe.md`, "When something's wrong" |
 | It can't find your mail or calendar | `.venv/bin/python -m assistant.connections`. If one isn't connected: claude.ai, Settings, Connectors |
 | A background job doesn't start | It may be waiting for quiet hours to end, or for your plan to fill up again. Ask, "What's happening with my jobs?" |
 

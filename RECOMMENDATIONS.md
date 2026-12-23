@@ -33,6 +33,8 @@ answered. We recommend all three on for everybody.
 | Morning recap | `./setup.sh open morning recap` | Your pick |
 | Traffic, and when to leave: TomTom is told where your home is | `./setup.sh open traffic` | Off, unless traffic decides when you leave |
 | Your calendar watched for when to leave | the same | Your pick, if your appointments have their places |
+| The globe: another maker's program, which you put on the Mac | `./setup.sh open globe` | Off, unless you'd like one to look at |
+| The globe moved from other people's phones | the same | No |
 | Backup to a drive of yours, locked with your own password | `./setup.sh open backup drive` | On: it's how you get its memory back if this Mac breaks |
 | Backup to a private GitHub repository of yours | `./setup.sh open github backup` | On, if you're fine with GitHub keeping its notes; if not, the drive is enough |
 
@@ -480,6 +482,14 @@ only passes on one question that's already written, the program reads the answer
 an invitation you haven't answered doesn't count. A reminder from there goes to
 the owner alone. Without it, a stranger's invitation could give orders, or your
 appointments could show on the family's screen.
+
+**The globe is somebody else's program, kept at arm's length** (`gev_globe.py`,
+`gev_steer.js`, `globe_tool.py`). It runs only if every file in its folder is the
+version this was tried with, it's given none of your keys but its own TomTom one, and
+nothing in its folder is changed. Only this Mac reaches it, and what costs money by the
+use is shut. The assistant can send it only the steps on a list, and never where anybody
+is. What it says about the world counts as an outsider's words. Without it, an update
+nobody had looked at could run here, or a ship's name could give orders.
 
 **An alert email goes only to an address that's proved** (`alerts.py`). It goes
 from your own account to the same address, over an encrypted connection or not

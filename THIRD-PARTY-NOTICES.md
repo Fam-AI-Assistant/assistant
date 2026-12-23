@@ -96,6 +96,16 @@ github.com/obsidianmd/obsidian-releases), at the version and checksum in
 `assistant/obsidian.py`. It isn't open source: it's free to use under its own
 terms, at obsidian.md/terms.
 
+## A program the owner can bring
+
+God's Eye View by Bilawal Sidhu (github.com/bilawalsidhu/gods-eye-view) isn't part of
+this project or packed with it, and setup doesn't bring it. It's under the MIT license,
+which comes with it. An owner who wants the globe puts it on the Mac by `docs/globe.md`, at
+the commit in `assistant/gev_globe.py`. The assistant starts it as a program of its own,
+and `assistant/gev_steer.js`, which is this project's, is loaded into its page while it
+runs. What it shows comes from many public sources, each with its own terms: its
+`DATA_SOURCES.md` and `THIRD_PARTY_NOTICES.md` name them.
+
 ## A program setup can bring
 
 ffmpeg isn't part of this project or packed with it. Only when the owner turns on

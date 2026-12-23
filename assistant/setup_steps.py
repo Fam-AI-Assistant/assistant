@@ -19,6 +19,8 @@
   premium voice, and after the choices: weather, what to follow, alert email,
   morning recap, traffic, looks, backups
                 the extras, each off until it's asked for (setup_extras.py)
+  globe         after traffic: a live globe on the Mac's screen, from a program
+                the owner puts there (setup_globe.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
                 child or a guest). Nobody is the owner but the person setting
@@ -74,7 +76,7 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_home, setup_people, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
+    orb_build, permissions, private_logs, setup_extras, setup_globe, setup_home, setup_people, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
     wake_name,
     what_they_have)
 from assistant.setup_engine import (
@@ -124,7 +126,7 @@ conversation can find things.)
 """
 # The settings the program reads only when it starts, so changing one of these
 # by itself takes a restart (take_hold).
-AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice", "elevenlabs", "traffic")
+AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice", "elevenlabs", "traffic", "globe")
 
 
 # ---- the steps -----------------------------------------------------------------------------
@@ -914,6 +916,7 @@ STEPS = (
     Step("alert email", setup_extras.email, setup_extras.email_now),
     Step("morning recap", setup_extras.recap, setup_extras.recap_now),
     Step("traffic", setup_extras.traffic, setup_extras.traffic_now),
+    Step("globe", setup_globe.globe, setup_globe.globe_now),
     Step("looks", setup_extras.orb_looks, lambda _: looks.words(), owner_only=False),
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step(setup_people.STEP, setup_people.each_person, setup_people.now_words, parts=setup_people.PARTS,

@@ -25,7 +25,7 @@ import sys
 import time
 
 from assistant import (
-    alerts, backups, choices, config, credentials, drive_watch, ha_events, heartbeat, home_assistant, home_basics,
+    alerts, backups, choices, config, credentials, drive_watch, gev_globe, ha_events, heartbeat, home_assistant, home_basics,
     house_rules, household, install_steps, line_walls_check, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry,
     tailscale_watch, traffic, vendor_status)
 
@@ -183,6 +183,10 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
     probs += drive_watch.problems()
     if traffic.on():
         fine.append("Traffic: on" + (", and your calendar is watched for when to leave." if traffic.settings()["calendar"] else "."))
+    if gev_globe.on():
+        wrong = gev_globe.problem()
+        (probs if wrong else fine).append(f"The globe is switched on, but it can't start. {wrong}" if wrong
+                                          else "The globe: on. It starts when it's asked for.")
     return probs, fine
 
 

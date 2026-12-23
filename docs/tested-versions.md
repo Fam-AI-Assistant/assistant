@@ -114,6 +114,8 @@ real thing, so watch the first time:
 - Mail and calendar, connected to a real account.
 - Traffic, as a whole: a key pasted in setup, a reminder to leave that went off on the road, and a calendar watched for one. Its
   questions to TomTom and to Google Calendar were each tried once with the real thing, on public places, on 2026-12-23.
+- The globe, by voice, on a screen, in Safari, with any key, or through setup's own window. On 2026-12-23 every kind of step was
+  tried with the real God's Eye View, at commit 591f299d, with Node 26.15.1 and Chrome 159 with no window.
 - A backup to a real drive, or to a real GitHub account, and getting one back from GitHub.
 - A phone, a real house, or hands-free with a real voice in a real room. The second person in
   the drill had no phone, so `docs/household.md` was tried only as far as the Mac goes.

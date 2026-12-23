@@ -72,7 +72,7 @@ them. How soon it locks is in System Settings, Lock Screen.
 | Tailscale, for your phone | Only with the phone | Free for personal use |
 | Apple's developer program, for your phone | No | About $99 a year. `docs/iphone-app.md`, "Free or paid", says what you get for it |
 | A premium voice | No | ElevenLabs' price |
-| A TomTom key, for traffic | No | Free, up to far more than a home asks |
+| A TomTom key, for traffic, and another for the globe | No | Free, up to far more than a home asks |
 
 [What you can add, and what each thing costs](features.md) has the prices, and what each
 one needs.
@@ -511,12 +511,14 @@ delete nothing before step 6.
   Claude Code is there too, so look before you delete anything.
 - **The keys, at the companies that gave them to you.** Deleting them here doesn't
   switch them off there. Do that on each one's own page: Brave, Google, ElevenLabs,
-  LiveKit, TomTom. Delete the app password for the alert email at your mail service.
+  LiveKit, TomTom (one for traffic, one for the globe). Delete the app password for the alert email at your mail service.
 - **Gmail and Google Calendar,** at claude.ai, under Settings, Connectors.
 - **What macOS remembers.** The assistant's name can stay in the lists under
   Privacy & Security. In the Library folder of your home folder there's a small
   settings file, `Preferences/local.assistant.orb.plist`, and an empty folder,
   `Logs/Assistant`. With the app gone they do nothing, and you can delete both.
+- **God's Eye View,** if you put it here for the globe: the folder `gods-eye-view` in your
+  home folder, with any keys you gave it. And Node, if you got it only for that.
 - **Tailscale and Xcode,** if you got them only for this.
 
 **Check:** restart the Mac. There's no orb, nothing of its in the menu bar, and
