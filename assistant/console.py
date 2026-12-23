@@ -48,7 +48,7 @@ import asyncio
 import re
 import time
 
-from assistant import config, household, looks, usage_gate, usage_log, usage_meters
+from assistant import config, household, line_walls_check, looks, usage_gate, usage_log, usage_meters
 from assistant.vlog import log
 
 EFFORTS = tuple(e for e in config.CHOICES["effort"] if e)
@@ -202,6 +202,8 @@ async def run(desk, verb: str) -> str:
 
 async def _run(desk, verb: str) -> str:
     line = desk.line
+    if await asyncio.to_thread(line_walls_check.closed, line):     # the daily check has shut it: nothing runs there
+        return await asyncio.to_thread(line_walls_check.says, line)
     if verb == "usage":
         return await asyncio.to_thread(usage_words, line)
     if verb == "clear":

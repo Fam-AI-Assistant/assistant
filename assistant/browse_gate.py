@@ -14,7 +14,8 @@ search box. It presses a button only after pointing at it and hearing yes, one
 press to a yes, and never one that pays, orders or signs up, and never on a
 page that asks for a password, a card or a code. Those are the person's own.
 
-The safe-search and video rules for a child's line come with the household setup.
+Where the owner wants it filtered for a child (household.filtered), adult sites
+stay closed too. A child's line has no browser unless the owner gives it one.
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import quote_plus, unquote_plus, urlsplit, urlunsplit
 
-from assistant import household, json_state, safe_web, secret_shapes, yes_words
+from assistant import household, json_state, line_walls_check, safe_web, secret_shapes, yes_words
 
 KINDS = ("page", "redirect", "window", "frame", "link", "app")
 LOG_DAYS = 30
@@ -93,7 +94,9 @@ def check(line: str, url: str, kind: str = "page", driver: str = "person") -> Ve
     try:
         if not household.may(line, "browser"):
             return Verdict(False, why="the browser is off on this line", close=True)
-        strict = household.tier(line) != household.OWNER
+        if line_walls_check.closed(line, "browser", "web_search"):     # its filter is the search's
+            return Verdict(False, why="it's closed for now, until a problem the daily check found is mended", close=True)
+        strict = household.filtered(line)
         why = ("that isn't something the browser asks" if kind not in KINDS or driver not in ("person", "assistant")
                else "the assistant doesn't open other apps" if kind == "app" and driver == "assistant"
                else safe_web.problem(url, strict))

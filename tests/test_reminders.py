@@ -377,6 +377,70 @@ class Setting(RemCase):
         self.assertIn("Cancelled", reminders.cancel(OWNER, private))
 
 
+class WhoseItIs(RemCase):
+    """A personal reminder is its own person's, whoever set it, and a child's is their grown-ups' too."""
+
+    def setUp(self):
+        super().setUp()
+        self.email_on()
+        p = mock.patch.object(reminders, "_private_way", return_value="phone")      # as when Alex's phone is in
+        p.start()
+        self.addCleanup(p.stop)
+
+    def seen(self, line):
+        return {r["id"] for r in reminders.upcoming(line)}
+
+    def test_another_adults_isnt_the_owners(self):
+        theirs = self.add(line="alex-phone", who=["me"], scope="personal", text="Buy Sam a present")["id"]
+        for line in (OWNER, "robin-tablet", "jo-phone", hh.MAC):
+            self.assertNotIn(theirs, self.seen(line), line)
+            self.assertIn("No reminder of yours", reminders.cancel(line, theirs), line)
+        self.assertEqual(self.seen("alex-phone"), {theirs})
+        self.assertIn("Cancelled", reminders.cancel("alex-phone", theirs))
+
+    def test_one_the_owner_set_for_somebody_is_both_of_theirs(self):
+        rid = self.add(who=["Alex"], scope="personal", text="Ring the dentist")["id"]
+        self.assertEqual((self.seen(OWNER), self.seen("alex-phone"), self.seen("jo-phone")), ({rid}, {rid}, set()))
+
+    def test_a_childs_is_seen_by_who_looks_after_them_if_the_owner_said_so(self):
+        row = {"id": "0" * 12, "scope": reminders.PERSONAL, "who": ["robin"], "set_on": "robin-tablet", "set_by": "robin.kid", "text": "x"}
+
+        def sees():
+            return [line for line in (OWNER, "alex-phone", "jo-phone", hh.MAC) if reminders._sees(line, row)]
+        self.assertEqual(sees(), [])                                      # nobody's until it's answered
+        hh.answer("robin", grown_ups=[], grown_ups_see=["reminders"])
+        self.assertEqual(sees(), [OWNER])
+        hh.answer("robin", grown_ups=["alex"])
+        self.assertEqual(sees(), [OWNER, "alex-phone"])
+        hh.answer("robin", grown_ups_see=["notes"])
+        self.assertEqual(sees(), [])
+
+    def test_one_left_by_somebody_whos_gone_is_the_owners_to_end_unread(self):
+        rid = self.add(line="alex-phone", who=["me"], scope="personal", text="Buy Sam a present", every="day")["id"]
+        d = hh.raw()
+        d["people"].pop("alex")
+        d["lines"].pop("alex-phone")
+        hh.save(d)
+        self.assertEqual(self.seen(OWNER), {rid})
+        self.assertNotIn(rid, self.seen(hh.MAC))
+        self.assertNotIn("present", reminders.describe(reminders._row(rid)))
+        said = reminders.cancel(OWNER, rid)
+        self.assertIn("Cancelled", said)
+        self.assertNotIn("present", said)
+
+    def test_trouble_with_another_adults_says_whose_and_never_what(self):
+        for line, text, quoted in (("alex-phone", "Buy Sam a present", False), (OWNER, "Buy Alex a present", True)):
+            rid = self.add(line=line, who=["me"], scope="personal", text=text)["id"]
+            with mock.patch.object(alerts, "owner") as told:
+                reminders._tell(reminders._row(rid), "A reminder didn't go out", lambda what: f"{what} didn't go out. Please pass it on.")
+            (_, said), more = told.call_args
+            self.assertEqual(text in said, quoted, said)
+            if not quoted:
+                self.assertIn("a personal one for Alex", said)
+                self.assertIn("Please let them know.", said)
+                self.assertNotIn(text, repr(more))
+
+
 # ---- reminders: going out -------------------------------------------------------------------------------------
 
 class GoingOut(RemCase):

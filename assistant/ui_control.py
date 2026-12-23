@@ -174,7 +174,7 @@ def server(phone: OnPhone):
                      "; ".join(f"{k}: {v[0]}" for k, v in PLACES.items())}}})
     async def show_tool(given):
         what = str((given or {}).get("what") or "")
-        if lockdown.refused(phone.line, "mcp__phone__show_on_phone"):
+        if await asyncio.to_thread(lockdown.refused, phone.line, "mcp__phone__show_on_phone"):
             return _reply("This line has no phone screen.")
         if not asked():
             return _reply(NOBODY_ASKED)
@@ -187,7 +187,7 @@ def server(phone: OnPhone):
     @tool("close_on_phone", "Put away what's on top of the conversation on their phone, when they ask.",
           {"type": "object", "properties": {}})
     async def close_tool(_given):
-        if lockdown.refused(phone.line, "mcp__phone__close_on_phone"):
+        if await asyncio.to_thread(lockdown.refused, phone.line, "mcp__phone__close_on_phone"):
             return _reply("This line has no phone screen.")
         if not asked():
             return _reply(NOBODY_ASKED)
@@ -200,7 +200,7 @@ def server(phone: OnPhone):
     @tool("phone_screen", "Which screen the phone in their hand last said it has open. What's on a document that's up: "
           "read_screen.", {"type": "object", "properties": {}})
     async def screen_tool(_given):
-        if lockdown.refused(phone.line, "mcp__phone__phone_screen"):
+        if await asyncio.to_thread(lockdown.refused, phone.line, "mcp__phone__phone_screen"):
             return _reply("This line has no phone screen.")
         what = on_it(phone)
         return _reply(f"Their phone's app has {what} open." if what else "Their phone hasn't said what it has open.")

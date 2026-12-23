@@ -570,6 +570,25 @@ def level(line_id: str | None, what: str) -> str:
     return CHANGE if here.tier == OWNER else getattr(here.answers, what)
 
 
+def filtered(line_id: str | None) -> bool:
+    """Whether what's looked up here is filtered for a child: the search, the
+    pictures, the browser and any page that's read. Never on the owner's own
+    line; everywhere else as the owner answered, and until they have, it is. The
+    check for dangerous pages isn't this: that one's on for everybody."""
+    here = line(line_id)
+    return here.tier != OWNER and here.answers.filtered
+
+
+def rule(line_id: str | None, which: str) -> bool:
+    """Whether one of the three switches that are each person's own is on for
+    this line: "ask_first", "outside_is_data" or "fresh_words". The owner's
+    (choices.py) are for their own line and the Mac; anybody else's are what the
+    owner answered for them, and on until they have."""
+    from assistant import choices             # it brings in setup, which asks this module
+    here = line(line_id)
+    return choices.is_on(which) if line_id == MAC or here.tier == OWNER else getattr(here.answers, which)
+
+
 def sees_plan(line_id: str | None) -> bool:
     """Whether the plan's own meters and its dollars are said here: on the owner's
     line only. Usage switched on for somebody else is their own counts."""

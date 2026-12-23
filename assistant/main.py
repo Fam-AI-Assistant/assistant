@@ -56,6 +56,9 @@ Terminal window). It runs:
                     summed up when it grows long and the line is quiet
                     (compaction.py), and kept warm only if the owner turned
                     that on (warmup.py)
+  the wall check    before any line opens: whether each one really has only
+                    what the owner gave it (line_walls_check.py). Upkeep does
+                    it again once a day
   the loops         reminders, background jobs, the weather, scores, news
                     and markets panels, the morning recap, backups,
                     upkeep, the phone's door (phone_door.py), which stays
@@ -96,7 +99,7 @@ from pathlib import Path
 
 from assistant import (
     backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, ha_events, heartbeat, home_assistant, house_rules, household, job_names,
-    line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
+    line_walls_check, line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     ui_control, upkeep, usage_gate, usage_meters, web_search)
 from assistant.config import CFG, REPO
@@ -686,6 +689,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
             loop.add_signal_handler(sig, stop.set)
     flight_recorder.record(None, "assistant started", "with the voice" if voice else "without the voice")
     signals.clear()                           # nothing from before this start (what was said included) is shown again
+    await asyncio.to_thread(line_walls_check.at_start)
     jobs = deferred.Runner(servers=job_tools)
     screens = phone_screens.Screens()
     phones = phone_turns.Phones(conversation_tools, jobs.wake, screens)

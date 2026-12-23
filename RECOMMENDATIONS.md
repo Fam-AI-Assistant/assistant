@@ -14,6 +14,11 @@ Nothing said at the Mac and no background job can change them. (These checks
 read a command's text, so they stop the plain ways in, not someone set on
 hiding what they're doing; at the Mac nothing has a shell that could try.)
 
+Three of them, "Ask before acting", "Outside text is data" and "After outside
+text, acting needs fresh words", are here for your own line and the Mac. For
+anybody else each one is your answer for that person, and on until you've
+answered. We recommend all three on for everybody.
+
 | What | How to change it | We recommend |
 |---|---|---|
 | What the assistant at the Mac may open of yours: mail, calendar, notes, background jobs, documents, the briefing, the self-check, spending, the shell and the Mac's files | `.venv/bin/python -m assistant.mac_use` | All of it closed if others use the Mac; your pick if only you do (the shell and files off either way) |
@@ -90,15 +95,17 @@ is why opening something further sends you a security alert.
 
 **Web pages are checked before they open** (`safe_web.py`). Only ordinary
 https addresses, never this Mac or your home network, never a site on your
-closed list, adult sites closed for everyone but you, and Google Safe
-Browsing says it's clean right then (no answer is a no). Without it, it can
+closed list, adult sites closed wherever the search is filtered (below), and
+Google Safe Browsing says it's clean right then (no answer is a no). Without it, it can
 open anything a search or a message points to.
 
 **An address that came in an email never opens** (`web_guard.py`). Whoever
 asks. Without it, a phishing link is one request away.
 
-**Search is filtered for a child on every line but yours**
-(`web_search.py`, `pictures.py`). Some words aren't searched, the search's
+**Search is filtered for a child wherever you say** (`household.py`,
+`web_search.py`, `pictures.py`). It's your answer for each person, and until
+you've given one it's on for everybody but you. We recommend it on for a child,
+a guest and the Mac, and off for another adult. With it on, some words aren't searched, the search's
 own filter is at its strictest, adult sites are dropped, and each picture is
 checked by Google before it's shown (the `picture_check` setting; with no
 picture key, no pictures). The assistant fetches each one, makes a new file of
@@ -148,6 +155,12 @@ notes. Anything else needs a yes, and nobody's there to give one, so it's
 refused and the job says what it would have done. Without it, unattended work
 can send, change and delete.
 
+**People take turns with background jobs** (`deferred.py`). One job runs at a
+time. Whoever's had one longest ago goes next, and at most five can wait for
+anybody but you. "Run it now" gets past the line, and past a wait for the plan
+or quiet hours, so it's yours, and only somebody else's if you give it to them.
+Without it, one person's five jobs would hold up everybody else's.
+
 **Background work waits when your plan runs low** (`usage_gate.py`,
 `fanout_guard.py`). Jobs hold near the plan's limits, a job can't start a
 crowd of helpers without the gate pricing it, and nothing starts that would
@@ -194,6 +207,18 @@ open to their grown-ups only if you say so, and only when they ask about that
 child by name. Putting a note in the shared place always asks first. Without
 it, anyone with notes could ask for anyone's. The walls are the assistant's:
 you can still open any file on your own Mac.
+
+**The walls are tried at every start and once a day** (`line_walls_check.py`).
+It tries, on each line, for what you didn't give it: other people's notes, a
+child's things, your mail, the tools, the saved passwords. It asks no model and
+sends nothing anywhere. If something's open that shouldn't be, or it can't
+finish, everybody else's line stops and says so, and on your own line and the
+Mac only the part that failed is shut. You get a security alert saying what it
+found, and it tries again every fifteen minutes. The same check runs whenever
+an answer of yours about somebody changes. To run it yourself:
+`.venv/bin/python -m assistant.line_walls_check`. It can only try what it knows
+to try, so it's a second look, not a promise. Without it, a change to the code
+could open somebody's things and nobody would know.
 
 **Your instructions stay yours** (`brain.py`, `boot_file.py`). The CLAUDE.md in
 your notes is read on your own line, and at the Mac only while your notes are
@@ -405,7 +430,10 @@ whoever has a lost phone can't hide that it got in.
 
 **One way to remind anyone** (`reminders.py`). Every reminder goes through
 one runner that checks it went out. Gentle unless asked: once, and once more
-the next day if nobody opened it.
+the next day if nobody opened it. A personal one is seen by the person it's for
+and whoever set it, and a child's by their grown-ups if you said so. Another
+adult's isn't yours to read: if it doesn't go out, you hear whose it was and
+never what it said.
 
 **Its conversations ignore your own Claude Code settings**
 (`brain.py`). A conversation uses only the notes folder's settings, never the

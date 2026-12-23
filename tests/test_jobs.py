@@ -119,6 +119,15 @@ class TheList(Case):
             with self.assertRaises(deferred.Refused):
                 add("four")
 
+    def test_five_waiting_each_for_anybody_but_the_owner(self):
+        hh.answer("alex", on=["jobs"])
+        for n in range(5):
+            add(f"alex {n}", line="alex-phone")
+        with self.assertRaisesRegex(deferred.Refused, "5 jobs"):
+            add("one more", line="alex-phone")
+        for n in range(6):
+            add(f"sam {n}")                                               # the owner's aren't counted with them
+
     def test_a_damaged_file_is_left_alone(self):
         job = add()
         (hh.folder(OWNER) / "jobs" / "0123456789ab.json").write_text("{oops")
@@ -337,6 +346,78 @@ class Running(RunnerCase):
         self.assertEqual(deferred.get(OWNER, second["id"])["state"], deferred.WAITING)
         await self.runner.step()
         self.assertEqual(deferred.get(OWNER, second["id"])["state"], deferred.DONE)
+
+    async def test_people_take_turns(self):
+        for who in ("alex", "robin"):
+            hh.answer(who, on=["jobs"])
+        now = time.time()
+        for n in range(3):
+            add(f"alex {n}", line="alex-phone", now=now - 100 + n)
+        add("robin", line="robin-tablet", now=now - 50)
+        add("sam", now=now - 10)
+        order = []
+        for n in range(5):
+            self.assertEqual(await self.runner.step(now + n), deferred.DONE)
+            order.append(self.brains[-1].line)
+        self.assertEqual(order, ["alex-phone", "robin-tablet", OWNER, "alex-phone", "alex-phone"])
+        add("alex again", line="alex-phone", now=now + 10)
+        late = add("robin again", line="robin-tablet", now=now + 20)       # Robin's last one started before Alex's
+        await self.runner.step(now + 30)
+        self.assertEqual(deferred.get("robin-tablet", late["id"])["state"], deferred.DONE)
+
+    async def test_said_to_run_now_goes_first_and_only_from_who_may(self):
+        now = time.time()
+        for who, may in (("alex", True), ("robin", False)):
+            hh.answer(who, on=["jobs"], run_now=may)
+        add("sam", now=now - 60)
+        add("alex", line="alex-phone", now=now - 30)
+        add("robin", line="robin-tablet", now=now - 40)
+        self.assertIsNone(deferred.run_now("robin-tablet", "run it now"))
+        self.assertTrue(deferred.run_now("alex-phone", "run it now"))
+        self.assertFalse(deferred.says_run_now(hh.MAC, "run it now"))
+        await self.runner.step()
+        self.assertEqual(self.brains[-1].line, "alex-phone")
+        hh.answer("alex", run_now=False)
+        self.assertFalse(deferred.says_run_now("alex-phone", "run it now"))
+
+    async def test_one_thats_held_doesnt_hold_up_somebody_who_said_now(self):
+        hh.answer("alex", on=["jobs"], run_now=True)
+        add("sam", now=time.time() - 60)
+        add("alex", line="alex-phone")
+        self.assess.return_value = held()
+        self.assertEqual(await self.runner.step(), "held")
+        self.assertIn(OWNER, [line for line, _ in self.told])
+        deferred.run_now("alex-phone", "run it now")
+        self.assertEqual(await self.runner.step(), deferred.DONE)
+        self.assertEqual(self.brains[-1].line, "alex-phone")
+
+    async def test_one_thats_running_when_its_line_is_shut_carries_on_later(self):
+        job = add()
+        shut = []
+        self.script.update(hang=True, hung=asyncio.Event())
+        with mock.patch.object(deferred.line_walls_check, "closed", lambda line, *items: bool(shut)):
+            going = asyncio.ensure_future(self.runner.step())
+            await self.script["hung"].wait()
+            shut.append(1)
+            self.assertEqual(await asyncio.wait_for(going, 5), "closed")
+            got = deferred.get(OWNER, job["id"])
+            self.assertEqual((got["state"], got["delivered"], got.get("ended_at")), (deferred.WAITING, job["delivered"], job.get("ended_at")))
+            self.assertEqual((self.finished, self.told), ([], []))
+            self.assertEqual(await self.runner.step(), "closed")
+            shut.clear()
+            self.script.pop("hang")
+            self.assertEqual(await self.runner.step(), deferred.DONE)
+        self.assertIn("already ran partway", self.brains[-1].asked[0]["text"])
+
+    async def test_one_line_the_daily_check_shut_holds_up_nobody_else(self):
+        hh.answer("alex", on=["jobs"])
+        theirs = add("alex", line="alex-phone", now=time.time() - 60)
+        mine = add("sam")
+        with mock.patch.object(deferred.line_walls_check, "closed", lambda line, *items: line == "alex-phone"):
+            self.assertEqual(await self.runner.step(), deferred.DONE)
+            self.assertEqual(await self.runner.step(), "closed")
+        self.assertEqual(deferred.get(OWNER, mine["id"])["state"], deferred.DONE)
+        self.assertEqual(deferred.get("alex-phone", theirs["id"])["state"], deferred.WAITING)
 
     async def test_the_report_is_what_it_said_last(self):
         add()
@@ -591,9 +672,8 @@ class JobsAndTheDeskInTheConversation(Conversation):
         self.assertFalse(await self.permitted(live, "Write", file_path=inside))
 
     async def test_a_job_never_gets_the_desks_tools(self):
-        b = await self.brain(job=True, servers={"desk": object(), "usage": object()})
-        self.assertNotIn("desk", Claude.made[-1].options.mcp_servers)
-        self.assertIn("usage", Claude.made[-1].options.mcp_servers)
+        b = await self.brain(job=True, servers={name: object() for name in lockdown.SERVERS})
+        self.assertEqual(set(Claude.made[-1].options.mcp_servers), {"search", "drafts", "notes", "helpers"})      # nothing else, whoever's it is
         self.assertIn("helpers", b._servers)
 
     async def test_the_desk_has_no_shell_or_files(self):

@@ -388,6 +388,12 @@ class ThroughTheDoor(PhoneCase):
         self.nowhere("zebra")
         self.assertEqual((await self.held(forget=True), await self.held()), ("read me my zebra mail", ""))
 
+    async def test_a_line_the_daily_check_has_shut_asks_no_model_when_locked_either(self):
+        with mock.patch.object(phone_turns.line_walls_check, "closed", lambda line, *items: True), \
+                mock.patch.object(phone_turns.line_walls_check, "says", lambda line: "I'm being fixed."):
+            self.assertIn("I'm being fixed.", [x.get("said") for x in await self.talk(HEY + "what's a zebra")])
+        locked_brain.answer.assert_not_called()
+
     async def test_what_was_said_to_a_locked_phone_can_be_fetched_again_for_two_minutes(self):
         locked_brain.answer.return_value = "Four."
         m = str(uuid.uuid4())

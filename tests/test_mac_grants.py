@@ -251,7 +251,7 @@ class NotesAndResultsAreOutsideText(Conversation):
                 yield "Gutters is done."
             d.brain = mock.Mock(error=None, session=None, bound=hh.binding("mac"))
             d.brain.ask = fake_ask
-            d.bound, d.day = hh.binding("mac"), desk.today()
+            d.bound, d.day, d.rules = hh.binding("mac"), desk.today(), d._rules()
             said = await d.tell_results()
         self.assertEqual(said, "Gutters is done.")
         self.assertEqual(seen, {"own_words": "", "outside": "a background job's report"})

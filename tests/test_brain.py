@@ -17,7 +17,7 @@ from claude_agent_sdk import (
     AssistantMessage, PermissionResultAllow, RateLimitEvent, ResultMessage, StreamEvent, TextBlock, ToolUseBlock)
 from claude_agent_sdk.types import RateLimitInfo
 
-from assistant import boot_file, brain, config, hooks, json_state, lockdown, spend_gate, web_search
+from assistant import boot_file, brain, config, hooks, household, json_state, lockdown, spend_gate, web_search
 
 SID = "11111111-2222-3333-4444-555555555555"
 
@@ -136,6 +136,29 @@ class WhatItsGiven(Conversation):
         with mock.patch.dict(config.CFG, {"permission_mode": "bypassPermissions"}):     # only the choice counts
             self.assertEqual(brain.Brain("mac")._options().permission_mode, "default")
         self.assertFalse(brain.Brain(OWNER)._options().strict_mcp_config)
+
+    async def test_each_persons_three_switches_are_their_own(self):
+        def now(line):
+            o = brain.Brain(line)._options()
+            return o.permission_mode, brain.OTHERS_WORDS in o.system_prompt["append"]
+        asks = ("default", True)
+        household.answer("alex", ask_first=False)
+        self.assertEqual((now("alex-phone"), now("jo-phone"), now(OWNER), now("mac")), (("bypassPermissions", True), asks, asks, asks))
+        self.assertEqual(brain.Brain("alex-phone", job=True)._options().permission_mode, "default")
+        household.answer("alex", ask_first=True, outside_is_data=False)
+        self.assertEqual((now("alex-phone"), now(OWNER)), (("default", False), asks))
+        with mock.patch.object(brain.choices, "is_on", return_value=False):         # the owner's own say nothing about them
+            self.assertEqual((now("jo-phone"), now(OWNER), now("mac")), (asks, ("bypassPermissions", False), ("bypassPermissions", False)))
+
+    async def test_fresh_words_are_each_persons_own_too(self):
+        for on in (True, False):
+            household.answer("alex", on=["mail"], mail=household.CHANGE, fresh_words=on)
+            b = await self.brain("alex-phone")
+            await self.say(b, "what does it say?", [done()], own_words="what does it say?", outside="a page")
+            self.assertEqual(bool(await self.call(b, MAIL_SEND)), on)
+        b = await self.brain()                                                    # and the owner's is still on
+        await self.say(b, "what does it say?", [done()], own_words="what does it say?", outside="a page")
+        self.assertTrue(await self.call(b, MAIL_SEND))
 
     async def test_the_checks_are_in_every_conversation_and_a_broken_one_blocks(self):
         for line in (OWNER, "mac"):

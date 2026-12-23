@@ -822,6 +822,13 @@ class Upkeep(UpCase):
         with mock.patch.object(vendor_status, "run"), mock.patch.object(signin_expiry, "run"):
             self.assertEqual(list(upkeep.tick(NOW))[-2:], ["phone app", "alerts waiting"])
 
+    def test_the_wall_check_is_in_every_round(self):
+        with mock.patch.object(vendor_status, "run"), mock.patch.object(signin_expiry, "run"), \
+                mock.patch.object(upkeep.line_walls_check, "look", return_value="passed") as look:
+            did = upkeep.tick(NOW)
+        look.assert_called_once_with(NOW)
+        self.assertEqual((next(iter(did)), did["walls"]), ("walls", "passed"))
+
     def test_one_check_going_wrong_never_stops_the_rest(self):
         with mock.patch.object(vendor_status, "run", side_effect=RuntimeError("boom")), \
                 mock.patch.object(signin_expiry, "run", return_value="fine") as signin, \
@@ -875,7 +882,7 @@ class SelfCheck(UpCase):
             self.assertEqual(system_check.servers(line), {})
             self.assertIn("isn't on this line", system_check.tool_answer(line, {}))
         self.assertIn("upkeep", system_check.servers(OWNER))
-        self.assertIn("upkeep", brain.DESKS_OWN)                            # a background job never has it
+        self.assertNotIn("upkeep", brain.A_JOBS)                            # a background job never has it
         self.assertIn("system_check", desk.instruction(OWNER))
         self.assertNotIn("system_check", desk.instruction("mac"))
 

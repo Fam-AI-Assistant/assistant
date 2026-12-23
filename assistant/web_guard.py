@@ -19,7 +19,8 @@ It goes by words, loosely. It can only say no to something nobody asked for;
 whether a thing is allowed at all was decided before this (lockdown.py).
 
 It's our recommended default: the owner can switch the holding off at the
-Mac's keyboard (choices.py, "fresh words"). Off, outside text is still marked,
+Mac's keyboard (choices.py, "fresh words") for their own line and the Mac, and
+answers it for each other person (household.rule). Off, outside text is still marked,
 but nothing waits for the person's words because of it. An address from an
 email still never opens, a button that counts still needs words asking, and
 an open page that's been read still holds everything until it's closed.
@@ -33,7 +34,7 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from assistant import browse_gate, choices, hooks, household, json_state, lockdown, safe_web, yes_words
+from assistant import browse_gate, hooks, household, json_state, lockdown, safe_web, yes_words
 from assistant.vlog import log
 
 INTO_THE_NEXT_S = 2 * 3600
@@ -271,7 +272,7 @@ class TurnGuard:
             if why:
                 return why
         if tool == "WebFetch":
-            why = safe_web.problem(given.get("url"), strict=household.tier(self.line) != household.OWNER)
+            why = safe_web.problem(given.get("url"), strict=household.filtered(self.line))
             if why:
                 return f"That page stays closed: {why}. Say so, and don't look for another way to it."
         if reads_outside(tool, given):
@@ -287,7 +288,7 @@ class TurnGuard:
         if kind != "press" and browse_gate.reading(self.line) and not (house and self._door(tool, given)):
             return ("A web page is open and you've read it, so nothing else that acts runs until it's closed. Tell "
                     "them, and if they still want it, close the page first.")
-        if kind != "press" and not choices.is_on("fresh_words"):
+        if kind != "press" and not household.rule(self.line, "fresh_words"):
             return ""                         # the owner's choice: outside text doesn't hold anything back
         if house and kind in ("ways", "guard"):
             return ""                         # it goes by their own words or a yes to its own question, whatever was read

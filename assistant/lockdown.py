@@ -40,14 +40,18 @@ was asked for and what's open now, and never sends mail or changes the
 calendar (`then` below).
 
 A tool server built later adds its row to SERVERS. Until it does, nobody but
-the owner can reach it.
+the owner can reach it. It needs one in line_walls_check.py too, which is
+written out separately on purpose: at every start and once a day, that tries
+all of this against what the owner answered. While it has something closed,
+every call on that line, or for that one thing on the owner's line and the Mac,
+is refused here.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
-from assistant import household
+from assistant import household, line_walls_check
 
 NOTHING = re.compile(r"(?!)")
 
@@ -242,9 +246,21 @@ def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, 
     else:
         ok = household.may(line, server.feature)
     if ok:
-        return ""
+        return _shut(line, tool, server.feature if server else "")
     return ("This line doesn't have that. Say so plainly and don't look for another way to it. The owner decides "
             "what each line has, from setup.")
+
+
+def _shut(line: str | None, tool: str, item: str) -> str:
+    """Why it's closed for now, though the line has it, or "" (line_walls_check.py).
+    By what this file calls it, and by what the check does: either may be wrong."""
+    if not line_walls_check.closed(line, item, *line_walls_check.about(tool)):
+        return ""
+    if not line_walls_check.only_items(line):
+        return ("Nothing runs on this line until a problem the daily check found is mended. Say this, and no more: "
+                f"\u201c{line_walls_check.says(line)}\u201d")
+    return ("That's closed for now: the daily check found a problem with it, and it stays shut until that's mended. Say so "
+            "plainly, and don't look for another way to it.")
 
 
 OPENED = {"mail": "their mail", "calendar": "their calendar", "notes": "their notes", "jobs": "background jobs",

@@ -26,11 +26,13 @@ import time
 
 from assistant import (
     alerts, backups, choices, config, credentials, ha_events, heartbeat, home_assistant, home_basics,
-    house_rules, household, install_steps, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
+    house_rules, household, install_steps, line_walls_check, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry,
+    tailscale_watch, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
-         "backups", "privacy")
+         "backups", "privacy", "walls")
 DISK = "/System/Volumes/Data"
+WALLS_SHUT = "the check on who can reach what found a problem, so some of it is shut until that's mended"
 LOW_GB, DANGER_GB = 20.0, 8.0
 KEYS = {"brave-search": "web search", "safe-browsing": "checking what web search finds (without it, nothing is shown)"}
 
@@ -197,9 +199,23 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
     return [], ["Only this Mac account can open the assistant's own folder."]
 
 
+def walls(now: float | None = None) -> tuple[list[str], list[str]]:
+    """The newest wall check. It never says whose line or what was found: this can be read out at the Mac."""
+    got = line_walls_check.standing(now)
+    if household.load().problem:
+        return [], []                         # setup's own item says so
+    if got is None:
+        return [], ["Who can reach what hasn't been checked since something changed. The assistant does that by itself while it's running."]
+    if got["ok"]:
+        hours = int(max(0.0, (time.time() if now is None else now) - got["at"]) // 3600)
+        return [], ["Every line has only what the owner gave it, checked " + (f"{hours} hour{'s' if hours != 1 else ''} ago."
+                                                                             if hours else "within the hour.")]
+    return [WALLS_SHUT + ". Running python -m assistant.line_walls_check at the Mac says what it found"], []
+
+
 CHECKS = {"running": running, "orb": orb, "signin": signin, "services": services, "disk": disk,
           "install": install, "setup": setup, "alerts": reaching, "backups": backed_up,
-          "privacy": privacy}
+          "privacy": privacy, "walls": walls}
 
 
 def everything(now: float | None = None) -> tuple[list[str], list[str]]:
@@ -243,6 +259,8 @@ def recap_problems(now: float | None = None) -> list[str]:
     if why:
         out.append(why)
     out += vendor_status.problems(now)
+    if not (line_walls_check.standing(now) or {"ok": True})["ok"]:
+        out.append(WALLS_SHUT)
     free = _free_gb()
     if free is not None and free < LOW_GB:
         out.append(f"the Mac has only {free:.0f} gigabytes free")
@@ -273,7 +291,8 @@ def servers(line: str | None) -> dict:
     @tool("system_check", "Check whether the assistant itself is working: everything, or one of running (its own "
           "parts), orb (whether it's open, and whether the voice is muted), signin (when the Claude sign-in runs "
           "out), services (outages at Anthropic, Google and the rest), disk, install (whether all of it is here), "
-          "setup, alerts (whether the owner can be reached), backups (how the last ones went) or privacy. It only looks.", {
+          "setup, alerts (whether the owner can be reached), backups (how the last ones went), privacy or walls (whether each line "
+          "has only what the owner gave it). It only looks.", {
               "type": "object", "properties": {"item": {"type": "string", "enum": list(ITEMS)}}})
     async def check_tool(given):
         return _reply(await asyncio.to_thread(tool_answer, line, given or {}))

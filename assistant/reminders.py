@@ -48,7 +48,11 @@ Who may set what: the owner's own line, either kind, for anyone in the
 household. Every other line, the Mac's included: family reminders, and a
 grown-up's line a personal one for its own person. Each line sees the
 reminders it set, the personal ones for its own person and every family one,
-and may cancel the ones it set; the owner sees and cancels them all.
+and may cancel the ones it set; the owner may cancel any they see. A child's
+personal ones are seen by the grown-ups who look after them too, where the
+owner said so for that child. Another adult's are nobody else's, the owner's
+included: if one doesn't go out, the owner hears only whose it was. One left by
+somebody who isn't in the household any more is the owner's to cancel, unread.
 
 Every change of a reminder is one locked step from a fresh read, and only if
 it's still in the state the step expects, so a cancel a second before it goes
@@ -535,13 +539,40 @@ def _owners_line(line: str | None) -> bool:
 
 
 def _sees(line: str | None, r: dict) -> bool:
-    if _owners_line(line):
-        return True
-    ln = household.load().lines.get(line or "")
+    house = household.load()
+    ln = house.lines.get(line or "")
     if ln is None:
         return False
-    for_them = ln.person is not None and r["scope"] == PERSONAL and r["who"] == [ln.person.id]
-    return r["scope"] == FAMILY or for_them or _set_here(line, r)
+    return (r["scope"] == FAMILY or _set_here(line, r) or ln.person is not None and _theirs(house, ln.person.id, r)
+            or _nobodys(house, r) and _owners_line(line))
+
+
+def _nobodys(house: household.Household, r: dict) -> bool:
+    """A personal one whose person isn't in the household any more. The owner may
+    end it, since nobody else can."""
+    return r["scope"] == PERSONAL and not any(pid in house.people for pid in r["who"])
+
+
+def _quoted(r: dict) -> str:
+    return f"\"{r['text']}\"" if _owner_may_read(r) or not _nobodys(household.load(), r) else "(its words were only theirs)"
+
+
+def _theirs(house: household.Household, pid: str, r: dict) -> bool:
+    """A personal reminder that's this person's own, or a child's they look
+    after and may ask about."""
+    if r["who"] == [pid]:
+        return True
+    kid = house.people.get(r["who"][0]) if len(r["who"]) == 1 else None
+    return kid is not None and household.looks_after(house, pid, kid.id) and household.REMINDERS in kid.answers.grown_ups_see
+
+
+def _owner_may_read(r: dict) -> bool:
+    """Whether the owner hears this reminder's own words when something goes
+    wrong with it: any family one, and a personal one they'd see or set."""
+    house = household.load()
+    owner = next((p for p in house.people.values() if p.tier == household.OWNER), None)
+    return r["scope"] == FAMILY or owner is not None and (
+        r.get("set_by") == f"{owner.id}.{household.OWNER}" or _theirs(house, owner.id, r))
 
 
 def _set_here(line: str | None, r: dict) -> bool:
@@ -556,7 +587,7 @@ def upcoming(line: str | None) -> list[dict]:
 def describe(r: dict) -> str:
     rep = f", every {r['every']}" if r.get("every") else ""
     return (f"{r['id']}: {_clock(r['due'])}{rep}, {r['scope']}, for {_names(r['who'])}"
-            + (", urgent" if r.get("urgent") else "") + f": \"{r['text']}\"")
+            + (", urgent" if r.get("urgent") else "") + f": {_quoted(r)}")
 
 
 def _find(line: str | None, ref: str, items: list[dict]) -> dict | None:
@@ -587,7 +618,7 @@ def cancel(line: str | None, ref: str, now: float | None = None) -> str:
             alert_outbox.withdraw(_tag(r["id"]))
     except OSError:
         return "I can't read the reminder list right now, so nothing changed."
-    return (f"Cancelled the {_clock(r['due'])} reminder: \"{r['text']}\"."
+    return (f"Cancelled the {_clock(r['due'])} reminder: {_quoted(r)}."
             + (" It was going out right then, so it may still show once." if going else ""))
 
 
@@ -603,7 +634,7 @@ def done(line: str | None, ref: str) -> str:
         return "That one hasn't gone out yet. Cancel it if it isn't needed."
     if _end(r["id"], (FIRING, WAITING), "acknowledged", f"marked done from {line}") is None:
         return "That reminder has already finished."
-    return f"Marked done: \"{r['text']}\"."
+    return f"Marked done: {_quoted(r)}."
 
 
 # ---- sending --------------------------------------------------------------------------------------
@@ -738,12 +769,15 @@ def _opened(r: dict) -> bool:
 
 def _tell(r: dict, title: str, says) -> None:
     """Tells the owner about this reminder. `says(what)` words it around how
-    the reminder is named: its own words for the owner's own channels, and for
-    a personal one only "a personal reminder for <name>" on the Mac's shared
-    screen, since its words are that person's alone."""
-    full = says(f"\"{r['text']}\"")
+    the reminder is named: its own words for the owner's own channels, if
+    they're the owner's to read, and for a personal one only "a personal one for
+    <name>" on the Mac's shared screen, since its words are that person's alone."""
     shared = says(f"(a personal one for {_names(r['who'])})") if r["scope"] == PERSONAL else None
-    alerts.owner(title, full, on_screen=shared,
+    if not _owner_may_read(r):
+        alerts.owner(title, shared.replace("Please pass it on.", "Please let them know."), packet=packets.make(
+            "Trouble with a personal reminder.", origin="person", sender="reminders", source="a reminder"))
+        return
+    alerts.owner(title, says(f"\"{r['text']}\""), on_screen=shared,
                  packet=packets.make(f"Trouble with a {r['scope']} reminder.", origin="person", sender="reminders",
                                      why="It quotes the reminder's own words, which a person gave it.",
                                      source="a reminder"))

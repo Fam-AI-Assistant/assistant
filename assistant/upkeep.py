@@ -3,6 +3,9 @@
 """The upkeep checks: one loop inside the program that keeps an eye on everything around it.
 
 Once a minute (main starts it, like the other loops):
+  * the wall check (line_walls_check.py), when the household file has changed,
+    once a day, and every fifteen minutes after one that failed: whether each
+    line has only what the owner gave it. The owner hears when it fails;
   * the outside services' status pages, each when it's due (vendor_status.py);
   * the Claude sign-in's end date, every hour (signin_expiry.py);
   * the Mac's free space, every hour: under 20 gigabytes the owner hears
@@ -31,7 +34,7 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, packets
+from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, line_walls_check, packets
 from assistant import phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
 from assistant.vlog import log
 
@@ -149,7 +152,8 @@ def tick(now: float | None = None) -> dict:
     now = time.time() if now is None else now
     heartbeat.beat("upkeep", now)
     st, did = _state(), {}
-    steps = [("services", lambda: vendor_status.run(now)),
+    steps = [("walls", lambda: line_walls_check.look(now)),
+             ("services", lambda: vendor_status.run(now)),
              ("watchdog", lambda: check_watchdog(now, st)),
              ("restart", lambda: closing_check.look(now))]
     if now - float(st.get("signin_at") or 0) >= SIGNIN_EVERY_S - 30:

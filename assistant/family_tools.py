@@ -564,7 +564,7 @@ def _to_a_child(house: household.Household, me: household.Person, line: str | No
         "however it was heard."]
     if household.may(line, "web_search"):
         n = me.answers.searches_a_day
-        said.append("Looking things up is filtered here: some words and pages just aren't. "
+        said.append(("Looking things up is filtered here: some words and pages just aren't. " if household.filtered(line) else "")
                     + (f"There are {n} searches a day. " if n is not None else "")
                     + "When something isn't looked up, say so kindly, without a lecture and without saying what it was, and that a "
                       "grown-up can help with it.")

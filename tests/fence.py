@@ -10,8 +10,8 @@ owner's notes, or a model run that costs something.
 
 It works through Python's own audit hook, so it holds whatever the code under
 test does in Python. Every Python a test starts loads it too (tests/_site);
-one started in a way that would skip it is refused. No imports from this repo:
-it runs before anything else does.
+one started in a way that would skip it is refused. It imports nothing from
+this repo until it's in place: it runs before anything else does.
 """
 import atexit
 import fcntl
@@ -168,6 +168,22 @@ def _at_the_end():
         os._exit(1)
 
 
+def _no_wall_check():
+    """Every saved household file would bring on a wall check, a second or so
+    each. So nothing's shut here, but where the check itself is what's tried
+    (tests/test_line_walls.py puts it back)."""
+    global WALL_CHECK
+    sys.path[:0] = [os.path.dirname(HERE)] if os.path.dirname(HERE) not in sys.path else []
+    from assistant import line_walls_check
+    WALL_CHECK = {name: getattr(line_walls_check, name) for name in ("closed", "look", "at_start")}
+    line_walls_check.closed = lambda line, *items: False
+    line_walls_check.look = lambda now=None: ""
+    line_walls_check.at_start = lambda: None
+
+
+WALL_CHECK = {}
+
+
 def install(child=False):
     global _on, _hits
     if _on:
@@ -188,3 +204,5 @@ def install(child=False):
     _hits = os.environ[HITS]
     sys.dont_write_bytecode = True
     sys.addaudithook(_hook)
+    if not child:
+        _no_wall_check()

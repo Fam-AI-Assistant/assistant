@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Searching the web through Brave, on the owner's own key.
 
-On every line but the owner's it's filtered for a child, since one may be
-listening: some words aren't searched at all, the search's own filter is at its
-strictest, and adult sites and wording are dropped. Every result's address is
-checked with Google Safe Browsing on every line, and if that can't be done
-nothing is shown. What comes back is words only.
+Where the owner says so it's filtered for a child: some words aren't searched
+at all, the search's own filter is at its strictest, and adult sites and
+wording are dropped. That's every line but the owner's until they answer
+otherwise for somebody (household.filtered); we suggest it for a child, a guest
+and the Mac. Every result's address is checked with Google Safe Browsing on
+every line, and if that can't be done nothing is shown. What comes back is
+words only.
 
 On a line of their own, everybody but the owner has a number of searches a day,
 pictures too, which is the owner's to say (household.Answers.searches_a_day), so
@@ -46,7 +48,7 @@ LOG_DAYS = 90
 MOST = 8
 LONGEST = 200
 
-# Not searched, and dropped from what comes back, on every line but the owner's.
+# Not searched, and dropped from what comes back, where it's filtered.
 _NOT_HERE = re.compile(
     r"\b(?:nudes?|naked|nudity|sex|sexy|sexual|porn\w*|xxx|nsfw|hentai|boobs?|tits|lingerie|strippers?|onlyfans|"
     r"erotic\w*|fetish\w*|milf|escorts?|camgirls?|hookups?|rule ?34|gore|gory|beheading|decapitat\w+|corpses?|"
@@ -70,7 +72,7 @@ class Found:
 
 
 def strict(line: str | None) -> bool:
-    return household.tier(line) != household.OWNER
+    return household.filtered(line)
 
 
 def not_here(words: str) -> bool:

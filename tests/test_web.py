@@ -238,6 +238,21 @@ class Searching(Web):
         self.assertTrue(web_search.search("something sly", "mac").refused)
         self.assertFalse(web_search.search("something sly", OWNER).refused)
 
+    def test_filtered_by_the_owners_answer_for_that_person(self):
+        self.results = [self.result(title="Nude people")]
+        for line, who in (("alex-phone", "alex"), ("robin-tablet", "robin"), ("jo-phone", "jo"), ("mac", household.MAC)):
+            self.assertTrue(web_search.strict(line), line)                # until it's answered
+            for filtered in (False, True):
+                household.answer(who, on=["web_search"], filtered=filtered)
+                self.sent.clear()
+                got = web_search.search("a gory film", line)
+                self.assertEqual(got.refused, web_search.NOT_HERE if filtered else "", (line, filtered))
+                got = web_search.search("people", line)
+                self.assertEqual([bool(got.results), self.sent[-1]["safesearch"] == "strict"], [not filtered, filtered], (line, filtered))
+        self.assertFalse(web_search.strict(OWNER))
+        for line in ("nobody", "", None):
+            self.assertTrue(web_search.strict(line), line)
+
     def test_so_many_a_day_each(self):
         self.results = [self.result()]
         household.answer("robin", on=["web_search"], searches_a_day=2)
@@ -490,6 +505,13 @@ class Browser(Web):
             self.assertTrue(got.close and not got.ok, line)
         self.switch(OWNER, [])
         self.assertTrue(self.go().close)
+
+    def test_adult_sites_by_the_owners_answer_for_that_person(self):
+        for filtered in (True, False):
+            household.answer("alex", on=["browser"], filtered=filtered)
+            self.assertEqual(self.go("https://porn.example.org/", line="alex-phone").ok, not filtered)
+        self.bad = {"https://bad.example.org/"}
+        self.assertFalse(self.go("https://bad.example.org", line="alex-phone").ok)      # dangerous is for everybody
 
     def test_the_log_has_sites_and_nothing_else(self):
         self.go("https://www.example.com/private?name=sam")

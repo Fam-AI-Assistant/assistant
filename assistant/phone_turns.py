@@ -80,7 +80,7 @@ import time
 from urllib.parse import parse_qsl
 
 from assistant import (
-    console, desk as desk_mod, devices, handsfree, household, json_state, locked_brain, phone_door, phone_replies, secret_shapes,
+    console, desk as desk_mod, devices, handsfree, household, json_state, line_walls_check, locked_brain, phone_door, phone_replies, secret_shapes,
     talk_line, transcript, wake_word, warmup)
 from assistant.phone_replies import ANSWERED, BUSY, LOST, NOTHING, STOPPED, TROUBLE
 from assistant.vlog import log
@@ -884,6 +884,8 @@ class Phones:
                 if stops == handsfree.OFF:
                     self.talks.end(phone)
                 voice.say(handsfree.SAYS[stops])
+            elif await asyncio.to_thread(line_walls_check.closed, phone.line):       # the daily check has shut it: no model hears it
+                voice.say(await asyncio.to_thread(line_walls_check.says, phone.line))
             else:
                 words = await locked_brain.answer(phone.line, text) if side == handsfree.LOCKED else ""
                 if not words and not reply.unwanted:

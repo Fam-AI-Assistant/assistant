@@ -43,8 +43,8 @@ import time
 
 from assistant import brain as brain_mod
 from assistant import (
-    compaction, console, deferred, desk_tools, family_tools, handsfree, home_basics, household, job_names, json_state, messages, notes_tool,
-    notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, ui_control, vault_scope)
+    compaction, console, deferred, desk_tools, family_tools, handsfree, home_basics, household, job_names, json_state,
+    line_walls_check, messages, notes_tool, notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, ui_control, vault_scope)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -276,6 +276,7 @@ class Desk:
         self.house = ""                       # what it was told about the house as it began (home_basics.about)
         self.notes = ""                       # ...and about whose notes it reaches, and who reaches theirs (vault_scope.about)
         self.family = ""                      # ...and about the family's own tools, and being a child's (family_tools.about)
+        self.rules: tuple = ()                # which of the switches were on, and what the wall check had closed (_rules)
         self.told: list[str] = []             # jobs the last tell_results claimed
         self.told_to = ""                     # ...from whose records
         self._told = messages.NOTHING          # what was sent to the line, in front of this turn
@@ -314,7 +315,7 @@ class Desk:
             self.model, self.effort = "", None
         self.day, self.bound = day, bound
         self.house, self.notes = home_basics.about(self.line), vault_scope.about(self.line)
-        self.family = family_tools.about(self.line)
+        self.family, self.rules = family_tools.about(self.line), await asyncio.to_thread(self._rules)
         self.brain = self._make(todays_session(self.line, bound=self.bound))
         await self.brain.start()
 
@@ -332,6 +333,12 @@ class Desk:
             await self.start()                # the same one, told what the owner says now about whose notes open to whom
         elif self.family != await asyncio.to_thread(family_tools.about, self.line):
             await self.start()                # the same one, with what the owner answered for them as it is now
+        elif self.rules != await asyncio.to_thread(self._rules):
+            await self.start()                # the same one, asking first (or not) as it's answered now
+
+    def _rules(self) -> tuple:
+        """What a conversation only takes in as it starts."""
+        return (household.rule(self.line, "ask_first"), household.rule(self.line, "outside_is_data"), brain_mod.shut_at_the_start(self.line))
 
     async def _ready(self) -> None:
         await self._open_todays()
@@ -414,7 +421,11 @@ class Desk:
 
     async def ask(self, text: str, own_words: str | None = None, outside: str = "", images: list[dict] | None = None):
         """Says this to the desk and gives back each sentence of the answer.
-        Arguments as brain.Brain.ask."""
+        Arguments as brain.Brain.ask. On a line the daily check has shut, no
+        model hears it: a fixed sentence is all there is."""
+        if await asyncio.to_thread(line_walls_check.closed, self.line):
+            yield await asyncio.to_thread(line_walls_check.says, self.line)
+            return
         await self._ready()
         words = text if own_words is None else own_words
         since = time.time()
@@ -446,7 +457,11 @@ class Desk:
     async def tell_results(self) -> str:
         """What to say about the line's finished jobs, or "" if none. Each one
         is claimed here, so it's told once; if it never got said, `not_told()`
-        puts it back. Only the person who asked for a job is told it."""
+        puts it back. Only the person who asked for a job is told it, and
+        nothing's told on a line the daily check has shut."""
+        self.told = []
+        if await asyncio.to_thread(line_walls_check.closed, self.line):
+            return ""
         self.told_to = await asyncio.to_thread(household.binding, self.line)   # whoever has the line now
         claim = asyncio.ensure_future(asyncio.to_thread(self._claim, self.told_to))
         try:

@@ -45,7 +45,7 @@ import asyncio
 import contextlib
 import time
 
-from assistant import compaction, console, line_quiet, spend_gate, transcript, warmup
+from assistant import compaction, console, line_quiet, line_walls_check, spend_gate, transcript, warmup
 from assistant.vlog import log
 
 ANSWER_WAIT_S = 75                            # a question to the person, before no answer counts as no
@@ -291,6 +291,8 @@ class TalkLine:
         it when it's long and the line is quiet, or keep it warm. What it did."""
         now = self.now()
         brain = self.desk.brain
+        if await asyncio.to_thread(line_walls_check.closed, self.line):
+            return ""                         # the daily check has shut it: nothing's asked of a model here
         if brain is None:
             if not self.opens_early or now - self.started < warmup.START_DELAY_S \
                     or warmup.why_not_open(open_already=False, busy=self.busy):

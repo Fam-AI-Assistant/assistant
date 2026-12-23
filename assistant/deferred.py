@@ -5,9 +5,11 @@ works through it.
 
 The front desk keeps every conversation turn short. Anything that needs real
 digging, or changes files or notes, it hands here with `add`: a brief in its
-own words and a short name. The runner takes the jobs one at a time, oldest
-first, each in a conversation of its own (brain.Brain with job=True), so a
-long job never holds up the person talking.
+own words and a short name. The runner takes the jobs one at a time, each in a
+conversation of its own (brain.Brain with job=True), so a long job never holds
+up the person talking. People take turns: whoever's had one longest ago goes
+next, with the oldest of theirs, so nobody's five hold up everybody else's. One
+that has to wait holds up nobody but its own person.
 
 What a job may do on its own is a short fixed list (hooks.job_allows): read,
 search the web, run commands that only look, and write or change notes in the
@@ -20,10 +22,15 @@ which a web page could have steered, so a job's own words are always what the
 person said in the turn it came from (`asked`), never the brief. A turn with
 no words of theirs, like a job's report being told, can't start a job.
 
-The runner holds a job, without ever stopping one that's running:
-  * while the plan is low (usage_gate.may_start). The owner's "run it now"
-    lets the next waiting job past a hold or the stop line, never into a bill;
-  * in quiet hours, unless the owner said run it now;
+The runner holds a job, without stopping one that's running, but for the third:
+  * while the plan is low (usage_gate.may_start). "Run it now" lets their next
+    waiting job past a hold or the stop line, never into a bill, and past
+    everybody else's. It's the owner's, and anybody's they gave it to
+    (household.Answers.run_now), never the Mac's;
+  * in quiet hours, unless they said run it now;
+  * while the daily check has their line, or background jobs, closed
+    (line_walls_check.py). One that's running then is stopped, and carries on
+    once it's open again;
   * while a job is paused because the plan's limit was reached. That job
     picks up again after the reset, told to carry on from where it stopped.
 
@@ -42,7 +49,8 @@ At the Mac, where the owner chose to let background jobs be started
 (household.MAC_ITEMS "jobs"), a job keeps what was open there when it was
 asked for (`mac`) and gets the lesser of that and what's open when it runs,
 never sending mail or changing the calendar (lockdown.at_mac). Fewer may wait
-there at once (MOST_WAITING_AT_MAC), since anyone at the Mac can ask. The
+there at once (MOST_WAITING_AT_MAC), since anyone at the Mac can ask, and on
+anybody's phone but the owner's (MOST_WAITING_EACH). The
 owner closing jobs there, or their answer lapsing, cancels every one still
 waiting and stops one that's running.
 
@@ -70,14 +78,15 @@ import threading
 import time
 from pathlib import Path
 
-from assistant import apns, config, flight_recorder, household, hooks, job_names, json_state, lockdown, messages, \
+from assistant import apns, config, flight_recorder, household, hooks, job_names, json_state, line_walls_check, lockdown, messages, \
     notice_memory, packets, private_logs, secret_shapes, usage_gate
 from assistant.vlog import log
 
 WAITING, RUNNING, PAUSED, DONE, BLOCKED, FAILED, CANCELLED = (
     "waiting", "running", "paused", "done", "blocked", "failed", "cancelled")
 ENDED = (DONE, BLOCKED, FAILED, CANCELLED)
-MOST_WAITING = 20                             # per line: a runaway can't fill the disk
+MOST_WAITING = 20                             # the owner's line: a runaway can't fill the disk
+MOST_WAITING_EACH = 5                         # anybody else's: they share one plan, and one runner
 MOST_WAITING_AT_MAC = 5                       # the Mac's: anyone in the room can ask for one
 BRIEF_MAX = 4000
 WORDS_MAX = 4000
@@ -184,7 +193,7 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
         deep: bool = True, now: float | None = None) -> dict:
     """Takes a job for this line. `asked` is what the person said, word for
     word, in the turn it came from; it's all a job counts as asking, and if
-    the owner said "run it now" in it, this job may start now. `outside` names
+    somebody who may said "run it now" in it, this job may start now. `outside` names
     what outside text that conversation had read. Refused if this line has no
     jobs, or there's no brief, or nobody's words asked for it."""
     now = time.time() if now is None else now
@@ -193,6 +202,8 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
     asked = kept_words(asked)
     if not household.may(line, "jobs"):
         raise Refused("this line doesn't have background jobs")
+    if line_walls_check.closed(line, "jobs"):
+        raise Refused("background jobs are closed for now: the daily check found a problem, and they open again once it's mended")
     if not brief:
         raise Refused("say what the job is")
     if not asked:
@@ -202,7 +213,7 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
         open_ = [j for j in jobs(line, who) if j.get("state") in (WAITING, RUNNING, PAUSED)]
         if any(j.get("brief") == brief for j in open_):
             raise Refused("that job is already waiting or running")
-        most = MOST_WAITING_AT_MAC if line == household.MAC else MOST_WAITING
+        most = _most_waiting(line)
         if len(open_) >= most:
             raise Refused(f"{most} jobs are already waiting; let some finish first")
         job = {"id": secrets.token_hex(6), "line": line, "who": who, "name": job_names.clean(name), "brief": brief,
@@ -217,6 +228,12 @@ def add(line: str | None, brief: str, *, name: str = "", asked: str = "", outsid
         job = json_state.write(folder / f"{job['id']}.json", job)
     flight_recorder.record(line, "job taken", job_names.label(job))
     return dict(job)
+
+
+def _most_waiting(line: str | None) -> int:
+    if line == household.MAC:
+        return MOST_WAITING_AT_MAC
+    return MOST_WAITING if household.tier(line) == household.OWNER else MOST_WAITING_EACH
 
 
 def find(line: str | None, ref: str) -> dict | None:
@@ -259,8 +276,9 @@ def cancel(line: str | None, ref: str) -> dict:
 
 
 def says_run_now(line: str | None, words: str) -> bool:
-    """The owner, on their own line, saying to run it now."""
-    if household.tier(line) != household.OWNER or household.shared(line):
+    """The owner, or somebody they gave this to, saying on their own line to run it now."""
+    here = household.line(line)
+    if household.shared(line) or here.tier != household.OWNER and not here.answers.run_now:
         return False
     words = " ".join(str(words or "").replace("\u2019", "'").split())
     m = _RUN_NOW.search(words)
@@ -269,8 +287,8 @@ def says_run_now(line: str | None, words: str) -> bool:
 
 
 def run_now(line: str | None, words: str, now: float | None = None) -> dict | None:
-    """The owner's own words, handed over by their own line before the model
-    sees them. If they say to run it now, the next waiting job may start past
+    """Somebody's own words, handed over by their own line before the model sees
+    them. If they may say to run it now, and do, their next waiting job may start past
     a hold, the stop line or quiet hours (never into a bill: usage_gate.py).
     It's used up when that job starts. The job it applies to, or None (a job
     handed off in the same turn gets it from its own words, in `add`)."""
@@ -695,13 +713,14 @@ class Runner:
 
     async def step(self, now: float | None = None) -> str:
         """One look: starts at most one job and runs it to the end. What
-        happened: "idle", "paused", "quiet", "held", "dropped" or the job's end.
+        happened: "idle", "paused", "closed", "quiet", "held", "dropped" or the
+        job's end.
         Only one step runs at a time, so a job still marked running here was
         left by a runner that's gone, and is sorted out first."""
         now = time.time() if now is None else now
         await asyncio.to_thread(mac_closed, now)
         house = await asyncio.to_thread(household.load)
-        waiting, paused = [], []
+        waiting, paused, last = [], [], {}
         for line in house.lines:
             await asyncio.to_thread(left_behind, line, now)
             who = await asyncio.to_thread(household.binding, line)
@@ -710,6 +729,7 @@ class Runner:
                 for left in await asyncio.to_thread(recover, now, [line], who):
                     await self._call(asyncio.to_thread, push_ended, line, left["id"], who)
                 mine = await asyncio.to_thread(jobs, line, who)
+            last[who] = max([last.get(who, 0.0), *(float(j.get("started_at") or 0) for j in mine)])
             for j in mine:
                 if j.get("state") == PAUSED:
                     if float(j.get("paused_until") or 0) > now:
@@ -723,26 +743,49 @@ class Runner:
             return "paused"                   # the plan's limit is the whole plan's: nothing else starts
         if not waiting:
             return "idle"
-        line, job, who = min(waiting, key=lambda lj: (float(lj[1].get("asked_at") or 0), lj[1]["id"]))
-        if not await asyncio.to_thread(household.may, line, "jobs"):
-            await asyncio.to_thread(update, line, job["id"], lambda j: j.update(
-                state=FAILED, ended_at=now, delivered=False,
-                error="This line no longer has background jobs, so it didn't start.") if j.get("state") == WAITING
-                else None, who)
-            return "dropped"
+        why_not = ""                          # the first one's reason, when nobody's can start
+        for line, job, who in self._in_turn(waiting, last):
+            if not await asyncio.to_thread(household.may, line, "jobs"):
+                await asyncio.to_thread(update, line, job["id"], lambda j: j.update(
+                    state=FAILED, ended_at=now, delivered=False,
+                    error="This line no longer has background jobs, so it didn't start.") if j.get("state") == WAITING
+                    else None, who)
+                return "dropped"
+            held = await self._held_back(line, job, now)
+            if not held:
+                return await self._run(line, job["id"], who)
+            why_not = why_not or held
+        return why_not
+
+    async def _held_back(self, line, job, now: float) -> str:
+        """Why this one can't start yet: "closed", "quiet" or "held", or "".
+        Its person hears of a hold, once."""
+        if await asyncio.to_thread(line_walls_check.closed, line, "jobs"):
+            return "closed"
         if not job.get("said_now_at") and await asyncio.to_thread(household.is_quiet):
             return "quiet"
         standing = await asyncio.to_thread(usage_gate.assess, now)
-        if not usage_gate.may_start(standing, job.get("said_now_at"), now, job.get("model") or ""):
-            numbers = await asyncio.to_thread(household.sees_plan, line)
-            why = await asyncio.to_thread(waits_because, job, standing, numbers, now)
-            await self._notice(line, f"held:{job['id']}:{standing.get('level')}",
-                               f"{job_names.label(job)} is waiting: {why or 'the plan is running low'}.")
-            if numbers:
-                await self._notice(line, "plan:" + str(standing.get("level")),
-                                   await asyncio.to_thread(usage_gate.to_tell, standing, now))
-            return "held"
-        return await self._run(line, job["id"], who)
+        if usage_gate.may_start(standing, job.get("said_now_at"), now, job.get("model") or ""):
+            return ""
+        numbers = await asyncio.to_thread(household.sees_plan, line)
+        why = await asyncio.to_thread(waits_because, job, standing, numbers, now)
+        await self._notice(line, f"held:{job['id']}:{standing.get('level')}",
+                           f"{job_names.label(job)} is waiting: {why or 'the plan is running low'}.")
+        if numbers:
+            await self._notice(line, "plan:" + str(standing.get("level")),
+                               await asyncio.to_thread(usage_gate.to_tell, standing, now))
+        return "held"
+
+    @staticmethod
+    def _in_turn(waiting: list[tuple], last: dict[str, float]) -> list[tuple]:
+        """Each person's next job, whoever goes first first: said to run now,
+        then whoever's last one started longest ago, then who asked first."""
+        def now_then_oldest(it):
+            return not it[1].get("said_now_at"), float(it[1].get("asked_at") or 0), it[1]["id"]
+        nexts: dict[str, tuple] = {}
+        for it in sorted(waiting, key=now_then_oldest):
+            nexts.setdefault(it[2], it)
+        return sorted(nexts.values(), key=lambda it: (not it[1].get("said_now_at"), last.get(it[2], 0.0), *now_then_oldest(it)))
 
     def _servers(self, line) -> dict:
         try:
@@ -796,7 +839,7 @@ class Runner:
             if brain is not None:
                 with contextlib.suppress(Exception):
                     await brain.stop()
-        if result["state"] != PAUSED:
+        if result["state"] not in (PAUSED, WAITING):
             result.setdefault("ended_at", time.time())
         saved = await asyncio.to_thread(update, line, jid, lambda j: self._ended(j, result, watch.wrote_at), who)
         if saved is None:
@@ -805,8 +848,10 @@ class Runner:
             log("[jobs] a job's line changed hands while it ran; it's kept for whoever asked, and nobody is told")
             return saved["state"]
         flight_recorder.record(line, "job " + {DONE: "finished", BLOCKED: "stopped short", FAILED: "didn't finish",
-                                               CANCELLED: "stopped as asked", PAUSED: "paused"}[saved["state"]],
+                                               CANCELLED: "stopped as asked", PAUSED: "paused", WAITING: "put back"}[saved["state"]],
                                name, alert=saved["state"] == FAILED)
+        if saved["state"] == WAITING:
+            return "closed"
         if saved["state"] == PAUSED:
             await self._notice(line, f"paused:{jid}:{saved['limit_pauses']}",
                                f"{name} paused: the plan's limit was reached. It picks up again about "
@@ -822,6 +867,9 @@ class Runner:
             j["first_write_at"] = wrote_at
         if result["state"] == PAUSED:
             j.update(state=PAUSED, paused_until=result["paused_until"], limit_pauses=j.get("limit_pauses", 0) + 1)
+            return
+        if result["state"] == WAITING:        # its line was shut in the middle: the next run is told to carry on
+            j.update(state=WAITING)
             return
         changed = bool(j.get("first_write_at"))
         if result["state"] == CANCELLED:
@@ -858,6 +906,8 @@ class Runner:
                     stopped = "cancel"
                 elif time.monotonic() - started > MOST_RUN_S:
                     stopped = "time"
+                elif await asyncio.to_thread(line_walls_check.closed, line, "jobs"):
+                    stopped = "closed"
                 if stopped:
                     break
         finally:
@@ -872,6 +922,8 @@ class Runner:
         said = secret_shapes.cut(watch.last_words() or " ".join(sentences).strip(), RESULT_MAX)
         if stopped == "cancel":
             return {"state": CANCELLED, "result": said}
+        if stopped == "closed":
+            return {"state": WAITING}
         if stopped == "time":
             return {"state": FAILED, "result": said,
                     "error": f"It was still going after {MOST_RUN_S // 3600} hours, so it was stopped."}

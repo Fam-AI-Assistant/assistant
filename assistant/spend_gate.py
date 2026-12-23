@@ -34,6 +34,7 @@ If the records can't be read, nothing is spent.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import fcntl
 import math
@@ -229,7 +230,7 @@ def server(line: str, put=None):
                   "service": {"type": "string", "enum": list(SERVICES)},
                   "uses": {"type": "integer", "description": "How many times it may be used. 1 if left out."}}})
     async def ask_to_spend(given):
-        if lockdown.refused(line, "mcp__spend__ask_to_spend"):
+        if await asyncio.to_thread(lockdown.refused, line, "mcp__spend__ask_to_spend"):
             return reply("Not asked: this line doesn't have that.")
         try:
             r = ask(given.get("what"), given.get("most_dollars"), given.get("service"), line, given.get("uses") or 1)

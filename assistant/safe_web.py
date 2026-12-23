@@ -6,7 +6,7 @@ through here first, and anything in doubt stays closed.
   an ordinary address   https, a real site name, nothing odd built into it
   not the house         never this Mac, the home network or a private one
   not closed            the owner's own list of closed sites, and adult sites
-                        for everybody but the owner
+                        where it's filtered for a child (household.filtered)
   checked right then    Google Safe Browsing said it's clean; no answer is a no
 
 A redirect starts again at the top. The page is then fetched from the very
@@ -53,7 +53,7 @@ _PRIVATE = ("local", "localhost", "internal", "intranet", "lan", "home", "corp",
 _LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 _TOP = re.compile(r"[a-z]{2,63}|xn--[a-z0-9-]{1,59}")
 
-# For everybody but the owner. A short list on top of the search's own strict filter.
+# Where it's filtered (household.filtered). A short list on top of the search's own strict filter.
 _ADULT_IN_NAME = re.compile(
     r"porn|xxx|xvideo|xnxx|xhamster|redtube|spankbang|brazzers|hentai|rule34|nsfw|onlyfans|fansly|chaturbate|"
     r"stripchat|livejasmin|bongacams|camsoda|literotica|erotic|fetish|adultfriendfinder|motherless|tnaflix")
@@ -235,8 +235,8 @@ def _gate(url: str, strict: bool) -> tuple[str, str, list[str]]:
 
 
 def problem(url: str, strict: bool = True) -> str:
-    """Why this address stays closed, or "". `strict` is for anybody but the
-    owner. Looks things up, so call it off the main loop."""
+    """Why this address stays closed, or "". `strict` closes adult sites
+    too (household.filtered). Looks things up, so call it off the main loop."""
     try:
         _gate(url, strict)
         return ""
