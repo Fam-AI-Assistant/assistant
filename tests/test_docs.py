@@ -11,9 +11,12 @@ from importlib import import_module
 from pathlib import Path
 from unittest import mock
 
+import yaml
+
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import backups, boot_file, models, obsidian, orb_build, setup_record, setup_steps
+from assistant import (backups, boot_file, choices, config, dash_markets, dash_scores, household, mac_use, models, obsidian, orb_build,
+                       pictures, setup_record, setup_steps, web_search)
 from tools import build_app
 
 REPO = Path(__file__).resolve().parent.parent
@@ -89,7 +92,7 @@ class WhatItPointsTo(unittest.TestCase):
         seen = 0
         with mock.patch.object(setup_steps, "items", return_value=every):
             for name, text in PAGES.items():
-                for words in re.findall(r"\./setup\.sh open ([a-zA-Z][\w ,']*)`", flat(text)):
+                for words in re.findall(r"\./setup\.sh open ([a-zA-Z][\w ,'-]*)`", flat(text)):
                     seen += 1
                     self.assertIsNotNone(setup_steps.find(words), f"{name}: {words}")
         self.assertGreater(seen, 15)
@@ -155,6 +158,59 @@ class TheGuide(unittest.TestCase):
         order = [steps.index(w) for w in ("assistant.setup_record", "./setup.sh open phone", "**Stop it:**", "**The orb:**",
                                           "**The program:**")]
         self.assertEqual(order, sorted(order))
+
+
+class WhatCanBeAdded(unittest.TestCase):
+    TEXT = PAGES["docs/features.md"]
+    SAYS = ["What you get", "It needs", "It costs", "What leaves the Mac", "On and off"]
+
+    def test_each_one_says_the_same_five_things_and_is_in_the_list_at_the_top(self):
+        each = [h for h in re.findall(r"^## (.+)$", self.TEXT, re.M) if h != "The small switches"]
+        for called in each:
+            self.assertEqual(re.findall(r"^- \*\*(.+?):\*\*", part(self.TEXT, called), re.M), self.SAYS, called)
+        self.assertEqual(re.findall(r"^\| \[(.+?)\]\(#", self.TEXT, re.M), [*each, "The small switches"])
+
+    def test_nothing_setup_can_switch_on_is_left_out(self):
+        """A new step, or a new item on the Mac's menu, needs its own place there, or a line here saying why not."""
+        said = {" ".join(w.split()).lower() for w in re.findall(r"\./setup\.sh open ([a-zA-Z][\w ,'\n-]*)`", self.TEXT)}
+        not_extra = {"notice", "claude", "talk key", "this Mac", "name", "personality", "voice", "household", "quiet hours", "memory",
+                     "the Mac", "mail and calendar", "choices", "looks", "backups", "start", "last check"}
+        # Several of those hold others, which are what's switched on one by one.
+        want = ({step.name for step in setup_steps.STEPS} - not_extra) | set(mac_use.SHORT.values()) | {"backup drive", "GitHub backup"}
+        ours_off = {setup_steps._choice_part(c).name for c in choices.CHOICES if c.recommended == household.OFF}
+        self.assertEqual({w.lower() for w in want | ours_off} - said, set())
+
+    def test_its_numbers_are_the_programs(self):
+        said = flat(self.TEXT)
+        self.assertIn(f"${web_search.EACH * 1000:.0f} for 1,000 searches", said)
+        self.assertIn(f"stops at {web_search._free()} until", said)
+        self.assertEqual(config.DEFAULTS["free_searches"], 1000)
+        self.assertEqual((pictures.TRIED, pictures.SHOWN), (12, 4))      # "up to twelve", "up to four", and its sums
+        self.assertEqual((dash_scores.MOST, dash_markets.MOST), (8, 20))          # "eight teams and twenty stocks"
+        self.assertEqual(set(household.CONNECTED), {"mail", "calendar"})
+
+
+class TheFloorPlan(unittest.TestCase):
+    TEXT = PAGES["docs/floor-plan.md"]
+
+    def test_its_card_can_be_read_and_a_tap_gets_through(self):
+        card = yaml.safe_load(re.search(r"^```yaml\n(.*?)^```", self.TEXT, re.M | re.S).group(1))
+        self.assertEqual(card["type"], "picture-elements")
+        day, glow, icon = card["elements"]
+        self.assertEqual(set(glow["state_image"]), {"on", "off"})        # not yes and no
+        for picture in (*day["elements"], glow):
+            self.assertEqual(picture["style"], {"left": "50%", "top": "50%", "width": "100%", "pointer-events": "none"})
+        self.assertEqual((icon["type"], icon["entity"]), ("state-icon", glow["entity"]))
+        self.assertNotIn("pointer-events", icon["style"])
+
+    def test_every_part_is_listed(self):
+        self.assertEqual(re.findall(r"^(\d+)\. \[(.+?)\]\(#", self.TEXT, re.M), re.findall(r"^## (\d+)\. (.+)$", self.TEXT, re.M))
+
+    def test_it_can_be_found(self):
+        for page in (GUIDE, README, PAGES["docs/features.md"]):
+            self.assertIn("floor-plan.md)", page)
+        for page in (GUIDE, README):
+            self.assertIn("features.md)", page)
 
 
 class ForTheirClaude(unittest.TestCase):

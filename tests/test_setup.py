@@ -878,6 +878,18 @@ class OneByItself(Alone):
         self.assertIs(config.load()["picture_check"], False)
         self.restarted.assert_called_once()
 
+    def test_showing_pictures_unchecked_can_be_taken_back(self):
+        self.set_up()
+        self.open("picture key", ["yes"], keys=[""])
+        self.open("picture key", [""], keys=[""])                          # Return leaves it as it is
+        self.assertIs(config.load()["picture_check"], False)
+        self.open("picture key", ["no"], keys=[""])
+        self.assertIs(config.load()["picture_check"], True)
+        self.open("picture key", ["yes"], keys=[""])
+        code, said = self.open("picture key", keys=[FAKE_KEY])             # a key brings the check back by itself
+        self.assertEqual((code, config.load()["picture_check"]), (0, True), said)
+        self.assertIn("Google looks at every picture", said)
+
     def test_a_changed_notice_is_asked_again_before_anything_is_opened(self):
         self.set_up()
         with mock.patch.object(setup_steps, "NOTICE_DATE", "2027-01-01"):

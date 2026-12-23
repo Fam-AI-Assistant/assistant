@@ -413,8 +413,8 @@ def _email(s: Session):
     failed = False                            # the saved password was tried just now, and it doesn't work
     keep, about = address or "none", (
         "When you're away from this Mac, an email is how it tells you something needs you: a reminder that didn't go out, "
-        "something that stopped working, a refused try at something only you may do. (An alert that comes up on your phone by "
-        "itself isn't built yet.)",
+        "something that stopped working, a refused try at something only you may do. (With the phone app and a paid Apple "
+        "account, it can come up on your phone too.)",
         "It sends from your own mail account to yourself, with a password you make just for this and can take back any time. "
         "It never reads your mail. Type none for no email.")
     while True:

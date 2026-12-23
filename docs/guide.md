@@ -64,11 +64,14 @@ them. How soon it locks is in System Settings, Lock Screen.
 | What | Do you need it? | What it costs |
 |---|---|---|
 | A paid Claude plan | Yes | Anthropic's price. Everybody who talks to it shares that one plan and its limits. We haven't measured how far the smallest one goes. Lots of background jobs, or building new things with Claude Code, use the most |
-| Search, page checking and picture keys | No | Check each one's own price list for how much is free |
+| Search, page checking and picture keys | No | Free up to a point, then by use |
 | Obsidian | Setup brings it | Free |
 | Tailscale, for your phone | Only with the phone | Free for personal use |
 | Apple's developer program, for your phone | No | About $99 a year. `docs/iphone-app.md`, "Free or paid", says what you get for it |
 | A premium voice | No | ElevenLabs' price |
+
+[What you can add, and what each thing costs](features.md) has the prices, and what each
+one needs.
 
 **Have a password manager.** Every key you give the assistant belongs in there
 too, since none of its backups has them.
@@ -272,6 +275,14 @@ Assistant. Take one at a time, and get each working before the next.
 | Your iPhone | [Your iPhone](phone.md), then [putting the app on it](iphone-app.md) | `./setup.sh open phone` |
 | Your house | [Your house, through Home Assistant](home-assistant.md) | `./setup.sh open home assistant` |
 | "Hey" and its name | [Talking to your iPhone without touching it](hands-free.md). It needs the phone first | `./setup.sh open wake name` |
+
+**Everything else you can add** is on one page, with what each thing costs, needs and
+sends out, and where it's switched off again:
+[What you can add, and what each thing costs](features.md).
+
+**A picture of your own floors,** with the lights that are on glowing in it, is something
+you make yourself in Home Assistant with your own Claude Code:
+[Build your own floor plan](floor-plan.md). Nothing in setup switches it on.
 
 **Check:** for the phone, turn its Wi-Fi off and ask it something. For the house,
 work each lock and door once while you're standing beside it.

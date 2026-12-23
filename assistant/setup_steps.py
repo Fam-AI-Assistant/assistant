@@ -549,13 +549,18 @@ def _keys(s: Session, part: str) -> Asking:
             s.kept += 1
             setup_record.note("key", key.name, f"your {key.called.partition(' (')[0]}, in a file of its own")
             s.say("Saved.")
+            if key.secret == "google-vision" and not config.load()["picture_check"]:
+                config.apply(picture_check=True)      # they said to show them unchecked while there was no key
+                s.say("Google looks at every picture before it's shown, from now on.")
     if part != "google-vision" and _saved("brave-search") != _saved("safe-browsing"):
         s.say("Web search won't show anything until both the Brave Search and Safe Browsing keys are saved. "
               "./setup.sh open keys asks for them again.")
-    if part in ("", "google-vision") and config.load()["picture_check"] and not _saved("google-vision"):
-        if (yield yes_no("keys.pictures", "Show pictures anyway, with only the search's own strict filter?", False,
-                         about=("Without the picture key, no pictures from the web are shown at all.",))):
-            config.apply(picture_check=False)
+    if part in ("", "google-vision") and not _saved("google-vision"):
+        unchecked = not config.load()["picture_check"]
+        if (yield yes_no("keys.pictures", "Show pictures anyway, with only the search's own strict filter?", unchecked,
+                         about=("Without the picture key nobody looks at a picture before it's shown. No means no pictures from the "
+                                "web at all.",))) != unchecked:
+            config.apply(picture_check=unchecked)
     return True
 
 
@@ -714,8 +719,8 @@ WAKE_CARD = card(
     "learns it from them. The free allowance is about one name a month. Then an hour and a half of this Mac's time, "
     "about 16 GB of room while it works, and 16 GB of memory.",
     "up to you",
-    "It isn't perfect. It can miss you, most of all with a TV on, and wake now and then when nobody meant it. LiveKit gets the name "
-    "and nothing else: what the phone hears stays on the phone until it wakes.")
+    "It isn't perfect. It can miss you, most of all with a TV on, and wake now and then when nobody meant it. LiveKit gets the name, "
+    "phrases that sound like it and everyday sentences to say, and nothing else: what the phone hears stays on the phone until it wakes.")
 LIVEKIT = "cloud.livekit.io"
 LIVEKIT_KEYS = (
     ("livekit-url", "the project's address (it begins with wss://)", re.compile(r"wss://[\w.-]+\.livekit\.cloud/?"),

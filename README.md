@@ -251,6 +251,8 @@ with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 | See every rule it keeps to, and why | [Our recommendations](RECOMMENDATIONS.md) |
 | Put it on your iPhone | [Your iPhone](docs/phone.md) and [the app](docs/iphone-app.md) |
 | Connect your house | [Home Assistant](docs/home-assistant.md) |
+| See what else you can add, and what each thing costs | [What you can add](docs/features.md) |
+| Make a picture of your own floors, with its lights | [Build your own floor plan](docs/floor-plan.md) |
 | Know what it has been tried on | [Tested versions](docs/tested-versions.md) |
 
 Your own Claude Code can do most of this with you. Open it in the `assistant-app`

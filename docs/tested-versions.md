@@ -61,4 +61,5 @@ real thing, so watch the first time:
 - A real alert email, a real ElevenLabs voice, and pictures with real keys.
 - A backup to a real drive, or to a real GitHub account, and getting one back.
 - A phone, a house, or hands-free with a real voice in a real room.
+- Making a floor plan by the steps in `docs/floor-plan.md`.
 - Taking it off again by the steps in the guide.
