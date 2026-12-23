@@ -646,10 +646,12 @@ class InSetup(World):
         self.through("backups", "", "", "", "")                              # yes, that one, the saved password, no GitHub
         self.assertEqual(config.load()["backups"]["drive"], was)
         self.assertEqual(credentials.get(backups.SECRET), WORDS)
+        there = self.on_the_drive()                                          # one, or two if the minute turned: they're named by it
+        self.assertTrue(there)
         self.through("backups", "no", "")
         self.assertFalse(config.load()["backups"]["drive"]["on"])
         self.assertEqual(credentials.get(backups.SECRET), "")
-        self.assertEqual(len(self.on_the_drive()), 1)                        # what's on the drive stays
+        self.assertEqual(self.on_the_drive(), there)                         # what's on the drive stays
 
     def test_moving_to_another_drive_asks_for_a_password_again(self):
         self.through("backups", "yes", "Stick", WORDS, WORDS, "no")
