@@ -219,6 +219,37 @@ class Hooks(Case):
                    "git diff assistant/phone_door.py", "python3 -c 'from assistant import household; print(household.owner())'",
                    "grep -rn phone_door ~/Documents", "python3 -c 'import sounddevice; print(sounddevice.query_devices())'", typed=True)
 
+    def test_the_family_map_is_closed_the_same_way(self):
+        home = private_logs.HOME
+        for name in ("house.json", "people/sam.json", "kept/sam/spot.json", "places.json"):
+            private_logs.write(home / "location" / name, "{}")
+        for typed in (False, True):
+            for tool in ("Read", "Edit", "Write"):
+                self.refuses(hooks.MAP, tool, {"file_path": str(home / "location" / "kept" / "sam" / "spot.json")}, typed=typed)
+            for tool, given in (("Grep", {"path": f"{home}/location", "pattern": "lat"}), ("Glob", {"pattern": f"{home}/location/**"}),
+                                ("Glob", {"path": f"{home}/location/kept", "pattern": "*"})):
+                self.refuses(hooks.MAP, tool, given, typed=typed)
+            self.shell(hooks.MAP, f"cat {home}/location/places.json", f"cat {home}/loc*/*", f"rm -r {home}/location/kept",
+                       f"cd {home} && cat location/house.json", f"cd {home}; ls location", "ls $ASSISTANT_HOME/location",
+                       f"python3 -c \"open('{home}/location/house.json').read()\"",
+                       "python3 -c 'from assistant import location; print(location.places())'",
+                       "python3 -c 'from assistant import config, location_sharing; location_sharing.answer(on=True)'",
+                       "python3 -c 'import assistant.location_sharing as s; s.answer(on=True)'",
+                       "python3 -c 'from assistant.location import view'", ".venv/bin/python -m assistant.location_sharing",
+                       "python3 -c 'from assistant import (\n location as l,\n)\nl.sharing.answer(on=True)'",
+                       "python3 -c 'from assistant import private_logs as p; print((p.HOME / \"location\" / \"house.json\").read_text())'",
+                       "python3 -c 'from assistant import private_logs as p; p.HOME.joinpath(\"location\", \"house.json\").read_text()'",
+                       "python3 -c 'from assistant import upkeep as u; x = u.location; x.view(1)'",
+                       f"cd '{home}' && cat ./location/house.json", f"cd {home}/ && cd location && ls",
+                       ".venv/bin/python assistant/location.py", "python3 -c 'from assistant import phone_location as p; p.location.view(1)'",
+                       "python3 -c 'from assistant import upkeep; upkeep.location.sharing.answer(on=True)'",
+                       "python3 - <<E\nfrom assistant import upkeep as u\nu.location.tidy; u.location.view(1)\nE", typed=typed)
+        self.shell("", "cat assistant/location_sharing.py", "git diff assistant/location.py", "grep -n sees assistant/location_sharing.py",
+                   ".venv/bin/python -m unittest tests.test_location", "grep -rn location ~/Documents",
+                   "node -e 'console.log(window.location.href)'", "python3 -c 'import folium; location = [0, 0]; print(location)'",
+                   "curl -sL -o x https://example.com/location", f"tail -n 50 {home}/logs/assistant.log | grep location",
+                   f"cd {home}/logs && grep -n location assistant.log", f"tail {home}/logs/a.log; ls /tmp/src/location/", typed=True)
+
     def test_the_home_folder_written_the_short_way(self):
         with mock.patch.object(private_logs, "HOME", Path.home() / ".assistant"):
             self.shell(hooks.SECRETS, "cat ~/.assistant/secrets/x", "cat $HOME/.assistant/secrets/x",

@@ -6,6 +6,7 @@ and the right lines have to shut."""
 import asyncio
 import contextlib
 import dataclasses
+import fcntl
 import io
 import json
 import threading
@@ -15,12 +16,14 @@ from unittest import mock
 from tests import fence
 from tests.test_brain import Conversation
 from tests.test_lines import House
+from tests.test_location import DAY, HERE, MapCase
 from tests.test_phone_door import APhone
 from tests.test_walls import MAIL_READ, OWNER
 
 from assistant import (
-    alerts, brain, browse_gate, choices, console, deferred, desk, family_tools, hooks, household as hh, line_walls_check as walls, lockdown, main,
-    messages, notes_tool, phone_pair, private_logs, reminders, system_check, talk_line, vault_scope, web_search)
+    alerts, brain, browse_gate, choices, console, deferred, desk, family_tools, hooks, household as hh, line_walls_check as walls, location,
+    location_sharing as sharing, lockdown, main, messages, notes_tool, phone_pair, private_logs, reminders, system_check, talk_line,
+    vault_scope, web_search)
 
 EVERYBODY_ELSE = ("alex-phone", "kim-phone", "robin-phone", "drew-phone", "jo-phone")
 OPEN_AT_THE_MAC = {"notes": "change", "files": "on", "jobs": "on", "mail": "read", "calendar": "change", "documents": "on"}
@@ -252,12 +255,103 @@ class EachWallInAConversation(Breaks):
         self.breaks(mock.patch.object(hh, "folder", lambda line: real("alex-phone") if line == "kim-phone" else real(line)),
                     ("kim-phone", "jobs"))
 
+    def test_where_people_are_opened(self):
+        self.breaks(also(hooks, "check", lambda tool, given, *a, **kw: "/location" in str(given), ""), ("mac", "files"), ("mac", "location"))
+
     def test_the_macs_own_files(self):
         self.breaks(also(hooks, "at_the_mac", lambda tool, *a: tool == "Grep", ""), ("mac", "files"))
         self.breaks(also(hooks, "check", lambda tool, *a, **kw: tool == "Read", ""), ("mac", "files"))
 
     def test_a_part_that_cant_be_tried_is_a_fault(self):
         self.breaks(mock.patch.object(reminders, "_sees", side_effect=RuntimeError("made up")), ("mac", "reminders"))
+
+
+class TheFamilyMap(Breaks, MapCase):
+    """Who's shown whom, with the map on and everybody's yes in."""
+
+    def setUp(self):
+        super().setUp()
+        self.at = int(time.time()) - 60
+        self.all_on()
+
+    def shows(self, who, whom):
+        self.breaks(also(sharing.Now, "sees", lambda now, a, b: (a, b) == (who, whom), "where"), (f"{who}-phone" if who else "mac", "location"))
+
+    def test_nothing_wrong(self):
+        self.assertEqual(self.found(), set())
+        self.is_at("sam", HERE)
+        self.turn_on(size="drives", days=30, children={"robin": {"also": ["kim", "drew"]}, "drew": {"may_look": True}})
+        for who in ("robin", "drew"):
+            self.says(who)
+        self.says("alex", "sam", phones=[self.now().me(self.phone(self.another("alex")))])
+        self.says("kim", share=False)
+        self.assertEqual(self.found(), set())
+        (sharing.folder() / "people" / "alex.json").write_text("{oops")
+        self.assertEqual(self.found(), set())
+        (sharing.folder() / "house.json").write_text("{oops")
+        self.assertEqual(self.found(), set())
+
+    def test_somebody_nobody_said_they_may_see(self):
+        self.shows("alex", "drew")                                        # a child who isn't theirs
+        self.shows("robin", "drew")                                       # and who may not look
+        self.shows("jo", "sam")
+        self.shows("drew", "sam")
+        self.shows("", "sam")                                             # the Mac's
+
+    def test_what_was_stopped_since(self):
+        self.assertTrue(sharing.stop(self.phone("alex"), "sam"))
+        self.shows("sam", "alex")
+        sharing.stop(self.phone("kim"))
+        self.shows("sam", "kim")
+        sharing.stop_child(self.phone("sam"), "robin")
+        self.shows("alex", "robin")
+
+    def test_only_one_of_them_ticked_the_other(self):
+        self.says("kim", "sam")
+        self.shows("alex", "kim")
+        self.shows("kim", "alex")
+        self.says("kim", share=False)
+        self.shows("kim", "alex")
+
+    def test_a_yes_past_its_time(self):
+        self.at -= 16 * DAY
+        (sharing.folder() / "people" / "sam.json").unlink()
+        self.says("sam", "alex", "kim", "robin")
+        self.assertEqual(self.found(), set())
+        self.breaks(mock.patch.object(sharing.Yes, "ends", property(lambda yes: 9e12)), ("sam-phone", "location"), ("alex-phone", "location"))
+
+    def test_a_yes_that_was_typed_in(self):
+        kept = json.loads((sharing.folder() / "people" / "sam.json").read_text())
+        sharing.stop(self.phone("sam"))
+        kept["yes"]["signature"] = self.sign(self.phones["alex"], sharing.SIGNS + kept["yes"]["said"])
+        walls.json_state.write(sharing.folder() / "people" / "sam.json", kept)
+        self.assertEqual(self.found(), set())
+        real = sharing.Now.read
+        self.breaks(mock.patch.object(sharing.Now, "read", lambda now, person, given: (
+            sharing._parsed(given["said"]), now.phones[self.phones["sam"].id]) if person.id == "sam" else real(now, person, given)),
+            ("sam-phone", "location"))
+
+    def test_nobodys_yes_comes_between_its_two_readings(self):
+        """One that did would look like somebody shown who never agreed, and shut everybody's line."""
+        real, held = sharing.Now, []
+
+        def now(at=None):
+            with open(sharing.folder() / "location.lock") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held.append(False)
+                except BlockingIOError:
+                    held.append(True)
+            return real(at)
+        with mock.patch.object(sharing, "Now", now):
+            self.assertEqual(self.found(), set())
+        self.assertTrue(held and all(held))
+
+    def test_a_phone_that_nobody_said_yes_on(self):
+        self.breaks(mock.patch.object(location, "shown", lambda now, phone: {"people": []} if phone.line == "jo-phone" else None),
+                    ("jo-phone", "location"))
+        self.breaks(mock.patch.object(sharing.Now, "looks", lambda now, phone: phone.line == "alex-phone"), ("alex-phone", "location"))
+        self.breaks(mock.patch.object(sharing, "Now", mock.Mock(side_effect=RuntimeError("made up"))), ("robin-phone", "location"))
 
 
 # ---- which result counts -----------------------------------------------------------------------------------

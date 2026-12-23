@@ -185,6 +185,8 @@ class ToADrive(World):
     def test_whats_gathered(self):
         private_logs.write(private_logs.HOME / "logs" / "assistant.log", "x\n")
         private_logs.write(private_logs.HOME / "phone" / "devices.json", "{}")          # a phone taken off never comes back with a backup
+        for name in ("house.json", "people/sam.json", "kept/sam/spot.json", "places.json", "keep/places/last.json"):
+            private_logs.write(private_logs.HOME / "location" / name, "{}")             # they were told it's in no backup
         os.symlink("CLAUDE.md", self.notes / "link.md")
         to = private_logs.owner_only(self.world / "to")
         got = backups._everything(to)
@@ -192,7 +194,7 @@ class ToADrive(World):
         for name in ("Notes/CLAUDE.md", "Notes/Home/To do.md", "Notes/photo.png", "Settings and records/settings.json",
                      "Settings and records/logs/assistant.log", "Read me first.txt"):
             self.assertIn(name, got.sums)
-        self.assertEqual([n for n in got.sums if "secrets" in n or "backups" in n or "/phone/" in n or n.endswith(".lock")],
+        self.assertEqual([n for n in got.sums if "secrets" in n or "backups" in n or "/phone/" in n or "location" in n or n.endswith(".lock")],
                          [])
         for p in to.rglob("*"):
             if p.is_file():

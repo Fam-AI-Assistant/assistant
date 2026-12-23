@@ -104,7 +104,7 @@ from pathlib import Path
 
 from assistant import (
     backups, canvas, console, dashboards, deferred, desk as desk_mod, drive_watch, flight_recorder, ha_events, heartbeat, home_assistant, house_rules, household, job_names,
-    line_walls_check, line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
+    line_walls_check, line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_location, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     ui_control, upkeep, usage_gate, usage_meters, web_search)
 from assistant.config import CFG, REPO
@@ -698,7 +698,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     jobs = deferred.Runner(servers=job_tools)
     screens = phone_screens.Screens()
     phones = phone_turns.Phones(conversation_tools, jobs.wake, screens)
-    door = phone_door.ROUTES + phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes()
+    door = phone_door.ROUTES + phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes() + phone_location.routes()
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
              "backups": backups.Runner(), "upkeep": upkeep.Runner(),
              heartbeat.PHONE: phone_door.Keeper(routes=door), heartbeat.HOUSE: ha_events.Watch(), heartbeat.TRAFFIC: drive_watch.Runner()}

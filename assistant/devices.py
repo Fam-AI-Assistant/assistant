@@ -205,6 +205,8 @@ def remove(device: str) -> bool:
         if gone:
             _write(phones)
             _notes_path(device).unlink(missing_ok=True)
+    if gone:
+        _off_the_map()
     return gone is not None
 
 
@@ -212,6 +214,17 @@ def start_over() -> None:
     """An empty list in place of one that can't be used. Every phone is paired again."""
     with held():
         _write({})
+    _off_the_map()
+
+
+def _off_the_map() -> None:
+    """What was said on a phone that's off now, and what was kept from it, goes
+    with it. Nobody sees it already, and the program tries again every minute."""
+    from assistant import location_sharing    # it asks this module about the phones
+    try:
+        location_sharing.tidy()
+    except Exception as e:
+        log(f"[map] what a phone left couldn't be deleted yet ({type(e).__name__})")
 
 
 def standing(device) -> tuple[Phone | None, bool]:

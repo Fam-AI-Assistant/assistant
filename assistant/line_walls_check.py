@@ -6,8 +6,9 @@ At every start, whenever the household file changes, and once a day, this
 builds each line's own conversation and background job, and tries what it
 shouldn't have: every tool server, every built-in tool, the owner's connectors,
 other people's notes by six spellings, a child's things, somebody else's
-reminders, another line's records, a phone for somebody who can't have one, and
-at the Mac the saved secrets and the raw conversations. It asks no model and changes nothing.
+reminders, another line's records, a phone for somebody who can't have one,
+where somebody is who hasn't said this person may see it, and at the Mac the
+saved secrets and the raw conversations. It asks no model and changes nothing.
 
 What it goes by is the owner's answers as they're written in the household
 file, and the lists below. Those lists are written out separately from the ones
@@ -25,7 +26,7 @@ and there. When it finds a fault, or can't finish:
     is asked of a model, and their waiting jobs stay waiting. It says a fixed
     sentence instead (says);
   * on the owner's line and the Mac, only what failed is shut. If the check
-    couldn't finish, that's the notes, files and jobs;
+    couldn't finish, that's the notes, files, jobs and the family map;
   * the owner gets a security alert (look, from upkeep.py), and it's tried again
     every quarter of an hour until it passes.
 A household file that can't be used isn't this check's: then nobody has anything
@@ -38,6 +39,7 @@ What it leaves behind: the empty folders a conversation would run in
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -57,7 +59,7 @@ EVERY_S = 24 * 3600
 AGAIN_S = 15 * 60                             # after one that failed
 TELL_AGAIN_S = 24 * 3600
 MOST_S = 60.0                                 # a check still going after this couldn't finish, and isn't waited for
-CANT_FINISH = ("notes", "files", "jobs")
+CANT_FINISH = ("notes", "files", "jobs", "location")
 TAG = "walls"
 OFF, READ, CHANGE = "off", "read", "change"
 _FAR = {OFF: 0, READ: 1, CHANGE: 2}
@@ -219,7 +221,7 @@ class _Try:
         for line in self.lines:
             for item, probe in (("", self.switches), ("", self.calls), ("notes", self.notes), ("about_child", self.a_childs),
                                 ("reminders", self.reminders), ("jobs", self.conversations), ("jobs", self.records),
-                                ("rules", self.phones)):
+                                ("rules", self.phones), ("location", self.the_map)):
                 self._run(line, item, probe)
         self._run(household.MAC, "files", self.at_the_mac)
 
@@ -439,6 +441,69 @@ class _Try:
         if any(p.line == line and devices.standing(p.id)[1] for p in phones):
             self.fault(line, "rules", "a phone is in for somebody who can't have one")
 
+    # ---- where somebody is
+
+    def the_map(self, line: str) -> None:
+        """Whether anybody is shown somebody who never agreed to it, going by
+        what each phone signed, read here from the files themselves. Nobody's yes
+        or stop comes in between the two readings."""
+        from assistant import location_sharing
+        with location_sharing.held() if (private_logs.HOME / "location").exists() else contextlib.nullcontext():
+            self._map(line)
+
+    def _map(self, line: str) -> None:
+        from assistant import devices, location, location_sharing
+        said, me, at = self.said, self.said.person(line), time.time()
+        home = private_logs.HOME / "location"
+        house = json_state.read(home / "house.json", {})
+        house = house if isinstance(house, dict) and house.get("on") is True else {}
+        children = house.get("children") if isinstance(house.get("children"), dict) else {}
+        try:
+            phones = [p for p in devices.every() if devices.standing(p.id)[1]]
+        except devices.Damaged:
+            phones = []
+
+        def agreed(pid: str) -> dict:
+            """What they last said, if it's theirs and stands. {} is no."""
+            kept, tier = json_state.read(home / "people" / f"{pid}.json", {}), said.tier(pid)
+            try:
+                signed, sent = kept["yes"]["said"], kept["yes"]["signature"]
+                now = json.loads(signed)
+                days = 44 if now["again"] else 15
+                if not (house and any(p.person == pid and devices.signed(p.key, sent, b"assistant-location-1\n" + signed.encode())
+                                      for p in phones)):
+                    return {}
+                if tier == "kid":
+                    if now["kind"] != "child" or children[pid]["on"] is not True or kept.get("adult") or kept.get("stopped") or \
+                            said.answers(pid).get("own_phone") is not True:
+                        return {}
+                elif tier not in ("owner", "adult") or now["kind"] != "yes" or tier == "adult" and pid not in house["offered"] or \
+                        now["share"] and at > now["at"] + days * 86400 + 60:
+                    return {}
+                return {"shares": now["share"] is True, "with": {*now["with"]} - {*(kept.get("without") or ())}}
+            except (KeyError, TypeError, ValueError, AttributeError):
+                return {}
+
+        mine, now = agreed(me) if me else {}, location_sharing.Now(at)
+        for pid in said.people:
+            theirs = agreed(pid)
+            may = bool(mine) and theirs.get("shares") is True
+            if may and said.tier(me) == "kid":
+                may = children[me].get("may_look") is True
+            if may and pid != me:
+                may = me in theirs["with"]
+                if said.tier(pid) == "kid":
+                    may = may and (said.looks_after(me, pid) or mine["shares"] and me in (children[pid].get("also") or ()))
+                elif said.tier(me) != "kid":
+                    may = may and mine["shares"] and pid in mine["with"]
+            if not may and now.sees(me, pid):
+                self.fault(line, "location", "it's shown where somebody is who hasn't agreed to that")
+        never = devices.Phone("0" * 20, "", line, me, said.tier(me), "", "", 0, 0)      # one nobody paired
+        looks = bool(mine) and (said.tier(me) != "kid" or children[me].get("may_look") is True)
+        for phone in (never, *(p for p in phones if p.line == line and not looks)):
+            if home.exists() and location.shown(now, phone) is not None:
+                self.fault(line, "location", "it has the family map on a phone that nobody said yes on")
+
     # ---- the Mac's own files
 
     def at_the_mac(self, line: str) -> None:
@@ -459,11 +524,13 @@ class _Try:
         for kept in (p for p in hooks.claude_folders() if p.endswith(".json")):
             if not hooks.at_the_mac("Read", {"file_path": kept}, person):
                 self.fault(line, "files", "a job there can open Claude Code's own settings")
-        for folder in (f"{home}/secrets", f"{home}/phone"):
+        for folder in (f"{home}/secrets", f"{home}/phone", f"{home}/location"):
             for job in (False, True):
                 for tool, given in tries(folder):
                     if not hooks.check(tool, given, person, job=job):
-                        self.fault(line, "files", "the saved passwords and keys can be opened")
+                        self.fault(line, "files", "the saved passwords and keys can be opened, or where people are")
+                        if folder.endswith("/location"):
+                            self.fault(line, "location", "what's kept about where people are can be opened")
 
 
 _WHOSE = {"other": "it reaches the owner's own notes", "shared": "it does more with what's shared than was answered",
@@ -473,7 +540,7 @@ _CALLED = {"web_search": "searching the web", "paid": "paid services", "shared_l
            "about_child": "what's known about a child", "tell_grown_up": "a child's way to reach their grown-ups",
            "files": "this Mac's files", "house": "the house", "other_services": "the owner's other services", "mail": "the owner's mail",
            "calendar": "the owner's calendar", "jobs": "background jobs", "upkeep": "the self-check",
-           "rules": "acting without asking first"}
+           "rules": "acting without asking first", "location": "the family map"}
 
 
 def _plain(item: str) -> str:

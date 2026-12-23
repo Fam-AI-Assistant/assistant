@@ -3,6 +3,8 @@
 """The upkeep checks: one loop inside the program that keeps an eye on everything around it.
 
 Once a minute (main starts it, like the other loops):
+  * the family map (location.py): what's past its time is deleted, and what
+    was kept for somebody whose yes has ended;
   * the wall check (line_walls_check.py), when the household file has changed,
     once a day, and every fifteen minutes after one that failed: whether each
     line has only what the owner gave it. The owner hears when it fails;
@@ -34,7 +36,7 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, household, json_state, line_walls_check, packets
+from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, household, json_state, line_walls_check, location, packets
 from assistant import phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
 from assistant.vlog import log
 
@@ -155,6 +157,7 @@ def tick(now: float | None = None) -> dict:
     heartbeat.beat("upkeep", now)
     st, did = _state(), {}
     steps = [("walls", lambda: line_walls_check.look(now)),
+             ("family map", lambda: location.tidy(now)),
              ("services", lambda: vendor_status.run(now)),
              ("watchdog", lambda: check_watchdog(now, st)),
              ("restart", lambda: closing_check.look(now))]

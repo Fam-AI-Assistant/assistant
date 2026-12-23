@@ -7,6 +7,7 @@
   the phones          the same for the folder that says which phones are paired;
                       and nothing here pairs one, takes one off, or changes
                       Tailscale, the owner's typed sessions included
+  the family map      the same: where people are, and who said they may be seen
   the private folder  settings, who may do what, money records: only this
                       program changes them, never a conversation
   how the Mac is used the owner's own answers, given at the Mac's keyboard
@@ -28,8 +29,8 @@ the notes are closed to every conversation and job there, reading included.
 Every conversation carries these inside it (brain.py). The owner's own typed
 Claude Code sessions in the notes folder run this file as a command instead,
 from the settings boot_file.py puts there. Those are the owner at the keyboard,
-so they may change the settings; the secrets and the phones stay closed there
-too.
+so they may change the settings; the secrets, the phones and the family map
+stay closed there too.
 
 A shell command is judged by its text. That stops accidents and the plain ways
 in, not somebody set on hiding what they're doing.
@@ -82,6 +83,9 @@ PHONES = ("The owner's phones are closed to you: which ones are paired, adding o
           "Tailscale, which carries them. The owner does that at the Mac, in setup's window or typed in a "
           "Terminal window of their own (.venv/bin/python -m assistant.phone_pair). If you were only searching, start in a smaller folder.")
 
+MAP = ("Where people are is closed to you, and so is who shares it with whom: each person says that on their own phone, and "
+       "sees the map there. Say so; don't look for another way to it. If you were only searching, start in a smaller folder.")
+
 _BOOT = ("claude.md", "claude.local.md")
 _PAID = re.compile(r"\bapi\.(?:search\.brave|elevenlabs|openai)\.\w+|\b(?:OPENAI|ELEVENLABS|ELEVEN|BRAVE)_API_KEY\b", re.I)
 # Commands that go through everything below where they start.
@@ -118,6 +122,13 @@ _PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices|
 _PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_left|apns|live_activity)\b(?!\.py)|"
                          r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
                          r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push|hands_free)[\"']?\s*[=:]", re.I)
+# The family map, by its own modules. "location" by itself is an everyday word, so it only counts beside this program's name.
+_MAP_CODE = r"(?:location_(?:sharing|tool|alerts)|(?:phone|setup)_location|live_drive)"
+_MAP = re.compile(rf"\bassistant[./]+(?:{_MAP_CODE}|location)\b(?!\.py)|\bimport\b[^\n;&|]*\b{_MAP_CODE}\b(?!\.py)|"
+                  r"\bassistant\b[^\n;&|]*\bimport\b(?:[^\n;&|]*|\s*\([^)]*)\blocation\b|"
+                  rf"\bpython[\d.]*\b[^\n;&|]*\b(?:{_MAP_CODE}|assistant/location)\.py", re.I)
+_MAP_TOO = re.compile(rf"\b{_MAP_CODE}\b(?!\.py)|\blocation\s*\.\s*(?:report|view|shown|dot|places|add_place|drop_place|sharing|_\w+)\b|"
+                      r"\bassistant\b[\s\S]*(?<!window)\.location\b|\b(?:private_logs|HOME)\b[\s\S]*[\"'/]location[\"'/]", re.I)
 # Who's in the household and what each line may do: the owner's, from setup or typed.
 _HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save|answer)\b|\bset_house_lines\b|"
                     r"\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save|answer)\b|"
@@ -246,7 +257,7 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     the keyboard; `job` is a background job."""
     cwd = cwd or config.CFG["agent_dir"]
     home = _real(str(private_logs.HOME), cwd)
-    closed = ((home + "/secrets", SECRETS), (home + "/phone", PHONES))
+    closed = ((home + "/secrets", SECRETS), (home + "/phone", PHONES), (home + "/location", MAP))
     why = keychain_guard.check(given)
     if why:
         return why
@@ -261,10 +272,16 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
         # Not every "phone" after it: looking for the word in a log is fine.
         if re.search(ours + rf".*\bphone/|\b(?:cd|pushd)\b[^\n;&|]*{ours}.*\bphone\b", command, re.I | re.S):
             return PHONES
+        # An everyday word, so only as a folder in there: right after the home's own name, or once it's been gone into.
+        if re.search(ours + rf"[^\s;&|]*\blocation/|\b(?:cd|pushd)\b[^\n;&|]*{ours}[\"']?/?[\"']?\s*(?:&&|;|\n|\|\|).*"
+                     r"(?:^|[\s\"'=<>(])(?:\./)?location(?=[/\s\"');&|]|$)", command, re.I | re.S):
+            return MAP
         looking = only_looks(command)
         joined = command.replace("\\\n", " ")
         if not looking and (_PHONES.search(joined) or _PROGRAMS.search(joined) and _PHONES_TOO.search(joined)):
             return PHONES
+        if not looking and (_MAP.search(joined) or _PROGRAMS.search(joined) and _MAP_TOO.search(joined)):
+            return MAP
         if not typed and _PROGRAMS.search(joined) and _HOUSE.search(joined):
             return PRIVATE
         if _PAID.search(command):

@@ -829,6 +829,13 @@ class Upkeep(UpCase):
         look.assert_called_once_with(NOW)
         self.assertEqual((next(iter(did)), did["walls"]), ("walls", "passed"))
 
+    def test_the_family_map_is_tidied_in_every_round(self):
+        with mock.patch.object(vendor_status, "run", side_effect=RuntimeError("boom")), mock.patch.object(signin_expiry, "run"), \
+                mock.patch.object(upkeep.location, "tidy") as tidy:
+            upkeep.tick(NOW)
+            upkeep.tick(NOW + 60)
+        self.assertEqual(tidy.call_args_list, [mock.call(NOW), mock.call(NOW + 60)])
+
     def test_one_check_going_wrong_never_stops_the_rest(self):
         with mock.patch.object(vendor_status, "run", side_effect=RuntimeError("boom")), \
                 mock.patch.object(signin_expiry, "run", return_value="fine") as signin, \

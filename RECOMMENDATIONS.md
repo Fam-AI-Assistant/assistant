@@ -231,6 +231,30 @@ once, their jobs and personal reminders end, and what was kept for them is close
 everybody here until you delete it. Setup asks about that right then, and keeps it unless
 you say. Without it, a phone that left the house could still get in.
 
+**The family map is each person's own yes** (`location_sharing.py`, `location.py`,
+`phone_location.py`). It's off, and nothing turns it on yet: setup's step for it isn't
+built. This is how it will work. A grown-up is on it only after saying yes on their own
+phone, to people they tick by name, and two of them see each other only when each has
+ticked the other. You can't say yes for them. Their yes is signed by that one phone, and it
+ends when the phone is taken off, when what they are here changes, or when they leave the
+phone's reminder about it unopened for two weeks. A child's is yours to turn on, and starts
+only after their own phone has shown them who can see it. Guests and the Mac never see it.
+Without this, somebody could be followed who never agreed to it, or who agreed once and
+forgot.
+
+**Where people are is kept short, and only here** (`location.py`, `backups.py`,
+`hooks.py`). It keeps each person's latest spot, never where they were before, and deletes
+it after three silent days, or at once when they stop, unless they'd rather it ran out by
+itself. The folder is left out of the assistant's own backups and of Time Machine, and no
+conversation, job or command may open it. It asks no company for a street or a town. You own
+this Mac, so you could still change the program or its files, and the card they say yes to
+says whose Mac it is. Without this, a backup would hold where everybody was, long after
+they'd stopped sharing.
+
+**A second phone in somebody's name is told to them** (`phone_pair.py`). When another
+phone is added for somebody who has one already, they hear about it there. Without it,
+whoever sits at the Mac could add a phone of their own as somebody else and read along.
+
 **A line in somebody's day, by itself** (`daily_checkpoint.py`). A quarter of an hour
 after an adult or a child stops talking on their phone, it looks back once and may write
 a line or two in that person's own note. No tool runs while it does, and the program writes

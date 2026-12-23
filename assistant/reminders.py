@@ -93,7 +93,8 @@ import time
 from datetime import date, datetime, timedelta
 
 from assistant import (
-    alert_outbox, alerts, apns, devices, heartbeat, home_speaker, household, json_state, messages, packets, presence, private_logs, secret_shapes)
+    alert_outbox, alerts, apns, devices, heartbeat, home_speaker, household, json_state, location, messages, packets, presence, private_logs,
+    secret_shapes)
 from assistant.vlog import log
 
 FAMILY, PERSONAL = "family", "personal"
@@ -1049,7 +1050,8 @@ def tell_list_trouble(now: float | None = None) -> None:
     """A list that couldn't be read, or was put back from its last good copy,
     is told to the owner once: which list, never what's in it."""
     now = time.time() if now is None else now
-    lists = [(path(), "The reminder list"), (alert_outbox.path(), "The list of alerts still to send")]
+    lists = [(path(), "The reminder list"), (alert_outbox.path(), "The list of alerts still to send"),
+             (location.places_path(), "The family map's list of saved places")]
     for lid, ln in household.load().lines.items():
         lists.append((messages.path(lid), "The Mac's alert panel" if ln.person is None else f"The Messages on {ln.device}"))
     for f, name in lists:

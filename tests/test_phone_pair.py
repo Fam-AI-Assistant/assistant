@@ -18,7 +18,7 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from tests.test_phone_door import ALEXS, APhone, DoorCase, FROM_SERVE, LINE, LOGIN, NAME
 
 from assistant import (
-    alerts, config, devices, heartbeat, household as hh, json_state, line_walls_check, lockdown, phone_door, phone_pair, private_logs,
+    alerts, apns, config, devices, heartbeat, household as hh, json_state, line_walls_check, lockdown, messages, phone_door, phone_pair, private_logs,
     setup_people)
 
 
@@ -272,6 +272,40 @@ class SomebodyElses(PairCase):
             w.close()
         self.assertEqual({p.line for p in devices.every()}, {"alex-phone"})
         self.assertEqual(len(devices.every()), 2)
+
+    def test_they_hear_of_another_one(self):
+        """Somebody at the Mac could add their own as somebody else's, and read along."""
+        said = []
+        self.patch(alerts, "adult", lambda who, title, text, **how: said.append((who, title, text, how)) or {})
+        for name in ("One", "Two"):
+            self.assertEqual(said, [])
+            self.phone = APhone(f"The {name} phone", ALEXS)
+            w = self.window("alex")
+            self.pair(w.code)
+            w.answer(True, w.phone()[1])
+            w.close()
+        (who, title, text, how), = said
+        self.assertEqual((who, title, how["every_way"], how["packet"]["origin"]), ("alex", "Another phone was added for you", True, "code"))
+        self.assertIn("ask Sam", text)
+        for private in ("Two phone", ALEXS, self.phone.id):
+            self.assertNotIn(private, repr(said))
+        self.assertEqual(len([t for t in self.told if t[0] == "A phone was added"]), 2)      # and the owner hears of each
+
+    def test_a_child_hears_of_another_one(self):
+        hh.answer("robin", own_phone=True, on=["web_search"])
+        pushed = []
+        self.patch(apns, "message", lambda *a, **how: pushed.append(a) or True)
+        for name in ("One", "Two"):
+            self.assertEqual(messages.all_of("robin-phone"), [])
+            self.phone = APhone(name, "robin@example.com")
+            w = self.window("robin")
+            self.pair(w.code, login="robin@example.com")
+            w.answer(True, w.phone()[1])
+            w.close()
+        one, = messages.all_of("robin-phone")
+        self.assertEqual(one["title"], "Another phone was added for you")
+        self.assertIn("ask a grown-up", one["body"])
+        self.assertEqual(pushed, [("robin-phone", one["id"], one["title"], "Open the app to read it.")])
 
     def test_the_owners_window_never_takes_another_login(self):
         w = self.window()

@@ -19,7 +19,8 @@ A conversation or a job can never do any of this: the hooks refuse these
 commands and close this folder everywhere, the owner's own Claude Code
 included (hooks.py), and this refuses to run under Claude Code. The assistant
 is never told the code, the digits, the login or the phone's name: they aren't
-logged, and no alert has them.
+logged, and no alert has them. When somebody else has another phone added, they
+hear about it on the ones they had.
 
 Setup's window and the assistant are separate programs, so what they tell each
 other goes through pairing.json, in the phone's owner-only folder. While a
@@ -61,7 +62,7 @@ import sys
 import threading
 import time
 
-from assistant import alerts, config, devices, heartbeat, household, json_state, line_walls_check, packets, private_logs
+from assistant import alerts, apns, config, devices, heartbeat, household, json_state, line_walls_check, messages, packets, private_logs
 from assistant.vlog import log
 
 MAY_HAVE_ONE = (household.OWNER, household.ADULT, household.KID, household.GUEST)      # a change here is a change to the walls: it gets its own review
@@ -368,13 +369,14 @@ class Window:
             why = _somebody_elses(self.person.id, got["from"])
             if why:                           # its login was somebody's already: a phone of theirs came in meanwhile
                 raise CantPair(why)
-            devices.add(got["key"], got["name"], household.phone_line(self.person.id), got["login"])
+            added = devices.add(got["key"], got["name"], household.phone_line(self.person.id), got["login"])
             with contextlib.suppress(OSError):    # it's in either way; only the phone doesn't hear it from here
                 json_state.write(_path(), {**kept, "state": IN})
         log("[phone] a phone was added at the Mac")
         after = ("If that wasn't you, take it off: in setup's window, or by typing .venv/bin/python -m assistant.phone_pair list at the Mac.")
         _tell("A phone was added", f"A phone was paired with the assistant{self._for()}, at the Mac. {after}", "phone-added",
               f"A phone was paired with the assistant, at the Mac. {after}")
+        _tell_them(added)
         return "Added. The phone says so too in a moment."
 
 
@@ -382,6 +384,23 @@ def _tell(title: str, text: str, tag: str, on_screen: str | None = None) -> None
     """`on_screen`: what anybody at the Mac may read, when the rest says whose phone it is."""
     alerts.owner(title, text, security=True, tag=tag, only_at_the_mac=True, on_screen=None if on_screen == text else on_screen,
                  packet=packets.make(text, origin="code", sender="phone pairing", source="pairing a phone"))
+
+
+def _tell_them(added: devices.Phone) -> None:
+    """Somebody else who had a phone here already is told there's another: one
+    paired in their name would see what theirs does. The owner has just been told."""
+    if added.tier == household.OWNER or not any(p.id != added.id for p in devices.of(added.person)):
+        return
+    boss = household.owner()
+    ask = boss.name.split()[0] if boss and added.tier != household.KID else "a grown-up"
+    title, text = "Another phone was added for you", (
+        "Another phone was added to your line, at the Mac. It can see your conversation here. If it isn't yours, ask " + ask + ".")
+    how = {"tag": "phone-added", "packet": packets.make(text, origin="code", sender="phone pairing", source="pairing a phone")}
+    if added.tier == household.ADULT:
+        alerts.adult(added.person, title, text, every_way=True, **how)
+    else:
+        mid = messages.record(added.line, title, text, bound=household.binding(added.line), **how)
+        apns.message(added.line, mid, title, "Open the app to read it.")
 
 
 def start_over() -> None:
