@@ -451,7 +451,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return "the door", "refused, nobody who may have a phone", 401, NOT_PAIRED
             if route is None or route.needs and not household.may(phone.line, route.needs):
                 return "something else", "not here", 404, NOTHING
-            self._now(None, phone.id)         # the wall check may have to run first
+            self._now(None, "" if route.last else phone.id)      # the wall check may have to run first
             if not route.shut and phone.tier != household.OWNER and line_walls_check.closed(phone.line):
                 return route.name, "not now, the wall check has that line shut", *SHUT
             self._now(*((time.monotonic() + BIG_S, "") if route.last else (None, phone.id)))
@@ -508,11 +508,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     # ---- the body --------------------------------------------------------------------------------------
 
-    def _now(self, by: float | None, phone: str = "") -> None:
+    def _now(self, by: float | None, phone: str | None = None) -> None:
+        """When it has to be done by, and whose it is: "" for nobody's, so a phone
+        that's leaving still hears that it has."""
         with self.server.lock:
             c = self.server.conns.get(self.request)
             if c:
-                c.by, c.phone = by, phone or c.phone
+                c.by, c.phone = by, c.phone if phone is None else phone
 
     def _size(self) -> int:
         said = self.headers.get_all("Content-Length") or ["0"]
