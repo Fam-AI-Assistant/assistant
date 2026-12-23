@@ -19,7 +19,7 @@ for the learning, which is all or nothing. What it does, each in the assistant's
   4. Tries it on voices it never heard, and keeps it with how it did
      (assistant/wake_name.py).
 
-Then the tools and the noise it learned against, about 6 GB, are deleted. The
+Then the tools and the noise it learned against, about 13 GB, are deleted. The
 voices are kept, so making the same name again costs nothing.
 """
 from __future__ import annotations
@@ -44,6 +44,8 @@ from assistant import credentials, downloads, household, install_steps, json_sta
 HERE = Path(__file__).resolve().parent
 TOOLS, VOICES, LEARNING, TRYING = install_steps.WAKE_STEPS
 KEYS = {"LIVEKIT_URL": "livekit-url", "LIVEKIT_API_KEY": "livekit-key", "LIVEKIT_API_SECRET": "livekit-secret"}
+# Two of the tools tell their makers they're being used, unless they're told not to: Microsoft's ONNX Runtime, and Hugging Face's downloads.
+QUIET = {"ORT_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
 ROOM_GB = 16                                  # the tools, the noise and the voices, and what it asks to have free
 MEMORY_GB = 16
 SAYS = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")   # colors
@@ -68,8 +70,18 @@ ADVICE = re.compile(r"(?:A\s+401\s+means|Check\s+LIVEKIT_URL)\b.*", re.S)
 TROUBLE = re.compile(r"fail|refus|error|exception|cannot|could not|no space|GB free|pronunciation|ARPAbet", re.I)
 
 
+# What LiveKit says of each clip once the allowance is gone. Its makers' program asks for all the others anyway, three times each.
+GONE = re.compile(r"quota exhausted|MaxGatewayCredits")
+
+
 class NotMade(Exception):
     """Why there's no new listener, in words for the owner."""
+
+
+def _spent(line: str) -> None:
+    """Told each line while LiveKit is asked: stops at the first that says there's nothing left."""
+    if GONE.search(line):
+        raise NotMade(SPENT)
 
 
 def _folder() -> Path:
@@ -90,7 +102,7 @@ def _surroundings(keys: bool = False) -> dict:
     home = _folder()
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": str(home / "tmp"),
            "UV_CACHE_DIR": str(home / "uv"), "UV_NO_CONFIG": "1", "UV_PYTHON_DOWNLOADS": "never", "PYTHONUNBUFFERED": "1",
-           "NO_COLOR": "1", "COLUMNS": "200"}
+           "NO_COLOR": "1", "COLUMNS": "200", **QUIET}
     if keys:
         env |= {name: credentials.get(saved) for name, saved in KEYS.items()}
     return env
@@ -259,7 +271,12 @@ def make(say=print, step=lambda name: None) -> dict:
         step(VOICES)
         say(f"LiveKit's voices are saying \u201cHey {name}\u201d, about 2,800 clips in all. That takes about 10 minutes, and as much "
             "again the first time, for the noise it learns against.")
-        _run([*awake, "setup", "--config", settings, "--eval"], _folder() / "voices.log", keys=True)
+        try:
+            _run([*awake, "setup", "--config", settings, "--eval"], _folder() / "voices.log", keys=True, say=_spent)
+        except NotMade as e:
+            if str(e) == SPENT:               # it may be weeks until it goes on
+                _put_away()
+            raise
         step(LEARNING)
         model, mark = _folder() / f"{wake_name.phrase(name).replace(' ', '_')}.onnx", _folder() / "learned.json"
         if not _learned(model, mark, settings):          # it can't stop halfway through this and go on

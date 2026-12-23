@@ -71,7 +71,20 @@ On the phone the second check is Apple's older recognizer, which works back to i
 16, not the newer one these numbers were taken with. So the numbers in the table
 may be off there, either way.
 
-Not yet tried: this recipe from start to finish. "Hey Myrtle" was made by hand
-with the same tool, version and settings, before `train.py` was written. The
-exact versions of the packages under it weren't written down then, so the ones
-in `requirements.txt` are untried too.
+## The recipe, tried
+
+December 23, 2026, on a plain M4 with 16 GB, with every package at the version in
+`requirements.txt`:
+
+- **"Hey Myrtle", all the way to its score,** on voices that had been made before.
+  The tools came in under a minute, the noise in about 5, and the learning took
+  71. In its makers' own test it caught 89 in 100, about the same as the one made
+  by hand (88), and fired for nothing twice in an hour of talk (that one: once).
+  A name needs 80 in 100 to be used. It took 13 GB while it worked and left 0.1.
+- **A new name's voices haven't been made in one go.** "Hey Juniper" got 303 of
+  about 2,800 clips before the month's free allowance was gone, since "Hey
+  Myrtle" had used most of it. Nothing was billed. It stopped as it should, and
+  those clips are used when it goes on.
+
+The table above is from the one made by hand; the new one hasn't been through
+that test. Neither has been tried on a real iPhone.

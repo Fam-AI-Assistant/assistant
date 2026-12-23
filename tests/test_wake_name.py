@@ -224,6 +224,15 @@ class Making(Folder):
         self.assertNotIn("venv", self.what())                                          # the tools were here
         self.assertEqual(wn.listener().read_bytes(), b"a model")
 
+    def test_with_the_allowance_gone_only_the_voices_stay(self):
+        for there in (".cache/lkwb/tts/ab", ".cache/lkwb/sources/musan"):
+            (train._folder() / there).mkdir(parents=True)
+        self.fails = {"setup": "TTS failed: status_code=429, quota exceeded"}
+        with self.assertRaisesRegex(train.NotMade, "used up"):
+            self.make()
+        self.assertEqual([(train._folder() / there).exists() for there in (".cache/lkwb/tts/ab", ".cache/lkwb/sources", ".venv")],
+                         [True, False, False])
+
     def test_the_learning_isnt_done_twice(self):
         self.fails = {"eval": "odd"}
         with self.assertRaises(train.NotMade):
@@ -311,6 +320,7 @@ class ForReal(Folder):
         without, with_ = (dict(x.split("=", 1) for x in train._run(*self.program("/usr/bin/env"), keys=k).splitlines()) for k in (False, True))
         self.assertEqual(set(with_) - set(without), set(train.KEYS))
         self.assertEqual((without["HOME"], without["UV_PYTHON_DOWNLOADS"]), (str(train._folder()), "never"))
+        self.assertEqual((without["ORT_DISABLE_TELEMETRY"], with_["HF_HUB_DISABLE_TELEMETRY"]), ("1", "1"))     # the tools' own makers aren't told
 
     def test_what_it_says_is_kept_and_a_failure_is_told(self):
         seen, (it, log) = [], self.program(r"printf '\033[1mone\033[0m\n\ntwo\n'")
@@ -320,6 +330,16 @@ class ForReal(Folder):
             train._run(*self.program("echo error: 401 Unauthorized; exit 1"), keys=True)
         with self.assertRaisesRegex(train.NotMade, "couldn't be run"):
             train._run([self.home / "gone"], log)
+
+    def test_it_stops_at_the_first_clip_the_allowance_wont_cover(self):
+        """In LiveKit's own words, December 2026. Its makers' program would go on for all the others."""
+        it, log = self.program("echo \"WARNING TTS failed (rime/mistv3/karst 'hey', attempt 1): message='TTS credit quota exhausted. Wait for the "
+                               "next billing cycle or upgrade your plan. (429 Too Many Requests)', status_code=429\"; exec sleep 30")
+        began = time.monotonic()
+        with self.assertRaisesRegex(train.NotMade, "used up"):
+            train._run(it, log, keys=True, say=train._spent)
+        self.assertLess(time.monotonic() - began, 15)
+        train._spent("TTS failed (429 Too Many Requests: too many at once)")      # its makers' program tries that one again itself
 
     def test_how_it_did_is_read_or_said_to_be_unreadable(self):
         self.assertEqual(train.scored(json.dumps(TRIED)), (0.884, 0.99))
