@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alerts, backups, config, credentials, devices, heartbeat, home_assistant, home_basics, household, install_steps, json_state, orb_controls, private_logs,
+    alerts, backups, config, credentials, devices, ha_events, heartbeat, home_assistant, home_basics, house_rules, household, install_steps, json_state, orb_controls, private_logs,
     signin_expiry, system_check)
 from assistant.vlog import log
 
@@ -204,8 +204,16 @@ def _house() -> tuple[list[str], list[str]]:
     if home_basics.unanswered():
         return [], ["the house: who may do what there hasn't all been answered, so what's left is closed (setup, Home Assistant)"]
     what, when = home_assistant.worked()
-    return ([f"Home Assistant: {what} was worked and read back on {when}."], []) if when else (
+    did, didnt = ([f"Home Assistant: {what} was worked and read back on {when}."], []) if when else (
         [], ["the house, through Home Assistant: ask it to turn a light on"])
+    rules = house_rules.read()
+    if rules.speaker:
+        heard_on = rules.speaker.get("heard")
+        (did if heard_on else didnt).append(f"The speaker in the house: heard on {heard_on}." if heard_on else
+                                            "the speaker in the house (setup, a speaker in the house, tries it)")
+    if rules.alarms and rules.alarms["on"] and ha_events.alarms_in(home_assistant.saved_lists()):
+        didnt.append("being told of smoke, gas or water: a sensor's own test button shows it, if Home Assistant hears that one's test")
+    return did, didnt
 
 
 def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:

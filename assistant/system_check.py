@@ -25,7 +25,7 @@ import sys
 import time
 
 from assistant import (
-    alerts, backups, choices, config, credentials, heartbeat, home_assistant, home_basics,
+    alerts, backups, choices, config, credentials, ha_events, heartbeat, home_assistant, home_basics,
     house_rules, household, install_steps, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
@@ -157,6 +157,11 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
                      "again (./setup.sh open Home Assistant)")
     else:
         fine.append("Home Assistant: " + ("not connected." if at == home_assistant.OFF else "signed in."))
+    if away := ha_events.trouble():
+        probs.append(away)
+    if ha_events.unanswered():
+        probs.append("the house has a smoke, gas or water sensor or an alarm, and the owner hasn't said whether to be told when one goes off, so "
+                     "they aren't (./setup.sh open Home Assistant)")
     if at != home_assistant.OFF and house_rules.read().damaged:
         probs.append("the owner's answers about who may do what in the house can't be read, so all of it is closed until they answer again "
                      "(./setup.sh open Home Assistant)")

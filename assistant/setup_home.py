@@ -9,6 +9,14 @@
              switched, read back, and put back the way it was
   the lines  where the house may be asked for: this Mac, and each phone, one by one
   the rest   who may do what there, which is the owner's to say (setup_house.py)
+  alarms     whether they're told when a smoke, gas or water sensor, or the
+             house's own alarm, goes off, and which ones not
+  a speaker  the one in the house that may say family reminders and those
+             alarms, with a try
+  their      what says they're out, on a call, in a Focus or wearing
+  phone      headphones: each one off until it's picked
+
+The last three are shown once, and are there to open again after.
 
 It's asked only when they said there's a Home Assistant here, or when it's
 opened by itself. A phone added later is asked about then (unasked), and so is
@@ -17,15 +25,20 @@ anything new in the house that nobody has answered for.
 from __future__ import annotations
 
 import contextlib
+import re
 import subprocess
+import time
 
-from assistant import config, home_assistant as ha, home_basics, household, install_steps, setup_extras, setup_house, what_they_have
+from assistant import (
+    config, device_picture as picture, ha_events, home_assistant as ha, home_basics, home_speaker, house_rules as hr, household,
+    install_steps, setup_extras, setup_house, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 STEP = "Home Assistant"
 ON, NO, NONE_HERE = "on", "no", "none here"   # setup's own answer
 ASKED = "house lines"                         # the lines they've been asked about
 KEPT = "home administrator"                   # they said to keep an administrator's account
+MORE = "house alarms and speaker"             # those have been shown once
 LATER = Pick("later", "not now", "Setup keeps this for later.", also=("later",))
 CARD = card(
     "Lights, blinds, the thermostat, locks, garage doors, cameras' switches and the alarm, by asking. Who may do what, and when, is "
@@ -57,12 +70,12 @@ def unasked() -> list[str]:
 
 def stands(answers: dict) -> bool:
     """Whether what was answered still counts: "there's none here" doesn't once
-    they've said there is, and "on" doesn't once there's a new phone, or a
-    first gate, that nobody has answered for."""
+    they've said there is, and "on" doesn't once there's a new phone, a first
+    gate or a first smoke sensor, that nobody has answered for."""
     has = answers.get("has")
     if answers.get(STEP) == NONE_HERE:
         return not (isinstance(has, dict) and has.get("home assistant"))
-    return answers.get(STEP) != ON or not (unasked() or home_basics.unanswered())
+    return answers.get(STEP) != ON or not (unasked() or home_basics.unanswered() or ha_events.unanswered())
 
 
 # ---- where it is ------------------------------------------------------------------------------------
@@ -240,6 +253,178 @@ def _left_and_who(s: Session) -> Asking:
     return (yield from setup_house.left_out(s)) and (yield from setup_house.ask(s))
 
 
+# ---- alarms, the speaker, and their phone -------------------------------------------------------------------
+
+def _things() -> dict:
+    got = ha.saved_lists().get("things")
+    return got if isinstance(got, dict) else {}
+
+
+def alarms(s: Session) -> Asking:
+    """Whether they're told when something in the house goes off."""
+    there = sorted(ha_events.alarms_in(ha.saved_lists()).items(), key=lambda x: (x[1][0].lower(), x[0]))
+    if not there:
+        s.say("Home Assistant has no smoke, gas or water sensor and no alarm to tell you about. If you add one, setup asks.")
+        return True
+    now = hr.read().alarms
+    yes = yield yes_no("house.alarms", "Tell you when one of these goes off?", now["on"] if now else None, about=(
+        Now(f"Here: {', '.join(name for _, (name, _w) in there[:20])}" + (f" and {len(there) - 20} more." if len(there) > 20 else ".")),
+        "You're told by every way you have, with a sound even in quiet hours, and it's said on the speaker if you pick one next. You're also "
+        "told when one of them stops answering.",
+        "The risk: it's one more way to hear, never the only one. If this Mac, your network or Home Assistant is down, nothing is said, "
+        "and nobody else is called. Keep your real smoke alarms, and your monitoring if you have it.",
+        "We suggest yes."))
+    left = set(now["left"]) & {eid for eid, _ in there} if now and now.get("left") else set()
+    while yes:
+        got = yield Question(
+            "house.alarms.left", "Leave any of them out?", ONE_OF, keep="none", no=setup_extras.FROM_THE_LIST, about=(
+                "Choose one to leave it out, or to put it back in. We suggest leaving none out, unless one goes off for no reason.",),
+            picks=(Pick("none", "no, that's right", "Goes on.", also=("no", "none", "done")), *setup_extras.as_picks(
+                ((eid, name, "Left out." if eid in left else "You're told.") for eid, (name, _w) in there), but=("no, that's right", "no", "none", "done"))))
+        if got == "none":
+            break
+        left ^= {got}
+    new = {"on": yes, "left": sorted(left)}
+    if new != now:
+        hr.save(lambda house: {**house, "alarms": new})
+        s.kept += 1
+    return True
+
+
+def alarms_now() -> str:
+    now = hr.read()
+    if ha_events.unanswered():
+        return "not answered, so you aren't told"
+    n = len((now.alarms or {}).get("left", []))
+    return "you're told" + (f", but for {n}" if n else "") if now.damaged or now.alarms and now.alarms["on"] else "you aren't told"
+
+
+def speaker(s: Session) -> Asking:
+    """The one speaker in the house that may be used, and a try of it."""
+    speakers, voices, now = ha.speakers(ha.saved_lists()), ha.voices(ha.saved_lists()), hr.read().speaker
+    if not speakers:
+        s.say("Home Assistant has no speaker the assistant could use. Reminders show on this Mac all the same.")
+        return True
+    if not voices:
+        s.say("Home Assistant has speakers, but no voice for them yet. Add one there: Settings, Devices and services, Add integration, a "
+              "\u201ctext-to-speech\u201d one. Piper makes the voice at home. Then open this again.")
+        return True
+    ordered = sorted(speakers.items(), key=lambda x: (x[1][0].lower(), x[0]))
+    got = yield Question(
+        "house.speaker", "Use a speaker in the house?", ONE_OF, keep=now["which"] if now and now["which"] in speakers else "none",
+        no=setup_extras.FROM_THE_LIST, about=(
+            "It says two things and nothing else: a family reminder when it's due, not in quiet hours, and an alarm in the house, at any hour. "
+            "It's one more way: both are on this Mac too.",
+            "The risk: everybody in earshot hears it. A reminder that's only for one person is never said there. Some of Home Assistant's "
+            "voices are made by a company, which then gets the words."),
+        picks=(Pick("none", "none", "Nothing is said in the house.", also=("no", "none")),
+               *setup_extras.as_picks(((eid, name, room or eid) for eid, (name, room) in ordered), but=("none", "no"))))
+    if got == "none":
+        if now:
+            hr.save(lambda house: {**house, "speaker": None})
+            s.kept += 1
+        return True
+    voice = next(iter(voices))
+    if len(voices) > 1:
+        voice = yield Question(
+            "house.speaker.voice", "With which voice?", ONE_OF, keep=now["voice"] if now and now["voice"] in voices else None,
+            no=setup_extras.FROM_THE_LIST, about=("They're the ones Home Assistant has. One it makes itself, like Piper, keeps the words at home.",),
+            picks=setup_extras.as_picks((eid, name, eid) for eid, name in sorted(voices.items(), key=lambda x: (x[1].lower(), x[0]))))
+    one = {"which": got, "voice": voice, "name": speakers[got][0], "heard": ""}
+    if not now or {**now, "heard": ""} != one:
+        hr.save(lambda house: {**house, "speaker": one})
+        s.kept += 1
+    elif now.get("heard") and not (yield yes_no("house.speaker.again", "Try it again?", False)):
+        return True
+    if not (yield yes_no("house.speaker.try", "Say something on it now?", True, about=("One sentence, out loud, in that room.",))):
+        return True
+    why = home_speaker.a_try()
+    if why:
+        s.say(f"{why} Open this again to try it another time.")
+    elif (yield yes_no("house.speaker.heard", "Did you hear it?")):
+        hr.save(lambda house: {**house, "speaker": {**one, "heard": time.strftime("%Y-%m-%d")}})
+        s.kept += 1
+    else:
+        s.say("Home Assistant took it, so check that speaker's volume, and that the voice works from Home Assistant itself. Then open this again.")
+    return True
+
+
+def speaker_now() -> str:
+    one = hr.read().speaker
+    return "none" if not one else one["name"] + ("" if one.get("heard") else ", nobody has said it was heard")
+
+
+_YOU = {
+    picture.WHERE: ("What says whether you're out?", ("device_tracker", "person"), re.compile(""), (
+        "It's for two things: your answers for while you're out, asked next, and not saying a reminder that's only yours to an empty room. "
+        "Pick your own phone, or yourself.",)),
+    picture.CALL: ("What says you're on a call?", ("binary_sensor", "sensor"), re.compile(r"call|phone.?state|camera.?in.?use|mic(rophone)?.?in.?use|audio.?input", re.I), (
+        "Your phone then shows what the assistant sends without a sound. This Mac's camera or microphone being in use can say it too. An alarm "
+        "in the house always makes a sound.",)),
+    picture.FOCUS: ("What says you're in a Focus?", ("binary_sensor", "sensor"), re.compile(r"focus|do.?not.?disturb|\bdnd\b", re.I), (
+        "The same: no sound while one is on. It only hears that one is on, never which.",)),
+    picture.EARS: ("What says where your phone's sound goes?", ("binary_sensor", "sensor"), re.compile(r"audio.?output|headphone|headset", re.I), (
+        "With headphones on, a reminder that's only yours isn't said in the room.",))}
+
+
+def _could_say(what: str) -> list[tuple[str, str, str]]:
+    _ask, domains, words, _about = _YOU[what]
+    return sorted(((eid, str(t.get("name") or eid), eid) for eid, t in _things().items()
+                   if eid.partition(".")[0] in domains and hr._is_id(eid) and not t.get("disabled") and words.search(f"{t.get('name')} {eid}")),
+                  key=lambda x: (x[1].lower(), x[0]))
+
+
+def you(s: Session) -> Asking:
+    """Which of Home Assistant's sensors say where they are and whether they're busy. Each one is off until it's picked."""
+    if not _could_say(picture.WHERE):
+        s.say("Home Assistant doesn't know where your phone is. Its own app on your phone tells it, if you allow that there. It works the same without.")
+    first = True
+    for what, (ask, _domains, _words, about) in _YOU.items():
+        there, now = _could_say(what), hr.read().you.get(what)
+        if not there and not now:
+            continue
+        kept = [now] if now and now not in {eid for eid, *_ in there} else []
+        got = yield Question(
+            f"house.you.{what}", ask, ONE_OF, keep=now or "none", no=setup_extras.FROM_THE_LIST, about=(
+                *(("It's all your choice, and all of it is off until you pick something. What they say isn't written down, and the assistant "
+                   "can't be asked about it. Coming or going never works anything by itself.",) if first else ()), *about,
+                *(("If nothing says it, nothing changes.",) if what != picture.WHERE else ())),
+            picks=(Pick("none", "nothing", "Leaves it off.", also=("no", "none")),
+                   *setup_extras.as_picks([*((eid, eid, "It isn't in Home Assistant now.") for eid in kept), *there], but=("nothing", "no", "none"))))
+        first = False
+        if got != (now or "none"):
+            hr.save(lambda house, what=what, got=got: {**house, "you": {
+                **{k: v for k, v in house.get("you", {}).items() if k != what}, **({} if got == "none" else {what: got})}})
+            s.kept += 1
+            if what == picture.WHERE and got == "none" and setup_house.away_now() != "the same as usual":
+                s.say("With nothing to say it, you count as out all the time, so what you answered for that counts now. You can change it next.")
+    return True
+
+
+def you_now() -> str:
+    n = len(hr.read().you)
+    return f"{n} picked" if n else "none used"
+
+
+def _you_and_out(s: Session) -> Asking:
+    return (yield from you(s)) and (not _asks_out() or (yield from setup_house.away(s)))
+
+
+def _asks_out() -> bool:
+    return any(hr.OUT in setup_house._moments_for(lid) for lid in household.house_lines())
+
+
+def _more(s: Session) -> Asking:
+    """The rest, shown once."""
+    if not s.answers.get(MORE):
+        if not (yield from alarms(s)) or not (yield from speaker(s)) or not (yield from _you_and_out(s)):
+            return False
+        s.answers[MORE] = True
+    elif ha_events.unanswered():
+        yield from alarms(s)
+    return True
+
+
 # ---- changing it later ---------------------------------------------------------------------------------------
 
 def _off(s: Session) -> Asking:
@@ -252,6 +437,7 @@ def _off(s: Session) -> Asking:
     s.answers[STEP] = NO
     s.answers.pop(ASKED, None)
     s.answers.pop(KEPT, None)
+    s.answers.pop(MORE, None)
     s.kept += 1
     s.say("Done. " + ("The sign-in is cancelled." if back else
                       "Home Assistant didn't answer, so the sign-in couldn't be cancelled there. It's deleted here. In Home Assistant, "
@@ -284,13 +470,14 @@ def home(s: Session, part: str) -> Asking:
         return False
     if part and _connected():
         return (yield from {"who": setup_house.change, "lines": _lines_and_who, "odd": setup_house.odd, "screen": setup_house.screen,
-                            "left": _left_and_who, "light": _pick, "address": _moved, "off": _off}[part](s))
+                            "left": _left_and_who, "light": _pick, "address": _moved, "off": _off,
+                            "alarms": alarms, "speaker": speaker, "you": _you_and_out, "away": setup_house.away}[part](s))
     s.all_of_it()
     new = unasked()
-    if s.answers.get(STEP) == ON and s.only != STEP and (new or home_basics.unanswered()):      # a phone added since, or a first gate
+    if s.answers.get(STEP) == ON and s.only != STEP and (new or home_basics.unanswered() or ha_events.unanswered()):      # a phone added since, a first gate or a first smoke sensor
         if new and not (yield from _lines(s, new)):
             return False
-        return (yield from setup_house.ask(s))
+        return (yield from setup_house.ask(s)) and (yield from _more(s))
     if not (yield yes_no("home", "Connect Home Assistant?", _connected(), card=CARD, title="Home Assistant")):
         if _connected():
             return (yield from _off(s))
@@ -307,7 +494,7 @@ def home(s: Session, part: str) -> Asking:
             s.say("It's connected already.")
     if not fine and not (yield from _sign_in(s)):
         return False
-    if not (yield from _pick(s)) or not (yield from _lines(s)) or not (yield from setup_house.ask(s)):
+    if not (yield from _pick(s)) or not (yield from _lines(s)) or not (yield from setup_house.ask(s)) or not (yield from _more(s)):
         return False
     s.answers[STEP] = ON
     return True
@@ -318,7 +505,7 @@ def home_now(_: dict) -> str:
     if now == ha.OFF:
         return "not connected"
     return "needs signing in again" if now == ha.NEEDS_SIGN_IN else (
-        "connected, with something you haven't answered" if home_basics.unanswered() else "connected")
+        "connected, with something you haven't answered" if home_basics.unanswered() or ha_events.unanswered() else "connected")
 
 
 def _where_now() -> str:
@@ -331,6 +518,10 @@ PARTS = (Part("who", "who may do what in the house", setup_house.now, _connected
          Part("odd", "the odd hours", setup_house.hours, _connected),
          Part("screen", "what the Mac's screen says about the house", setup_house.screen_now, _connected),
          Part("left", "switches and lights left out", setup_house.left_now, _connected),
+         Part("alarms", "smoke, gas and water alarms", alarms_now, _connected),
+         Part("speaker", "a speaker in the house", speaker_now, _connected),
+         Part("you", "your phone's own sensors", you_now, _connected),
+         Part("away", "what's different while you're out", setup_house.away_now, _connected),
          Part("light", "a light to try", lambda: ha.picked()[1] or "none", _connected),
          Part("address", "Home Assistant's address", lambda: ha.address() or "not known", _connected),
          Part("off", "disconnect Home Assistant", lambda: home_now({}), _connected))

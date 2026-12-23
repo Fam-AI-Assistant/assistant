@@ -161,8 +161,8 @@ are never on a phone.
 `setup_house.py`). If you have Home Assistant, setup can connect it, and then
 asks about each kind of thing you have, for this Mac and each phone. There are
 four answers: yes; yes, and tell me; no, and tell me; no. Any of them can be
-given for anybody, each can differ at odd hours and on a locked phone, and until
-you've answered, that thing stays closed there. Change any of it at the
+given for anybody, each can differ at odd hours, on a locked phone and while you're
+out, and until you've answered, that thing stays closed there. Change any of it at the
 keyboard, any time: `./setup.sh open home assistant`. What we suggest, and why:
 
 | | On your phone, or another adult's | On a child's or guest's phone, and at the Mac | Why |
@@ -184,6 +184,20 @@ And beside those:
   child's or guest's, opening things and asking wait too. Whoever picks the
   phone up, or is heard by it, can ask.
 - **Odd hours:** 11 PM to 5 AM.
+- **While you're out:** the same as usual. If you'd like more, add "tell me" for the
+  locks and the ways in, rather than closing them. It goes by where your phone is,
+  as last heard: one that went flat can still count as home. Not knowing at all
+  counts as out, which could shut out somebody at home without a key. It's asked
+  only once you've picked what says where you are, and a no for it never says
+  you're out.
+- **Smoke, gas, water, and the house's own alarm going off:** tell me, all of them
+  (`ha_events.py`). It's one more way to hear, and no replacement for a real smoke
+  alarm or a monitoring service: with the Mac or the network down it says nothing.
+- **A speaker in the house** (`home_speaker.py`): your call. Everybody in earshot
+  hears it, so it only says family reminders, outside quiet hours, and those alarms.
+- **Your phone's own sensors** (`presence.py`): your call. They're for "while you're
+  out", for keeping your phone silent on a call or in a Focus, and for not saying a
+  reminder that's only yours to an empty room. Nothing they say is written down.
 - **The same thing over and over:** the fourth try on one thing in half a minute
   is refused, for a child, a guest and the Mac. Never locking or closing.
 - **Always check before unlocking or opening:** off. It asks by itself when
@@ -203,7 +217,8 @@ And beside those:
   opener", "freezer") are left out until you put them back in setup.
 
 Opening something up later, or having less of it told to you, sends you a
-security alert, in case it wasn't you. Your first answers don't.
+security alert, in case it wasn't you. Your first answers don't. Switching an alarm
+off counts too, and so does changing which sensor says you're out.
 
 **What isn't a setting about the house, and why.** None of these says who's
 allowed. They make your answers hold. It's still your code to change.
@@ -218,7 +233,9 @@ allowed. They make your answers hold. It's still your code to change.
 | No code for a lock or an alarm is ever asked for, kept or sent | `home_basics.py` | It would end up in the kept conversation. Use the keypad, or set a default code in Home Assistant, which then works for whoever you said yes to |
 | One thing at a time from a short list: never a scene, script or automation, and Claude's own connector for Home Assistant is refused everywhere | `home_assistant.py`, `household.py` | Any of them could do what you said no to |
 | The sign-in goes only to the address and the certificate you said yes to | `home_assistant.py` | Anything on your network can say it's Home Assistant |
-| No answer is closed, and answers that can't be read close the whole house. They're changed at the keyboard only | `house_rules.py`, `hooks.py` | So it's you who decides, not whoever is talking |
+| Coming home, leaving, or an alarm going off never works anything by itself | `ha_events.py` | A sensor can be wrong, or fooled. What should happen by itself belongs in Home Assistant |
+| The speaker says those two things and nothing else, and no conversation can make it talk | `home_speaker.py` | Everybody hears it |
+| No answer is closed, and answers that can't be read close the whole house. Alarms are still told then. They're changed at the keyboard only | `house_rules.py`, `hooks.py` | So it's you who decides, not whoever is talking |
 
 It hasn't been tried on a real Home Assistant yet, so try each lock and door
 once while you're standing beside it.

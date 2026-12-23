@@ -10,9 +10,12 @@ and whoever asked hears why.
 Two kinds, and the person setting it says which:
   family     For the household. It shows on the Mac's screen and in its alert
              panel, and, when the owner sets it, in the Messages of each named
-             grown-up's phone line too.
+             grown-up's phone line too. If the owner picked a speaker in the
+             house, it's said there once as well, outside quiet hours
+             (home_speaker.py). That's one more way, and never counts as told.
   personal   For one grown-up, somewhere only they see it: for the owner,
-             their own phone, or email. Never the Mac's shared screen. With
+             their own phone, or email. Never the Mac's shared screen, and
+             never a speaker. With
              nowhere private to send it, it isn't set, and a family reminder
              is offered instead.
 
@@ -62,17 +65,19 @@ import fcntl
 import os
 import re
 import secrets
+import threading
 import time
 from datetime import date, datetime, timedelta
 
 from assistant import (
-    alert_outbox, alerts, apns, devices, heartbeat, household, json_state, messages, packets, private_logs, secret_shapes)
+    alert_outbox, alerts, apns, devices, heartbeat, home_speaker, household, json_state, messages, packets, presence, private_logs, secret_shapes)
 from assistant.vlog import log
 
 FAMILY, PERSONAL = "family", "personal"
 RECEIVE = (household.OWNER, household.ADULT)   # whose own lines a reminder may go to
 EVERY = ("day", "weekday", "week")
 SCHEDULED, FIRING, WAITING = "scheduled", "firing", "waiting"
+ALOUD = "the speaker"                         # what "sent" calls it: no line or person can be called that, with a space in it
 OPEN = (SCHEDULED, FIRING, WAITING)           # waiting: a gentle one, for its next-day go
 REPEAT_EVERY_S = 5 * 60
 MOST_REPEATS = 6
@@ -500,10 +505,12 @@ def describe_way(r: dict) -> str:
             return "to their phone"
         return "on their phone, or by email if it hasn't picked it up" if devices.of(person) else "by email"
     copied = [p for p in r["who"] if _in_their_messages(r, p)]
+    aloud = home_speaker.called() if not household.is_quiet(datetime.fromtimestamp(r["due"])) else ""
+    aloud = f", and out loud on {aloud}" if aloud else ""
     if not copied:
-        return "on the Mac's screen"
+        return "on the Mac's screen" + aloud
     whose = " and ".join(f"{_names([p])}'s" for p in copied)
-    return f"on the Mac's screen and in {whose} Messages"
+    return f"on the Mac's screen and in {whose} Messages{aloud}"
 
 
 def _in_their_messages(r: dict, person: str) -> list[str]:
@@ -642,6 +649,7 @@ def _go(r: dict, now: float, again: str = "") -> None:
             # With no phone, the Mac is where it shows. Only the owner has an email to fall back on.
             if devices.of(person) and (owner and owner.id == person or _private_way(person) == "phone"):
                 _privately(r, person, title, r["text"] + late, now)
+        _in_the_room(r, late)
         return
     person = r["who"][0]
     if again:
@@ -649,6 +657,19 @@ def _go(r: dict, now: float, again: str = "") -> None:
         return
     _in_messages(r, _own_lines(person), title, r["text"] + late)
     _privately(r, person, title, r["text"] + late, now)
+
+
+def _in_the_room(r: dict, late: str) -> None:
+    """A family reminder on the speaker the owner picked, once. Not when it's
+    for the owner alone, their phone has it, and they wouldn't hear it there."""
+    sent = (_row(r["id"]) or r).get("sent") or {}
+    if (sent.get(ALOUD) or {}).get("tried") or household.is_quiet() or not home_speaker.called():
+        return
+    phones = [sent.get(p) or {} for p in r["who"]]
+    if presence.wouldnt_hear_the_room(r["who"]) and all(p.get("way") == "phone" and p.get("went") for p in phones):
+        return
+    _reached(r["id"], ALOUD, tried=True)      # first: twice out loud would be worse than not
+    threading.Thread(target=home_speaker.remind, args=(f"A reminder for {_names(r['who'])}. {r['text']}{late}",), daemon=True, name="house-speaker").start()
 
 
 def _in_messages(r: dict, lines: list[str], title: str, text: str) -> None:

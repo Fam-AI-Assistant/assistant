@@ -59,16 +59,17 @@ above as well.
 - Your house, if you have Home Assistant: lights, blinds, the thermostat, locks,
   garage doors and gates, cameras' switches and the alarm, by asking. You say who
   may do what, and nothing opens until you have (`RECOMMENDATIONS.md` has what we
-  suggest). It hasn't been tried on a real one yet.
+  suggest). It can also tell you when a smoke, gas or water sensor or the house's
+  alarm goes off, and say family reminders on a speaker you pick. It hasn't been
+  tried on a real one yet (`docs/home-assistant.md`).
 - An app for your own iPhone, made on your Mac and put on it from there: talk or
   type from anywhere, show it a photo, and see documents, pictures, the panels,
   web pages and your messages. It's off until setup's phone step, and it hasn't
   been tried on a real iPhone yet (`docs/phone.md`, `docs/iphone-app.md`).
 
-**Not here yet:** alerts from the house itself (smoke, a leak, the alarm going
-off), personal reminders, and alerts that ring a phone while its app is closed.
-At the Mac everyone talks to the same assistant, and it can't tell who's
-talking. Your phone, if you add one, is the only line that's yours alone.
+**Not here yet:** phones for anyone else in the household. At the Mac everyone
+talks to the same assistant, and it can't tell who's talking. Your phone, if you
+add one, is the only line that's yours alone.
 
 ## Before you install: use at your own risk
 
@@ -218,7 +219,7 @@ beside the orb.
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
-| Home Assistant | Only if you have it: an account there for the assistant, signing in with it on Home Assistant's own page, one light to try, where the house may be asked for, and who may do what there, one kind of thing at a time or all as we suggest. It hasn't been tried on a real Home Assistant yet |
+| Home Assistant | Only if you have it: an account there for the assistant, signing in with it on Home Assistant's own page, one light to try, where the house may be asked for, and who may do what there, one kind of thing at a time or all as we suggest. Then whether you're told when a smoke, gas or water sensor or the house's alarm goes off, a speaker in the house, and what your phone may say about where you are. It hasn't been tried on a real Home Assistant yet. `docs/home-assistant.md` says what each is and isn't |
 | Wake name | Waking the iPhone app by saying "Hey" and its name. The app can't listen for one in this version yet, so this asks nothing for now. `tools/wake_name/README.md` says how one is made |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 

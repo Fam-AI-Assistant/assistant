@@ -58,8 +58,9 @@ Terminal window). It runs:
                     that on (warmup.py)
   the loops         reminders, background jobs, the weather, scores, news
                     and markets panels, the morning recap, backups,
-                    upkeep, and the phone's door (phone_door.py), which
-                    stays shut until setup switches it on
+                    upkeep, the phone's door (phone_door.py), which stays
+                    shut until setup switches it on, and the watch on the
+                    house (ha_events.py), which only listens
   tidying           every few hours: what's kept for people who no longer
                     have a line, and jobs told about long ago, go once
                     they're past their time
@@ -94,7 +95,7 @@ import time
 from pathlib import Path
 
 from assistant import (
-    backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, home_assistant, house_rules, household, job_names,
+    backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, ha_events, heartbeat, home_assistant, house_rules, household, job_names,
     line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     ui_control, upkeep, usage_gate, usage_meters, web_search)
@@ -689,7 +690,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
     door = phone_door.ROUTES + phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes()
     loops = {"reminders": reminders.Runner(), "panels": dashboards.Runner(), "recap": morning_recap.Runner(),
              "backups": backups.Runner(), "upkeep": upkeep.Runner(),
-             heartbeat.PHONE: phone_door.Keeper(routes=door)}
+             heartbeat.PHONE: phone_door.Keeper(routes=door), heartbeat.HOUSE: ha_events.Watch()}
     tasks = {"its beat": asyncio.ensure_future(heartbeat.keep_beating(heartbeat.PROGRAM)),
              "the background job runner": asyncio.ensure_future(jobs.forever(stop)),
              "tidying": asyncio.ensure_future(keep_tidy(stop)),

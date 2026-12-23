@@ -37,8 +37,11 @@ in_hand(): whether it's told, or being kept at until it is.
 
 What goes through here: a reminder that didn't go out, a line or the assistant
 in trouble, the Claude sign-in about to end, a backup that failed, a refused
-try at something only the owner may do. Each is short and plain, and none
-carries a password, a link or anything private to someone else.
+try at something only the owner may do, an alarm in the house (ha_events.py).
+Each is short and plain, and none carries a password, a link or anything
+private to someone else. A push makes a sound unless it's quiet hours, or the
+owner is known to be on a call or in a Focus. A security alert's does then
+too, and an alarm in the house always does.
 
 Never raises: an alert that can't go one way still goes the others, and one
 that can't go any way is logged as not delivered.
@@ -393,7 +396,7 @@ def email_needed() -> bool:
 # ---- one alert, every way -----------------------------------------------------------------------
 
 def owner(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
-          on_screen: str | None = None, only_at_the_mac: bool = False, not_on_the_mac: bool = False) -> dict:
+          on_screen: str | None = None, only_at_the_mac: bool = False, not_on_the_mac: bool = False, loud: bool = False) -> dict:
     """Tells the owner, every way that works. {"mac": it was on the screen,
     "phone": saved to the owner's phone lines, "push": Apple took it for them,
     "email": taken by the mail server, or None where it wasn't tried, "kept":
@@ -402,7 +405,8 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
     for an alert whose details are only the owner's. `only_at_the_mac`: a phone
     can't clear it, since it's about the phones. `not_on_the_mac`: the owner
     chose not to have this kind on the shared screen, so it goes there only if
-    neither their phone nor their email could take it. Never raises."""
+    neither their phone nor their email could take it. `loud`: its push makes a sound,
+    whatever the hour. Never raises."""
     title, text = _one_line(title, TITLE_MAX) or "Notice", str(text or "").strip()[:TEXT_MAX]
     went = {"mac": False, "phone": None, "push": None, "email": None, "kept": False}
     try:
@@ -427,7 +431,8 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
                      for line in phones}
             went["phone"] = all(saved.values())
             if apns.ready():
-                went["push"] = all([apns.message(line, mid, title, shared) for line, mid in saved.items()])
+                sound = True if loud else not household.is_quiet() if security else None
+                went["push"] = all([apns.message(line, mid, title, shared, sound=sound) for line, mid in saved.items()])
         if went["push"] and not security:     # told, so the email needn't go
             if waiting:
                 alert_outbox.drop(waiting)
@@ -448,6 +453,14 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
     except Exception as e:                    # an alert is never the thing that breaks
         log(f"[alerts] an alert went wrong partway ({type(e).__name__})")
     return went
+
+
+def settled(title: str, text: str, *, tag: str, packet: dict | None = None) -> None:
+    """It's over: a note in the alert's place, with no notification and no
+    email. The alert itself needn't go any more, if it was still on its way."""
+    alert_outbox.withdraw(tag)
+    for line in (household.MAC, *owners_phone_lines()):
+        messages.record(line, title, text, tag=tag, packet=packet)
 
 
 def in_hand(went: dict) -> bool:

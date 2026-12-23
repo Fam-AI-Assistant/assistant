@@ -90,7 +90,7 @@ _SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_home
                     r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_home|_house|_window)?\b(?!\.py)|"
                     r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|home|house|window))\.py", re.I)
 # The house, by this program's own link to it or straight to Home Assistant.
-_HOUSE_CODE = r"(?:home_(?:assistant|basics|security)|house_(?:rules|words)|protected_devices)"
+_HOUSE_CODE = r"(?:home_(?:assistant|basics|security|speaker)|house_(?:rules|words)|protected_devices|ha_events|device_picture|presence)"
 _HOME = re.compile(rf"\bassistant[./]+{_HOUSE_CODE}\b(?!\.py)|\bimport\b[^\n;&|]*\b{_HOUSE_CODE}\b(?!\.py)|"
                    rf"\bpython[\d.]*\b[^\n;&|]*\b{_HOUSE_CODE}\.py|\bhass-cli\b|"
                    r"/api/(?:services|states|websocket)\b|/auth/(?:token|revoke|authorize)\b[\s\S]*\b(?:8123|homeassistant)\b|"

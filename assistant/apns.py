@@ -45,7 +45,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from assistant import config, credentials, devices, household, json_state, private_logs, secret_shapes, setup_record
+from assistant import config, credentials, devices, household, json_state, presence, private_logs, secret_shapes, setup_record
 from assistant.vlog import log
 
 SECRET, SIGNED = "apple-push", "apple-push-signed"
@@ -386,14 +386,15 @@ def tell(line: str | None, title: str, text: str, about: dict | None = None, *, 
          now: float | None = None) -> bool:
     """Pushes this to every phone on the line. True only if Apple took it for
     all of them. `about` is where a tap goes: {"message": id}, {"job": id} or
-    {"answer": id}. In quiet hours it makes no sound, unless `sound` says so.
+    {"answer": id}. In quiet hours it makes no sound, nor while the owner is
+    known to be on a call or in a Focus (presence.py), unless `sound` says so.
     Never raises."""
     try:
         phones = _phones(line) if line and ready() else []
         if not phones:
             return False
         aps = {"alert": {"title": _cut(title, TITLE_MAX), "body": _cut(text, TEXT_MAX)}}
-        if not household.is_quiet() if sound is None else sound:
+        if (not household.is_quiet() and not presence.keep_it_down(line)) if sound is None else sound:
             aps["sound"] = "default"
         name = "-".join(f"{k}-{v}" for k, v in (about or {}).items())
         return all([_to(p, {"aps": aps, **(about or {})}, name, now) for p in phones])

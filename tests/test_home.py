@@ -172,6 +172,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.take()["access_token"] not in ours.access or ours.never:
             return self.out({"type": "auth_invalid"})
         self.out({"type": "auth_ok"})
+        ours.open.append(self)
+        self.wants = []                       # what it's to be told of by itself: (the number to say it under, which things or what kind)
         with contextlib.suppress(OSError, ValueError, struct.error):
             while True:
                 asked = self.take()
@@ -179,10 +181,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(ours.wire_waits)
                 if asked["type"] == ours.hangs_up_at:
                     return self.hang_up()
+                if asked["type"] in ("ping", "subscribe_events", "subscribe_entities"):
+                    self.keeps_telling(ours, asked)
+                    continue
                 got = ours.lists(asked["type"])
                 self.wfile.write(b"\x89\x02hi")      # "still there?", which any websocket may ask
                 self.out({"id": asked["id"], "type": "result", "success": got is not None, "result": got})
         return None
+
+    def keeps_telling(self, ours, asked):
+        if ours.mute:
+            return
+        if asked["type"] == "ping":
+            return self.out({"id": asked["id"], "type": "pong"})
+        which = asked.get("event_type") or asked["entity_ids"]
+        wont = asked["type"] in ours.wont_say or isinstance(which, str) and which in ours.wont_say
+        self.out({"id": asked["id"], "type": "result", "success": not wont, "result": None})
+        if wont:
+            return
+        self.wants.append((asked["id"], which))
+        if not isinstance(which, str):
+            now = {eid: {"s": ours.states[eid][0], "a": ours.states[eid][1], "c": "x", "lc": ours.since.get(eid, ours.began)}
+                   for eid in which if eid in ours.states}
+            self.out({"id": asked["id"], "type": "event", "event": {"a": now}})
 
     def take(self):
         while True:
@@ -218,7 +239,9 @@ class MadeUpHome:
         self.running, self.on_light, self.hangs_up_at = "RUNNING", "does it", ""
         self.admin = self.old = self.hands_out_new = self.closed_to_all = False
         self.slow, self.wire_waits, self.n = 0, 0, 0
-        self.never = False
+        self.never = self.mute = False                         # mute: it's there, and says nothing by itself any more
+        self.wont_say, self.open = set(), []                   # what it won't tell of by itself, and who's listening
+        self.began, self.since = time.time() - 3600, {}
         self.port = 0
         self.certificate = certificate
         self.start()
@@ -239,6 +262,39 @@ class MadeUpHome:
             self.server.shutdown()
             self.server.server_close()
             self.server = None
+
+    def goes_down(self):
+        """The way a restart looks from outside: nothing answers, and whoever was listening is cut off."""
+        self.stop()
+        for one in self.open:
+            one.hang_up()
+        self.open = []
+
+    def comes_back(self):
+        self.began = time.time()
+        self.since.clear()
+        self.start()
+
+    def tells(self, what, event):
+        """Says this to everybody who asked to be told of it: which thing, or what kind of news."""
+        for one in list(self.open):
+            for number, which in getattr(one, "wants", ()):
+                if which == what if isinstance(which, str) else what in which:
+                    with contextlib.suppress(OSError):
+                        one.out({"id": number, "type": "event", "event": event})
+
+    def changes(self, eid, state, at=None):
+        """Something in the house changes by itself. None: it's gone."""
+        at = self.since[eid] = time.time() if at is None else at
+        if state is None:
+            self.states.pop(eid)
+            return self.tells(eid, {"r": [eid]})
+        self.states[eid] = (state, self.states.get(eid, ("", {}))[1])
+        self.tells(eid, {"c": {eid: {"+": {"s": state, "lc": at, "c": "x"}}}})
+
+    def news(self, what="entity"):
+        """Somebody added, moved or labelled something."""
+        self.tells(f"{what}_registry_updated", {"event_type": f"{what}_registry_updated", "data": {"action": "update"}})
 
     @property
     def address(self):
@@ -916,7 +972,9 @@ class WhoCanAsk(Connected):
                     "curl -X POST http://homeassistant.local:8123/api/services/light/turn_on", "curl http://192.0.2.7:8123/api/states",
                     "curl -d grant_type=x http://homeassistant.local:8123/auth/token", "python -m assistant.setup_home",
                     "python -c 'from assistant import setup_home'", "python3 -c \"from assistant import household; household.set_house_lines(['mac'])\"",
-                    "python3 -c 'from assistant.household import set_house_lines as s; s([1])'"):
+                    "python3 -c 'from assistant.household import set_house_lines as s; s([1])'",
+                    "python3 -c 'from assistant import home_speaker; home_speaker.alarm(1)'", "python3 -m assistant.ha_events",
+                    "python3 -c 'from assistant import device_picture as d; d.heard(1, 2, 3)'", "python3 -c 'import assistant.presence'"):
             for job in (False, True):
                 self.assertIn(hooks.check("Bash", {"command": cmd}, str(self.notes), job=job), (hooks.HOME, hooks.SETUP, hooks.PRIVATE), cmd)
         for fine in ("cat assistant/home_assistant.py", "head -5 assistant/home_basics.py", "curl https://example.com/auth/token"):
@@ -1066,7 +1124,7 @@ class InSetup(AHome, Flow):
         self.to_the_light(s)
         self.answers(s, ("home.light", "den lamp"))
         self.lines(s, "mac")
-        self.answers(s, ("house.who", "use the suggestions"), ("house.left", "none of them"))
+        self.answers(s, ("house.who", "use the suggestions"), ("house.left", "none of them"), ("house.alarms", "yes"), ("house.alarms.left", ""))
         self.assertIsNone(s.question)
         s.close()
 
@@ -1082,6 +1140,9 @@ class InSetup(AHome, Flow):
         self.lines(s, OWNER)
         self.assertFalse(house_rules.answered(OWNER))                      # and so is everything in it
         self.answers(s, ("house.who", "use the suggestions"), ("house.left", ""))
+        self.at(s, "house.alarms")
+        self.assertIsNone(s.question.keep)                                 # Return isn't an answer the first time
+        self.answers(s, ("house.alarms", "no"))
         self.assertIsNone(s.question)
         self.assertTrue(house_rules.answered(OWNER))
         self.assertEqual(hh.house_lines(), [OWNER])
@@ -1225,7 +1286,8 @@ class InSetup(AHome, Flow):
 
     def test_each_piece_by_itself(self):
         self.set_up()
-        self.assertEqual({p.key for p in setup_home.PARTS}, {"who", "lines", "odd", "screen", "left", "light", "address", "off"})
+        self.assertEqual({p.key for p in setup_home.PARTS}, {
+            "who", "lines", "odd", "screen", "left", "alarms", "speaker", "you", "away", "light", "address", "off"})
         for part in setup_home.PARTS:
             self.assertTrue(part.now(), part.key)
         with setup_engine.Session(setup_steps.STEPS, self.said.append, only=setup_home.STEP, part="off") as s:

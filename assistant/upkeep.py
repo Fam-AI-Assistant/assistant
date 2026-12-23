@@ -31,7 +31,7 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, messages, household, packets
+from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, json_state, packets
 from assistant import phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
 from assistant.vlog import log
 
@@ -64,13 +64,7 @@ def _packet(what: str, sender: str) -> dict:
 
 
 def _quiet(title: str, text: str, tag: str, sender: str) -> None:
-    """A note in the alert's place, with no notification and no email. The
-    alert itself needn't go any more, if it was still on its way."""
-    alert_outbox.withdraw(tag)
-    pkt = _packet(text, sender)
-    messages.record(household.MAC, title, text, tag=tag, packet=pkt)
-    for line in alerts.owners_phone_lines():
-        messages.record(line, title, text, tag=tag, packet=pkt)
+    alerts.settled(title, text, tag=tag, packet=_packet(text, sender))
 
 
 # ---- the disk ---------------------------------------------------------------------------------------

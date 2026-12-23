@@ -5,9 +5,11 @@
 There's one table. For each line (the Mac, and each person's phone) and each
 row of ROWS there's an answer, one of four: yes; yes, and tell me; no, and
 tell me; no. Any of the four can be given for anybody. Each answer can differ
-by moment: usually, at the odd hours the owner set, and on a locked phone. A
-moment left blank goes by the usual answer. When two apply at once, any no
-beats any yes, and "tell me" in either tells.
+by moment: usually, at the odd hours the owner set, on a locked phone, and
+while the owner is out. A moment left blank goes by the usual answer. When two
+apply at once, any no beats any yes, and "tell me" in either tells. Whether
+they're out comes from presence.py, and not knowing counts as out. A no for
+that reason never says so: somebody could be asking to find out.
 
 Nothing here decides for the owner. suggested() is what setup offers, and it
 counts for nothing until they've said yes to it. Until a line has an answer
@@ -15,6 +17,11 @@ for something, that's closed there, and it says so. The answers are kept in
 the household file ("house"), given in setup at the keyboard (setup_home.py)
 and changed nowhere else. If that part of the file is damaged, the house is
 closed on every line until it's answered again.
+
+Three more answers are kept beside them, for others to go by: which of the
+house's own alarms the owner is told about (ha_events.py), the speaker they
+picked (home_speaker.py), and which sensors say where they are and what
+they're doing (device_picture.py).
 
 judge() is the one lookup every house tool asks, once when it's asked for
 something and once more as it's sent (home_assistant.py).
@@ -39,13 +46,13 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from assistant import alerts, household, json_state, private_logs, protected_devices as pd
+from assistant import alerts, device_picture, household, json_state, presence, private_logs, protected_devices as pd
 from assistant.vlog import log
 
 YES, YES_TELL, NO_TELL, NO = "yes", "yes, tell", "no, tell", "no"
 ANSWERS = {YES: "yes", YES_TELL: "yes, and tell me", NO_TELL: "no, and tell me", NO: "no"}
-USUAL, ODD, LOCKED = "usual", "odd", "locked"
-MOMENTS = {USUAL: "", ODD: "at odd hours", LOCKED: "on a locked phone"}
+USUAL, ODD, LOCKED, OUT = "usual", "odd", "locked", "out"
+MOMENTS = {USUAL: "", ODD: "at odd hours", LOCKED: "on a locked phone", OUT: "while you're out"}
 LESS, ALL, NOTHING = "less", "all", "nothing"  # what the Mac's shared screen says of an alert about the house
 ODD_HOURS = ("23:00", "05:00")                # suggested
 COLDEST, HOTTEST = 35, 100                    # what a limit can be at all, in °F
@@ -128,7 +135,8 @@ def rows_here(kinds) -> list[str]:
 
 def suggested(who: str) -> dict:
     """What we'd answer for a person of this tier, or for household.MAC. Only a
-    suggestion: {"answers", "limits", "often", "check"}, with every row in it."""
+    suggestion: {"answers", "limits", "often", "check"}, with every row in it.
+    Nothing is suggested to differ while they're out: that's theirs to add."""
     grown, mac = who in (household.OWNER, household.ADULT), who == household.MAC
     later = {} if mac else {LOCKED: NO}
     opening = {USUAL: YES, **({} if grown else {ODD: YES_TELL}), **later}
@@ -152,6 +160,9 @@ class Rules:
     back: dict = field(default_factory=dict)  # {which: how it's treated}: what the owner put back in
     lines: dict = field(default_factory=dict)
     damaged: bool = False
+    alarms: dict | None = None                # {"on", "left": the ones they left out}, or None: not answered yet
+    speaker: dict | None = None               # {"which", "voice", "name", "heard": the day they heard it, or ""}
+    you: dict = field(default_factory=dict)   # {one of device_picture.WHATS: which sensor says it}
 
 
 _CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
@@ -173,6 +184,19 @@ def _limits_ok(v) -> bool:
             and COLDEST <= v[0] <= v[1] <= HOTTEST)
 
 
+def _is_id(x, *domains: str) -> bool:
+    return isinstance(x, str) and bool(pd.ID.fullmatch(x)) and (not domains or x.partition(".")[0] in domains)
+
+
+def _extras_ok(raw: dict) -> bool:
+    alarms, one, you = raw.get("alarms"), raw.get("speaker"), raw.get("you", {})
+    return ((alarms is None or isinstance(alarms, dict) and isinstance(alarms.get("on"), bool) and isinstance(alarms.get("left", []), list)
+             and all(map(_is_id, alarms.get("left", []))))
+            and (one is None or isinstance(one, dict) and _is_id(one.get("which"), "media_player") and _is_id(one.get("voice"), "tts")
+                 and isinstance(one.get("name"), str) and isinstance(one.get("heard", ""), str))
+            and isinstance(you, dict) and all(k in device_picture.WHATS and _is_id(v) for k, v in you.items()))
+
+
 def parse(raw) -> Rules:
     """The answers in this. All of them or none: what doesn't make sense closes the house."""
     if raw is None:
@@ -183,12 +207,13 @@ def parse(raw) -> Rules:
               and all(pd.ID.fullmatch(k) and v in pd.PUT_BACK for k, v in raw.get("back", {}).items())
               and raw.get("screen", LESS) in (LESS, ALL, NOTHING)
               and isinstance(raw.get("odd", list(ODD_HOURS)), list) and len(raw.get("odd", ODD_HOURS)) == 2
-              and all(_CLOCK.fullmatch(t) for t in raw.get("odd", ODD_HOURS)))
+              and all(_CLOCK.fullmatch(t) for t in raw.get("odd", ODD_HOURS)) and _extras_ok(raw))
     except TypeError:                         # something in it isn't even the right kind of thing
         ok = False
     if not ok:
         return Rules(damaged=True)
-    return Rules(tuple(raw.get("odd", ODD_HOURS)), raw.get("screen", LESS), dict(raw.get("back", {})), dict(raw["lines"]))
+    return Rules(tuple(raw.get("odd", ODD_HOURS)), raw.get("screen", LESS), dict(raw.get("back", {})), dict(raw["lines"]),
+                 alarms=raw.get("alarms"), speaker=raw.get("speaker"), you=dict(raw.get("you", {})))
 
 
 def read() -> Rules:
@@ -242,8 +267,10 @@ def is_odd(rules: Rules, now: datetime | None = None) -> bool:
     return start <= t < end if start <= end else t >= start or t < end
 
 
-def _moments(rules: Rules, locked: bool, now: datetime | None) -> list[str]:
-    return [m for m, on in ((ODD, is_odd(rules, now)), (LOCKED, locked)) if on] or [USUAL]
+def _moments(rules: Rules, locked: bool, now: datetime | None, by: dict) -> list[str]:
+    """Which moments it is for this answer. Being out is one only where they answered for that, so it's asked only then."""
+    out = OUT in by and presence.counts_as_out()
+    return [m for m, on in ((ODD, is_odd(rules, now)), (LOCKED, locked), (OUT, out)) if on] or [USUAL]
 
 
 def _combined(by: dict, moments: list[str]) -> tuple[bool, bool]:
@@ -277,19 +304,21 @@ def judge(line: str | None, kinds, do: str, *, locked: bool = False, now: dateti
     rows = rows_for(kinds, do)
     if not rows:
         return Verdict(False, why="That can't be done from here.")
-    when, tell = _moments(rules, locked, now), False
+    tell = False
     for row in rows:
         by = mine["answers"].get(row)
         if by is None:
             return Verdict(False, row=row, why=f"{me} said yet who may {ROWS[row].can} {here}, so it's closed.")
+        when = _moments(rules, locked, now, by)
         ok, told = _combined(by, when)
         tell = tell or told
         if not ok:
-            only_locked = locked and _combined(by, _moments(rules, False, now))[0]
-            told = told or any(_combined(mine["answers"].get(r, {USUAL: NO}), when)[1] for r in rows)
+            only_locked = locked and _combined(by, [m for m in when if m != LOCKED] or [USUAL])[0]
+            told = told or any(_combined(b, _moments(rules, locked, now, b))[1] for r in rows if (b := mine["answers"].get(r)))
             if only_locked:
                 return Verdict(False, told, row, "That needs the phone unlocked.", True)
-            at = " at this hour" if _combined(by, [USUAL])[0] else ""
+            at = ("" if not _combined(by, [USUAL])[0] else " at this hour" if ODD in when and not _combined(by, [ODD])[0]
+                  else " right now")          # which is all that's said when it's because the owner is out
             return Verdict(False, told, row, f"The owner's answer{at} is no: nobody may {ROWS[row].can} {here}{at}." if not _own(line) else
                            f"Your own answer in setup{at} is no: {ROWS[row].can}.")
     return Verdict(True, tell, rows[0])
@@ -302,7 +331,7 @@ def limits(line: str | None, *, locked: bool = False, now: datetime | None = Non
     by = mine.get("limits", {}) if mine else {}
     if USUAL not in by:
         return None
-    said = [by.get(m, by[USUAL]) for m in _moments(rules, locked, now)]
+    said = [by.get(m, by[USUAL]) for m in _moments(rules, locked, now, by)]
     return max(x[0] for x in said), min(x[1] for x in said)
 
 
@@ -366,6 +395,14 @@ def _loosened(was: Rules, now: Rules) -> list[str]:
         out.append("What the Mac's screen says about the house")
     if was.lines and any(was.back.get(k) != v for k, v in now.back.items()):
         out.append("A switch or light that had been left out was put back in")
+    if was.alarms and was.alarms["on"]:
+        if not (now.alarms and now.alarms["on"]):
+            out.append("Smoke, gas and water alarms, and the house's own alarm going off: you're no longer told")
+        elif set(now.alarms.get("left", [])) - set(was.alarms.get("left", [])):
+            out.append("One of the house's alarms: you're no longer told")
+    if was.you.get(device_picture.WHERE) != now.you.get(device_picture.WHERE) and any(
+            OUT in by for d in was.lines.values() for by in (*d["answers"].values(), d.get("limits", {}))):
+        out.append("Which sensor says you're out")
     return out
 
 
@@ -481,7 +518,7 @@ class Teller:
 
 def phrase(by: dict) -> str:
     """One answer, with the moments it differs: "yes (on a locked phone: no)"."""
-    also = "; ".join(f"{MOMENTS[m]}: {ANSWERS[by[m]]}" for m in (ODD, LOCKED) if m in by and by[m] != by[USUAL])
+    also = "; ".join(f"{MOMENTS[m]}: {ANSWERS[by[m]]}" for m in MOMENTS if m != USUAL and m in by and by[m] != by[USUAL])
     return ANSWERS[by[USUAL]] + (f" ({also})" if also else "")
 
 

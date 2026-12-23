@@ -28,8 +28,13 @@ When Home Assistant doesn't answer:
     again until the owner has signed in again, so Home Assistant doesn't take
     this Mac for somebody guessing and shut it out
 Keeper, a loop in the main program, reads the house's own lists again every
-quarter of an hour. While it's away it tries after five seconds, then longer,
-up to five minutes.
+quarter of an hour, and when Home Assistant says they changed. While it's away
+it tries after five seconds, then longer, up to five minutes.
+
+Two things here are for one caller each. standing() is a connection that's
+kept, on which Home Assistant says what happens as it happens (ha_events.py):
+it only listens. speak() has the one speaker the owner picked say something
+(home_speaker.py). It's the only other thing ever sent to the house.
 
   home/lists.json     what's in the house, by Home Assistant's own lists. No states
   home/refused.json   the sign-in that was turned down, as a mark
@@ -53,6 +58,7 @@ import os
 import queue
 import re
 import secrets
+import select
 import shutil
 import socket
 import ssl
@@ -77,6 +83,8 @@ LISTS_NOW_S, LISTS_REST_S = 3, 60             # while somebody's waiting, and ho
 SETTLE_S, LOOK_AGAIN_S = 3.0, 0.4             # how long a thing may take to say it changed
 LATE_S = 12                                   # asked for longer ago than this, it isn't sent any more
 LISTS_EVERY_S = 15 * 60
+CHANGED_EVERY_S = 10                          # and no sooner than this after the last time, however often they change
+SPEAK_S = 20                                  # for a speaker to be given what to say: the voice is made first
 AGAIN_S, AGAIN_MOST_S, TICK_S = 5, 300, 5
 MOST_BYTES = 64 << 20
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
@@ -150,6 +158,7 @@ CHANGED = ("Home Assistant's certificate isn't the one the owner said yes to, so
 NOT_CONNECTED = "Home Assistant isn't connected."
 NOW_ELSE = "Home Assistant just said that's another kind of thing than it was, so nothing was done. Ask again."
 NOT_THAT = "That isn't something in the house the assistant can reach."
+NO_SPEAKER = "The speaker isn't answering Home Assistant."
 
 
 @dataclass(frozen=True)
@@ -378,12 +387,14 @@ class _Talk:
 
 
 class _Wire:
-    """Its websocket, for the lists it gives no other way. Only what's needed of
-    one: text back and forth, one question at a time."""
+    """Its websocket, for the lists it gives no other way, and for hearing what
+    happens. Only what's needed of one: text back and forth, one question at a
+    time. `passed`: what it said by itself while a question waited."""
 
     def __init__(self, signed: SignedIn, access: str):
         self.sock, self.n = _reach(signed.address, signed.fingerprint), 0
-        self.file = self.sock.makefile("rb")
+        self.passed: list[dict] = []
+        self.file = self.sock.makefile("rb", buffering=0)     # nothing is read ahead, so says_more can tell
         try:
             key = base64.b64encode(os.urandom(16)).decode()
             self.sock.sendall((f"GET /api/websocket HTTP/1.1\r\nHost: {urlsplit(signed.address).netloc}\r\nUpgrade: websocket\r\n"
@@ -417,12 +428,24 @@ class _Wire:
         self._send(1, json.dumps(what).encode())
 
     def _exactly(self, n: int) -> bytes:
-        got = self.file.read(n)
-        if len(got) != n:
-            raise _Lost("it hung up")
-        return got
+        got = bytearray()
+        while len(got) < n:
+            part = self.file.read(min(n - len(got), 1 << 20))
+            if not part:
+                raise _Lost("it hung up")
+            got += part
+        return bytes(got)
 
-    def _hear(self) -> dict:
+    def says_more(self, within_s: float) -> bool:
+        """Whether it says anything within this long. Nothing is read yet."""
+        if isinstance(self.sock, ssl.SSLSocket) and self.sock.pending():
+            return True
+        ready = select.poll()
+        ready.register(self.sock, select.POLLIN)
+        return bool(ready.poll(max(0, within_s) * 1000))
+
+    def _hear(self, or_nothing: bool = False) -> dict:
+        """The next thing it says. `or_nothing`: {} when that was only "still there?"."""
         whole = bytearray()
         while True:
             first, size = self._exactly(2)
@@ -445,15 +468,38 @@ class _Wire:
                     return got
             elif kind != 10:
                 raise _Lost("it hung up")
+            if kind in (9, 10) and or_nothing and not whole:
+                return {}
 
-    def ask(self, what: str):
-        """What it answers, or None if it doesn't know the question (an older one)."""
+    def _answer(self, what: str, more: dict) -> dict:
         self.n += 1
-        self._say({"id": self.n, "type": what})
+        self._say({**more, "id": self.n, "type": what})
         while True:
             got = self._hear()
             if got.get("id") == self.n and got.get("type") == "result":
-                return got.get("result") if got.get("success") is True else None
+                return got if got.get("success") is True else {}
+            if got.get("type") == "event":
+                self.passed.append(got)
+
+    def ask(self, what: str):
+        """What it answers, or None if it doesn't know the question (an older one)."""
+        return self._answer(what, {}).get("result")
+
+    def listen_for(self, what: str, **more) -> int:
+        """Has it say something each time it happens from now on. The number
+        those carry, or 0 if it doesn't know that, or won't."""
+        return self.n if self._answer(what, more) else 0
+
+    def next(self, within_s: float) -> dict | None:
+        """What it says next by itself, {} for only a sign of life, or None if it says nothing for this long."""
+        if self.passed:
+            return self.passed.pop(0)
+        return self._hear(or_nothing=True) if self.says_more(within_s) else None
+
+    def still_there(self) -> None:
+        """Asks it to say something back."""
+        self.n += 1
+        self._say({"id": self.n, "type": "ping"})
 
 
 # ---- the sign-in ----------------------------------------------------------------------------------------
@@ -462,6 +508,7 @@ _lock = threading.RLock()
 _access: dict = {}                            # {"for", "token", "until"}: the short-lived part, in memory only
 _house: dict = {}                             # {"for", "at", "lists"}: the lists as this program last read them
 _away = {"since": 0.0}
+_news = {"n": 0}                              # how often Home Assistant said its lists changed
 
 
 def _folder():
@@ -566,6 +613,14 @@ def _went_away() -> None:
 def away_since() -> float:
     """When it stopped answering this program, or 0 while it answers."""
     return _away["since"]
+
+
+def lists_changed() -> None:
+    """Home Assistant said something was added, moved, renamed or labelled. The
+    lists are read again before anything in the house is worked."""
+    _news["n"] += 1
+    for k in ("at", "tried"):
+        _house.pop(k, None)
 
 
 def _get(talk: _Talk, signed: SignedIn, path: str) -> tuple[int, object]:
@@ -765,7 +820,8 @@ def is_admin() -> bool:
 
 
 @contextlib.contextmanager
-def _wire(signed: SignedIn, wait_s: float):
+def _wire(signed: SignedIn, wait_s: float | None):
+    """`wait_s`: all of it is over by then. None for one that's kept: then only each thing said has to come through in time."""
     wire = None
     try:
         for fresh in (False, True):           # the short-lived part may have run out early: a new one, once
@@ -778,13 +834,26 @@ def _wire(signed: SignedIn, wait_s: float):
             except _NotThatOne:
                 if fresh:
                     raise _turned_down(signed) from None
-        with _by(wire.sock, wait_s):
+        with _by(wire.sock, wait_s) if wait_s else contextlib.nullcontext(wire.sock.settimeout(READ_S)):
             yield wire
     except OSError as e:
         raise _Lost(type(e).__name__) from None
     finally:
         if wire:
             wire.close()
+
+
+@contextlib.contextmanager
+def standing():
+    """A connection that's kept, for hearing what happens in the house. Raises
+    Trouble when there can't be one, or when it breaks."""
+    signed = _ready()
+    with _minding(), _wire(signed, None) as wire:
+        now = wire.ask("get_config")
+        if not isinstance(now, dict) or now.get("state") != "RUNNING":
+            raise Away(STARTING)
+        _away["since"] = 0.0
+        yield wire
 
 
 # ---- what's in the house ---------------------------------------------------------------------------------
@@ -820,7 +889,7 @@ def read_lists(wait_s: float | None = None) -> dict:
     """What's in the house, from Home Assistant's own lists, read now and saved.
     What things are called and what they hang from, never how they are: that's
     only true when it's read."""
-    signed = _ready()
+    signed, news = _ready(), _news["n"]
     with _minding(), _wire(signed, wait_s or LISTS_S) as wire:
         now = wire.ask("get_config")
         if not isinstance(now, dict) or now.get("state") != "RUNNING":
@@ -858,6 +927,8 @@ def read_lists(wait_s: float | None = None) -> dict:
     with contextlib.suppress(OSError):
         json_state.write(_folder() / "lists.json", {"address": signed.address, "lists": lists})
     _house.update({"for": signed.address, "at": time.time(), "lists": lists, "stamp": _stamp()})
+    if _news["n"] != news:                    # something changed while they were being read, so they count as old already
+        _house.pop("at", None)
     return lists
 
 
@@ -929,6 +1000,27 @@ def plain_lights(lists: dict) -> dict[str, str]:
     """{which: its name}: every light that's plainly just that, to try one in setup."""
     return {t.id: t.name for t in pd.sort(lists).things.values()
             if t.kinds == {pd.LIGHT} and t.domain == "light" and t.alone and not t.members}
+
+
+def speakers(lists: dict) -> dict[str, tuple[str, str]]:
+    """{which: (its name, its room)}: what could be the speaker the owner picks.
+    One that's part of a camera, an alarm, a siren or a lock isn't offered."""
+    things, devices, areas = (lists.get(k) or {} for k in ("things", "devices", "areas"))
+    family = pd._families(devices)
+    guards = {family.get(t.get("device")) for eid, t in things.items() if eid.partition(".")[0] in ("camera", "alarm_control_panel", "siren", "lock")}
+    out = {}
+    for eid, t in things.items():
+        if eid.startswith("media_player.") and pd.ID.fullmatch(eid) and not t.get("disabled") and not t.get("hidden") \
+                and (not t.get("device") or family.get(t["device"]) not in guards):
+            area = areas.get(t.get("area") or (devices.get(t.get("device")) or {}).get("area")) or {}
+            out[eid] = str(t.get("name") or "a speaker"), str(area.get("name") or "")
+    return out
+
+
+def voices(lists: dict) -> dict[str, str]:
+    """{which: its name}: the voices Home Assistant has, for that speaker to talk with."""
+    return {eid: str(t.get("name") or eid.partition(".")[2]) for eid, t in (lists.get("things") or {}).items()
+            if eid.startswith("tts.") and pd.ID.fullmatch(eid) and not t.get("disabled")}
 
 
 def picked() -> tuple[str, str]:
@@ -1162,7 +1254,7 @@ def _no_need(action: str, thing: pd.Thing, was: Result) -> Result | None:
 
 
 def _send(talk: _Talk, signed: SignedIn, asked: tuple, began: float, domain: str, service: str, what: dict, wait_s: float) -> bool | None:
-    """Whether Home Assistant took it, or None if that can't be told. Nowhere else is anything sent."""
+    """Whether Home Assistant took it, or None if that can't be told. Nowhere else is anything in the house worked."""
     access = _token(talk, signed)
     _allowed(*asked)                          # once more, as it goes
     now = signed_in()
@@ -1177,6 +1269,35 @@ def _send(talk: _Talk, signed: SignedIn, asked: tuple, began: float, domain: str
     except _Lost:                             # it may have got there or not, and it's never sent twice
         _went_away()
         return None
+
+
+def speak(words: str) -> bool | None:
+    """Has the speaker the owner picked say this: whether Home Assistant took
+    it, or None if that can't be told. Only home_speaker.py calls it, and which
+    speaker can't be said from outside. Never sent twice."""
+    signed, began = _ready(), time.monotonic()
+    with _minding(), _Talk(signed.address, signed.fingerprint) as talk:
+        one = house_rules.read().speaker
+        if not one or one["which"] not in speakers(saved_lists()):
+            raise NotAllowed(NOT_THAT)
+        _is_running(talk, signed)
+        signed = signed_in() or signed
+        status, got = _get(talk, signed, f"/api/states/{quote(one['which'])}")
+        if status != 200 or not isinstance(got, dict) or got.get("state") in ("unavailable", None):
+            raise Trouble(NO_SPEAKER)
+        access, now = _token(talk, signed), signed_in()
+        if state() != READY or now is None or (now.address, now.client) != (signed.address, signed.client) or house_rules.read().speaker != one:
+            raise NotAllowed(NOT_CONNECTED)
+        if time.monotonic() - began > LATE_S:
+            raise Away(AWAY)
+        try:
+            if talk.http.sock is None:
+                talk._open()
+            return talk.ask("POST", "/api/services/tts/speak", access=access, wait_s=SPEAK_S, data={
+                "entity_id": one["voice"], "media_player_entity_id": one["which"], "message": words, "cache": False})[0] == 200
+        except _Lost:
+            _went_away()
+            return None
 
 
 def _is_right(now: Result, action: str, given: dict) -> bool:
@@ -1220,24 +1341,28 @@ class Keeper:
     after it's been away. Nothing it does works anything."""
 
     def __init__(self):
-        self.wait = self.again = 0.0
+        self.wait = self.again = self.read = 0.0
+        self.away = False                     # that's why it's waiting
 
     def once(self, now: float | None = None) -> None:
         now = time.time() if now is None else now
         if state() != READY:
             self.wait = self.again = 0.0
             return
-        if not _lists_due(now) or now < self.again:
+        if self.away and not away_since():    # somebody else got through to it meanwhile
+            self.wait = self.again = 0.0
+            self.away = False
+        if not _lists_due(now) or now < self.again or 0 <= now - self.read < CHANGED_EVERY_S:
             return
         was = away_since()
         try:
             read_lists()
-            self.wait = self.again = 0.0
+            self.wait, self.again, self.read, self.away = 0.0, 0.0, now, False
             if was:
                 log("[home] Home Assistant is answering again")
         except Trouble as e:
             self.wait = min(AGAIN_MOST_S, self.wait * 2 or AGAIN_S)
-            self.again = now + self.wait
+            self.again, self.away = now + self.wait, bool(away_since())
             if self.wait == AGAIN_S:
                 log(f"[home] Home Assistant isn't answering ({type(e).__name__}); trying again by itself")
 

@@ -7,6 +7,8 @@
   odd       when the odd hours are
   screen    what the Mac's shared screen says of an alert about the house
   left out  the switches and lights that were left out, and putting one back
+  out       whether anything is different while they're out, for each line. It's
+            asked once they've picked what says where they are (setup_home.py)
 
 Only what this house really has is asked about (house_rules.ROWS). Nothing
 counts until it's answered: until then the house stays closed on that line, and
@@ -23,7 +25,7 @@ from __future__ import annotations
 import copy
 import re
 
-from assistant import home_assistant as ha, home_basics, house_rules as hr, household, protected_devices as pd, setup_extras
+from assistant import device_picture, home_assistant as ha, home_basics, house_rules as hr, household, protected_devices as pd, setup_extras
 from assistant.config import CFG
 from assistant.setup_engine import ONE_OF, Asking, Now, Pick, Question, Session, yes_no
 
@@ -36,7 +38,13 @@ _SAME = Pick("same", "same as usual", also=("same",))
 _WHEN = {m: said for m, said in hr.MOMENTS.items() if said}
 _MOMENT_RISK = {
     hr.ODD: "Without \u201ctell me\u201d, nobody hears that a door was opened at 2 AM.",
-    hr.LOCKED: "Whoever picks the phone up, or is heard by it, can ask. If opening something stays yes, they can open the door."}
+    hr.LOCKED: "Whoever picks the phone up, or is heard by it, can ask. If opening something stays yes, they can open the door.",
+    hr.OUT: "It goes by where your phone is, and nothing else. A phone that's flat, or stopped saying where it is, can count as being where it "
+            "last was. Not knowing at all counts as out, like while Home Assistant restarts. "
+            "What you close is then closed to everybody asking there, someone at home without a key included. It says no \u201cright now\u201d, "
+            "never that you're out."}
+_WAYS = ("secure", "unlock", "garage", "gate", "door")
+_TELLS = {hr.YES: hr.YES_TELL, hr.NO: hr.NO_TELL}
 _EARS = ("The microphone is always listening here, so a voice through a window or from a television could ask for a door.",)
 _BACK_RISK = (
     "Whether a switch like this opens or closes something can't be told, and many garage relays only toggle: \u201cclose\u201d could "
@@ -170,13 +178,17 @@ def _moment(lid: str, m: str, rows: list[str], mine: dict) -> Asking:
     for row, a in ours.items():
         by_ours.setdefault(hr.ANSWERS[a], []).append(hr.ROWS[row].title)
     there = any(m in mine["answers"][row] for row in rows)
+    tells = {row: a for row in rows if m == hr.OUT and row in _WAYS and (a := _TELLS.get(mine["answers"][row][hr.USUAL]))}
     got = yield Question(
         f"house.{lid}.{m}", f"Should anything be different {_WHEN[m]}?", ONE_OF, keep="now" if there else None, about=(
             Now(f"{_is(lid)}."), *((f"Odd hours are {hours()} now. You can change that next.",) if m == hr.ODD else ()),
             f"The risk: {_MOMENT_RISK[m]}",
-            *(("What we suggest: " + " ".join(f"\u201c{a}\u201d for: {'; '.join(titles)}." for a, titles in by_ours.items()),) if ours else ())),
+            *(("What we suggest: " + " ".join(f"\u201c{a}\u201d for: {'; '.join(titles)}." for a, titles in by_ours.items()),) if ours else ()),
+            *(("We suggest no: the same as usual. To hear of it, being told does more than a closed door.",) if m == hr.OUT else ())),
         picks=(Pick("no", "no", "The same as usual.", also=("same",)),
-               *((Pick("ours", "as you suggest"),) if ours else ()), Pick("choose", "choose", "Goes through it, one kind of thing at a time."),
+               *((Pick("ours", "as you suggest"),) if ours else ()),
+               *((Pick("tell", "tell me about locks and ways in", "The same as usual, with an alert each time.", also=("tell me", "tell")),) if tells else ()),
+               Pick("choose", "choose", "Goes through it, one kind of thing at a time."),
                *((Pick("now", "as it is"),) if there else ())))
     if got == "now":
         return
@@ -186,6 +198,8 @@ def _moment(lid: str, m: str, rows: list[str], mine: dict) -> Asking:
             yield from _one_moment(lid, m, row, mine)
         elif got == "ours" and row in ours:
             by[m] = ours[row]
+        elif got == "tell" and row in tells:
+            by[m] = tells[row]
         else:
             by.pop(m, None)
     if "temperature" in rows and got != "choose":
@@ -223,7 +237,10 @@ def _check(lid: str, mine: dict) -> Asking:
 
 
 def _moments_for(lid: str) -> tuple:
-    return (hr.ODD,) if lid == household.MAC else (hr.ODD, hr.LOCKED)
+    now = hr.read()
+    mine = now.lines.get(lid, {})
+    out = now.you.get(device_picture.WHERE) or any(hr.OUT in by for by in (*mine.get("answers", {}).values(), mine.get("limits", {})))
+    return hr.ODD, *(() if lid == household.MAC else (hr.LOCKED,)), *((hr.OUT,) if out else ())
 
 
 def _opens(rows) -> bool:
@@ -246,12 +263,41 @@ def _go_through(s: Session, lid: str, rows: list[str], new: bool) -> Asking:
 
 def _as_suggested(s: Session, lid: str, rows: list[str], new: bool) -> None:
     ours, mine = _suggested(lid), _draft(lid)
-    mine["answers"].update({row: ours["answers"][row] for row in rows})
+    for row in rows:                          # nothing is suggested for while they're out, so what they said for it stays, unless it's looser now
+        was, by = mine["answers"].get(row, {}).get(hr.OUT), dict(ours["answers"][row])
+        if was and not _still_looser(was, by[hr.USUAL]):
+            by[hr.OUT] = was
+        mine["answers"][row] = by
     if "temperature" in rows:
-        mine["limits"] = ours["limits"]
+        was, far = mine.get("limits", {}).get(hr.OUT), dict(ours["limits"])
+        if was and far[hr.USUAL][0] <= was[0] and was[1] <= far[hr.USUAL][1]:
+            far[hr.OUT] = was
+        mine["limits"] = far
     if new:
         mine |= {"often": ours["often"], "check": ours["check"]}
     _keep(s, lid, mine)
+
+
+def away(s: Session) -> Asking:
+    """Whether anything is different while they're out, for every line that's answered."""
+    if not (yield from _whatever_is_new(s)):
+        return False
+    lines = [lid for lid in _lines() if hr.answered(lid) and hr.OUT in _moments_for(lid)]
+    if not lines:
+        s.say("First pick what says you're out: setup, your phone's own sensors." if _lines() else
+              "The house can't be worked from anywhere yet. Open where it can be asked for first.")
+    for lid in lines:
+        mine = _draft(lid)
+        was = copy.deepcopy(mine)
+        yield from _moment(lid, hr.OUT, [r for r in hr.rows_here(_kinds()) if r in mine["answers"]], mine)
+        if mine != was:
+            _keep(s, lid, mine)
+    return True
+
+
+def away_now() -> str:
+    n = sum(any(hr.OUT in by for by in d["answers"].values()) for d in hr.read().lines.values())
+    return f"different in {n} place{'' if n == 1 else 's'}" if n else "the same as usual"
 
 
 # ---- the hours, and the Mac's screen ----------------------------------------------------------------------------
