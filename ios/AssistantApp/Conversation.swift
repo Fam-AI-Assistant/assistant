@@ -28,6 +28,18 @@ final class Conversation: ObservableObject {
     /// How long after they last talked finished jobs are still told out loud.
     static let talkedLately: TimeInterval = 600
 
+    /// What came of something asked from outside the app (SiriAsk).
+    enum Outside: Equatable {
+        case answer(String)
+        /// It wants a yes or no first.
+        case question(String)
+        case later
+        case no
+    }
+
+    /// How the microphone came to be shut, for whoever opened it from outside the app.
+    enum MicEnd { case sent, answered, short, dropped, cutOff }
+
     @Published private(set) var thread = ConversationThread()
     @Published private(set) var turns: [Turn] = []
     @Published private(set) var asking: Asking?
@@ -40,6 +52,9 @@ final class Conversation: ObservableObject {
     /// The row whose sound is being fetched, and the one the phone's own voice is reading.
     @Published private(set) var getting: String?
     @Published private(set) var reading: String?
+
+    /// Told each time the Mac says what's new.
+    var news: ((BridgeClient.Feed) -> Void)?
 
     let settings: SettingsStore
     let player: AudioPlayer
@@ -66,6 +81,13 @@ final class Conversation: ObservableObject {
     private var offered: Set<String> = []
     private var micFor: Question?
     private var micRound = 0
+    /// Opened with the app put away, or as good as: leaving the app doesn't end it.
+    private var micByButton = false
+    private(set) var opening: Task<Void, Never>?
+    private(set) var micEnd = MicEnd.dropped
+    /// Asked from outside, and what came of them, for whoever waits.
+    private var outside: [String: Outside?] = [:]
+    private var late: [String: (String, Outside) -> Void] = [:]
     private var shutSoon = false
     private var lastTalk = Date.distantPast
     private var finished: Set<String> = []
@@ -132,6 +154,8 @@ final class Conversation: ObservableObject {
         going.values.forEach { $0.cancel() }
         (feed, fetch, going, offered, finished, toldAbout) = (nil, nil, [:], [], [], [])
         (had, toStop, tellAgain) = ([:], [], .distantPast)
+        for id in outside.keys { outside[id] = .some(.no) }
+        late = [:]
         dropMic()
         hush()
         ears?.end(letGo: true)
@@ -180,12 +204,28 @@ final class Conversation: ObservableObject {
         onScreen = false
         feed?.cancel()
         feed = nil
-        if mic != .shut { cutOff() }
-        guard !going.isEmpty else { return }
+        if mic != .shut, !micByButton { cutOff() }
+        stayAwake()
+    }
+
+    /// Long enough for the answer to come, as far as iOS lets an app that's put away.
+    private func stayAwake() {
+        guard !onScreen, !going.isEmpty else { return }
         if EarSpeaker.wanted(onItsWay: soundComing, inEars: inEars(), playing: player.state == .playing) { ears?.begin() }
         guard finishing == .invalid else { return }
         // A little longer, so that something just said is on its way before iOS stops the app.
-        finishing = UIApplication.shared.beginBackgroundTask { [weak self] in MainActor.assumeIsolated { self?.finished(all: true) } }
+        finishing = UIApplication.shared.beginBackgroundTask { [weak self] in MainActor.assumeIsolated { self?.outOfTime() } }
+    }
+
+    /// iOS stops the app now. Whoever was promised word of an answer is told to come and look.
+    func outOfTime() {
+        guard !late.isEmpty else { return finished(all: true) }
+        for (id, tell) in late { tell(id, .later) }
+        late = [:]
+        Task {
+            await sleep(0.5)                  // for the notification to be on its way
+            finished(all: true)
+        }
     }
 
     private var soundComing: Bool { wantsSound && going.keys.contains { store[$0]?.sound == true } }
@@ -266,7 +306,48 @@ final class Conversation: ObservableObject {
         turns.append(Turn(id: p.id, at: p.at, pieces: p.words.map { [.init(mine: true, words: $0)] } ?? [], spoken: p.seconds > 0,
                           tells: p.tells, photo: p.photo == true))
         run(p, posted: posted, said: said ?? p.at)
+        stayAwake()
     }
+
+    /// Something asked with the app closed. What came of it within `most`
+    /// seconds, and if that's too soon, `after` is told later.
+    func ask(_ words: String, within most: Double, after: @escaping (String, Outside) -> Void) async -> Outside {
+        note = nil
+        guard words.unicodeScalars.count <= Conversation.textMost else { return .no }
+        let p = Pending(id: Conversation.newId(), at: now(), words: words)
+        outside[p.id] = .some(nil)
+        begin(p)
+        for _ in 0..<Int(most / 0.2) {
+            if let how = outside[p.id] ?? nil {
+                outside[p.id] = nil
+                return how
+            }
+            if let asking, asking.message == p.id {
+                outside[p.id] = nil
+                return .question(asking.question.text)
+            }
+            await sleep(0.2)
+        }
+        if let how = outside.removeValue(forKey: p.id) ?? nil { return how }
+        late[p.id] = after
+        return .later
+    }
+
+    private func tellOutside(_ id: String, _ how: SafeSend.Over) {
+        guard outside[id] != nil || late[id] != nil else { return }
+        let words = turns.first { $0.id == id }?.pieces.filter { !$0.mine }.map(\.words).joined(separator: " ") ?? ""
+        let said: Outside
+        switch how {
+        case .lostTouch: said = .later                                  // it's asked for again when the app is opened
+        case .ended(.answered), .ended(.stopped): said = words.isEmpty ? .no : .answer(words)
+        default: said = .no
+        }
+        if outside[id] != nil { outside[id] = .some(said) }
+        late.removeValue(forKey: id)?(id, said)
+    }
+
+    /// Whether this one's answer is on its way into their ears.
+    func willBeHeard(_ id: String) -> Bool { store[id]?.sound == true && wantsSound && inEars() }
 
     private func run(_ p: Pending, posted: Bool, said: Date) {
         guard going[p.id] == nil else { return }
@@ -331,6 +412,7 @@ final class Conversation: ObservableObject {
         case .ask(let q):
             change(id) { $0.pieces.append(.init(mine: false, words: q.text)) }
             asking = Asking(question: q, message: id)
+            late.removeValue(forKey: id)?(id, .question(q.text))
         case .settled(let q): if asking?.question.id == q { asking = nil }
         case .muted(let on):
             mutedAtMac = on
@@ -346,6 +428,7 @@ final class Conversation: ObservableObject {
             if going.isEmpty, player.state == .idle { ears?.end(letGo: true) }
         }
         guard let p = store[id] else { return }
+        tellOutside(id, how)
         if asking?.message == id, how != .lostTouch { asking = nil }
         if player.knows(id), how != .lostTouch { player.clip(id).end(whole: false) }
         if p.tells {
@@ -444,16 +527,18 @@ final class Conversation: ObservableObject {
 
     // MARK: talking
 
-    func openMic() {
+    /// `byButton`: the phone's own button (ActionTalk), maybe with the app put away.
+    func openMic(byButton: Bool = false) {
         guard mic == .shut else { return }
         note = nil
+        micByButton = byButton
         hush()
         micRound += 1
         let mine = micRound
         (mic, micFor, shutSoon) = (.opening, asking?.question, false)
-        Task {
+        opening = Task {
             do {
-                try await microphone.open()
+                try await microphone.open(under: byButton && !onScreen)
                 guard mine == micRound, mic == .opening else {
                     if mic == .shut { _ = microphone.close() }
                     return
@@ -474,19 +559,23 @@ final class Conversation: ObservableObject {
         guard mic == .open else { return }
         let clip = microphone.close()
         mic = .shut
+        micEnd = .short
         guard clip.seconds >= Conversation.clipLeast else {
             note = "Hold the button while you talk, or tap it once to start and once to send."
             return
         }
         lastTalk = now()
         if let q = micFor {
+            micEnd = .answered
             Task { await answer(q, clip.pcm) }
         } else {
             let p = pending(clip)
             guard kept.save(clip.pcm, p.id) else {
                 note = "This phone couldn't keep what you said, so it wasn't sent. Its storage may be full."
+                micEnd = .cutOff
                 return
             }
+            micEnd = .sent
             begin(p)
         }
     }
@@ -498,14 +587,15 @@ final class Conversation: ObservableObject {
     /// Never mind.
     func dropMic() {
         micRound += 1
-        if mic != .shut { _ = microphone.close() }
+        if mic != .shut { (_, micEnd) = (microphone.close(), .dropped) }
         mic = .shut
     }
 
     /// Something took the microphone. What was said waits for them, and is never sent by itself.
-    private func cutOff() {
+    func cutOff() {
         micRound += 1
         guard mic != .shut else { return }
+        micEnd = .cutOff
         let clip = microphone.close(), was = mic
         mic = .shut
         guard was == .open else { return }
@@ -703,7 +793,10 @@ final class Conversation: ObservableObject {
                 do {
                     let got = try await client.feed(since: mark)
                     guard let self, !Task.isCancelled else { return }
-                    if got.same != true { (mark, self.finished) = (got.mark, Set((got.finished ?? []).map(\.id))) }
+                    if got.same != true {
+                        (mark, self.finished) = (got.mark, Set((got.finished ?? []).map(\.id)))
+                        self.news?(got)
+                    }
                     failures = 0
                     self.settings.saw(nil)
                     self.pickUp()

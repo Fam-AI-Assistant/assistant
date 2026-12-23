@@ -10,8 +10,8 @@ enum OrbMood: String, CaseIterable {
 
     /// What's going on this moment comes first: them talking, then the answer
     /// being heard, then work on one.
-    static func now(listening: Bool, speaking: Bool, thinking: Bool, reachable: Bool) -> OrbMood {
-        listening ? .listening : speaking ? .speaking : thinking ? .thinking : reachable ? .idle : .off
+    static func now(listening: Bool, speaking: Bool, thinking: Bool, reachable: Bool, alert: Bool = false) -> OrbMood {
+        listening ? .listening : speaking ? .speaking : thinking ? .thinking : !reachable ? .off : alert ? .alert : .idle
     }
 
     var words: String {

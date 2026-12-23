@@ -405,6 +405,8 @@ class TheApp(unittest.TestCase):
         self.assertEqual(self.names(r"static let kinds = \[(.+)\]", "Canvas.swift"), {*canvas.BLOCK_TYPES, canvas.SECTION})
         self.assertEqual(self.names(r"^    case (weather, .+)$", "Surface.swift"),
                          {p for p, (_, _, can) in ui_control.PLACES.items() if can == "panels"})
+        for place in (p for p, (_, _, can) in ui_control.PLACES.items() if can != "panels"):
+            self.assertIn(f'("show", "{place}")', self.swift("AssistantApp/Surface.swift"))
         self.assertLessEqual(self.names(r"static let can = \[(.+)\]", "Surface.swift"), set(app_versions.CAN))
         self.assertEqual(self.names(r"static let going: .+ = \[(.+)\]", "JobDetailView.swift"), set(phone_home.OPEN_JOBS))
         self.assertIn(f"static let most = {phone_turns.PHOTO_MOST:_}", self.swift("AssistantApp/ShowMe.swift"))

@@ -28,6 +28,8 @@ final class SoundSession {
         /// Nothing to hear yet, only not being stopped.
         case hold
         case listen
+        /// The same with the app put away, which iOS allows only beside other apps' sound. Theirs is turned down.
+        case listenUnder
     }
 
     let events = PassthroughSubject<SoundEvent, Never>()
@@ -56,6 +58,7 @@ final class SoundSession {
         case .hold: try s.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers])
         // The phone's own microphone, with the sound left where it is: earbuds stay as they are.
         case .listen: try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP])
+        case .listenUnder: try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers])
         }
         try s.setActive(true)
     }

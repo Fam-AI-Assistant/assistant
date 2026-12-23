@@ -468,6 +468,7 @@ class Feed(DoorFeed):
         got = self.feed()
         self.assertEqual([(m["id"], m["title"], m["body"], m["read"], m["new"]) for m in got["messages"]],
                          [(mid, "Hello", "Just Sam's", False, True)])
+        self.assertNotIn("alert", got["messages"][0])
         self.assertEqual((got["reminders"], got["finished"]), ([], []))
         self.assertEqual(self.feed(got["mark"]), {"mark": got["mark"], "same": True})
 
@@ -572,7 +573,7 @@ class Clearing(DoorFeed):
     def test_an_alert_opened_on_the_phone_is_cleared_everywhere(self):
         alerts.owner("Something was opened", "The shell is on at the Mac.", security=True)
         row = self.feed()["messages"][0]
-        self.assertTrue(row["security"])
+        self.assertEqual((row["security"], row["alert"]), (True, True))
         self.assertEqual(self.post("/seen", {"messages": [row["id"]]}), (200, {"ok": True, "at_the_mac": []}))
         self.assertEqual((messages.waiting_for_owner(), messages.waiting_for_owner(OWNER)), ([], []))
         self.assertTrue(all(m["read"] for line in (hh.MAC, OWNER) for m in messages.all_of(line)))

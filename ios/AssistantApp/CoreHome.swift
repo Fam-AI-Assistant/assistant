@@ -8,6 +8,7 @@ struct CoreHome: View {
     @ObservedObject var surface: Surface
     @ObservedObject var conversation: Conversation
     @ObservedObject var player: AudioPlayer
+    @ObservedObject var inbox: Inbox
     let recorder: AudioRecorder
     let reachable: Bool
     /// Not when the conversation is right beside it.
@@ -38,7 +39,7 @@ struct CoreHome: View {
 
     private var mood: OrbMood {
         .now(listening: conversation.mic == .open, speaking: player.state == .playing,
-             thinking: conversation.isOn || conversation.asking?.sent == true, reachable: reachable)
+             thinking: conversation.isOn || conversation.asking?.sent == true, reachable: reachable, alert: inbox.needsThem)
     }
 
     @ViewBuilder

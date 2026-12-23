@@ -7,6 +7,7 @@ import SwiftUI
 /// phone's menu, are the owner's at the Mac.
 struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
+    @ObservedObject var push: PushManager
     @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
     @State private var askedToLeave = false
@@ -38,6 +39,7 @@ struct SettingsView: View {
                 if settings.pairing != nil {
                     mac
                     if let me = settings.me { may(me) }
+                    if push.allowed == false { alerts }
                     off
                 } else if settings.waiting {
                     Section { Text(ContentView.locked) }
@@ -80,6 +82,16 @@ struct SettingsView: View {
             Text("What you can ask for from here")
         } footer: {
             Text("Changed at the Mac only: setup, then \u{201C}what the phone may do\u{201D}.")
+        }
+    }
+
+    private var alerts: some View {
+        Section {
+            Link("Allow notifications", destination: URL(string: UIApplication.openSettingsURLString)!)
+        } header: {
+            Text("Notifications are off")
+        } footer: {
+            Text("What's new still shows on the first screen and in Messages.")
         }
     }
 

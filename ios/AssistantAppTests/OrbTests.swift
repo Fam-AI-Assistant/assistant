@@ -11,6 +11,8 @@ final class OrbTests: XCTestCase {
         XCTAssertEqual(OrbMood.now(listening: false, speaking: false, thinking: true, reachable: false), .thinking)
         XCTAssertEqual(OrbMood.now(listening: false, speaking: false, thinking: false, reachable: true), .idle)
         XCTAssertEqual(OrbMood.now(listening: false, speaking: false, thinking: false, reachable: false), .off)
+        XCTAssertEqual(OrbMood.now(listening: false, speaking: false, thinking: false, reachable: true, alert: true), .alert)
+        XCTAssertEqual(OrbMood.now(listening: false, speaking: false, thinking: false, reachable: false, alert: true), .off)
         XCTAssertEqual(Set(OrbLook.all.keys), Set(OrbMood.allCases))
     }
 

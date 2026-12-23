@@ -137,6 +137,9 @@ final class DoorTests: XCTestCase {
         }
         func said() -> [String] { talk.rows.map(\.entry.text) }
         func over(_ what: String, line: UInt = #line) async { await until(what, { talk.turns.isEmpty }, line: line) }
+        let inbox = Inbox(settings: settings), phone = MadeUpNotices()
+        let push = PushManager(settings: settings, inbox: inbox, notices: phone.notices, register: {})
+        talk.news = { inbox.took($0) }
         talk.cameBack()
 
         talk.draft = "what's it like out"
@@ -199,14 +202,21 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(said().last, "I'm back.")
         XCTAssertNil(talk.note)
 
-        try await screens(settings, talk) { await until($0, $1, line: $2) }
+        await until("what came is shown") { phone.up.count == 2 }
+        XCTAssertEqual(Set(phone.up.map(\.title)), ["The porch door", "Another phone tried"])
+        try await screens(settings, talk, inbox) { await until($0, $1, line: $2) }
+        XCTAssertTrue(phone.up.isEmpty)                                      // they've been read
+        let siri = await SiriAsk(settings: settings, talk: talk, push: push).ask("how far is the moon")
+        XCTAssertEqual(siri, .answer("You asked: how far is the moon."))
+        XCTAssertEqual(said().suffix(2), ["how far is the moon", "You asked: how far is the moon."])
         talk.wentAway()
     }
 
     /// A photo they show it, a document the assistant puts up, the app's own
-    /// screens, pictures, and the browser with the assistant's hand on it.
-    private func screens(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
-        let surface = Surface(settings: settings, load: { MadeUpSite.load($0, $1) })
+    /// screens, pictures, the browser with the assistant's hand on it, and what came.
+    private func screens(_ settings: SettingsStore, _ talk: Conversation, _ inbox: Inbox,
+                         _ until: (String, () -> Bool, UInt) async -> Void) async throws {
+        let surface = Surface(settings: settings, inbox: inbox, load: { MadeUpSite.load($0, $1) })
         (MadeUpSite.pages, MadeUpSite.loaded) = (["https://example.com/": MadeUpSite.shop], [])
         let watch = surface.$layers.receive(on: DispatchQueue.main).sink { layers in       // no view here: it's there once it's up
             MainActor.assumeIsolated { if let mark = layers.last?.mark { surface.drew(mark) } }
@@ -289,6 +299,24 @@ final class DoorTests: XCTestCase {
         let closed = await say("close it")
         XCTAssertEqual(closed, "The browser is closed.")
         XCTAssertNil(surface.top)
+
+        XCTAssertEqual(inbox.coming.map(\.text), ["Bins out"])
+        XCTAssertTrue(inbox.needsThem)
+        let up = await say("my messages, please")
+        XCTAssertEqual(up, "They're up.")
+        XCTAssertEqual(surface.top?.what, "messages")
+        XCTAssertEqual(inbox.unread.map(\.title).sorted(), ["Another phone tried", "The porch door"])
+        inbox.opened(inbox.messages.filter { $0.title == "The porch door" }.map(\.id))
+        inbox.opened(inbox.messages.filter { $0.only_at_the_mac == true }.map(\.id))
+        surface.putAway()
+        var theirs: [Message] = []
+        for _ in 0..<200 {
+            theirs = try await there.feed(since: "", wait: false).messages ?? []
+            if theirs.allSatisfy(\.read) { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(theirs.count, 2)
+        XCTAssertTrue(theirs.allSatisfy { $0.read && $0.new != true })
         XCTAssertNil(settings.trouble)
     }
 }

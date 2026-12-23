@@ -72,10 +72,17 @@ struct BridgeClient {
         /// What the Mac calls this phone.
         let name: String
         let menu: [String: Bool]
+        /// The Mac can push, by its owner's paid Apple account. Not said by one that can't.
+        var push: Bool?
     }
 
     func me(again: Bool = true) async throws -> Me {
         try read(try await ask("GET", "/me", again: again))
+    }
+
+    /// The same, for somebody who's waiting to hear.
+    func me(within seconds: TimeInterval) async throws -> Me {
+        try read(try await ask("GET", "/me", timeout: seconds))
     }
 
     /// POST /leave: this phone takes itself off.
@@ -164,18 +171,28 @@ struct BridgeClient {
         return try read(try await ask("GET", "/thread", query: query))
     }
 
-    /// GET /feed (assistant/phone_feed.py), for now only the jobs that have finished.
+    /// GET /feed (assistant/phone_feed.py)
     struct Feed: Decodable, Equatable {
         struct Job: Decodable, Equatable { let id: String }
+        /// The background job that's running. Only from a Mac that can push (LiveActivities.swift).
+        struct Working: Decodable, Equatable {
+            let id, name: String
+            let since: Double
+            let more: Int?
+        }
         let mark: String
         let same: Bool?
         /// Not there when background jobs aren't on this phone's menu.
         let finished: [Job]?
+        var messages: [Message]?
+        /// Not there when the Mac couldn't read them.
+        var reminders: [Coming]?
+        var working: Working?
     }
 
-    /// Answers when something is new, or after 25 seconds.
-    func feed(since: String) async throws -> Feed {
-        try read(try await ask("GET", "/feed", query: [("since", since), ("wait", "1")], timeout: 45))
+    /// Answers when something is new, or after 25 seconds. Without `wait`, at once.
+    func feed(since: String, wait: Bool = true) async throws -> Feed {
+        try read(try await ask("GET", "/feed", query: [("since", since), ("wait", wait ? "1" : "0")], timeout: wait ? 45 : 30))
     }
 
     // MARK: one request

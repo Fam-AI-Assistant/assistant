@@ -12,7 +12,7 @@ window, from the assistant's folder:
 It prints two settings. With those in front of xcodebuild's own words, the
 app's DoorTests do the whole thing for real: scan, wait, get in, talk, show it a
 photo, have a document and pictures put up, have the assistant open a page and
-press something on it, leave.
+press something on it, hear of an alert and clear it, ask as Siri does, leave.
 Without them they're skipped. Each start is good for one run.
 
 Claude, the voice and the listening are stand-ins. The sound is all zeros, since
@@ -24,16 +24,17 @@ import asyncio
 import base64
 import json
 import time
+from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
-from tests import test_jobs, test_phone_door, test_phone_pair
+from tests import test_jobs, test_phone_door, test_phone_pair, test_reminders
 from tests.test_brain import Claude, done, words
 
 import numpy as np
 
 from assistant import (
-    brain, canvas, config, devices, main as program, phone_browser, phone_door, phone_feed, phone_screens, phone_turns, pictures,
-    safe_web, screen_tools, tailnet, usage_meters)
+    alerts, brain, canvas, config, devices, json_state, main as program, messages, phone_browser, phone_door, phone_feed, phone_screens,
+    phone_turns, pictures, reminders, safe_web, screen_tools, tailnet, usage_meters)
 
 HOST = "home-mac.made-up.ts.net"
 QUESTION = "Can I turn on the porch lamp?"
@@ -43,6 +44,7 @@ A_LIST = {"title": "Camping", "source": "the list on the fridge", "blocks": [
 IN_THE_BROWSER = {
     "example.com": {"action": "open", "address": "example.com"}, "where do I add": {"action": "point", "item": "Add it"},
     "yes": {"action": "press", "item": "Add it"}, "close it": {"action": "close"}}
+TELL_THE_OWNER = alerts.owner                 # PairCase puts its own in the way of it
 AN_ANSWER = 32000                             # a clip this long says yes, and any other asks about the weather
 
 
@@ -69,6 +71,9 @@ class Juniper(Claude):
             line = self.line()
             them = [pictures._keep(line.line, Juniper.seen, 60, 40, title, "example.com") for title in ("A red kettle", "Another")]
             yield words("They're " + await phone_screens.pictures_on(line.desk.phone)["show"](them, "red kettles") + ". ")
+        elif "messages" in text:
+            did = await self.line().desk.phone.ask("show", {"what": "messages"})
+            yield words("They're up. " if did and did["ok"] else f"They aren't up: {did}. ")
         elif doing := next((given for said, given in IN_THE_BROWSER.items() if said in text), None):
             self.browser = getattr(self, "browser", None) or phone_browser.Browser(self.line().desk.phone)
             yield words((await self.browser.do(doing)).partition("\n")[0] + " ")
@@ -110,6 +115,13 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
             stop.set()
             await running
 
+    def something_happens(self, line):
+        with mock.patch.object(alerts, "notify", test_reminders.Shown()), mock.patch.object(alerts, "_send_email"):
+            TELL_THE_OWNER("The porch door", "It was left open.", security=True)
+            TELL_THE_OWNER("Another phone tried", "It was refused.", security=True, only_at_the_mac=True)
+        json_state.write(reminders._heartbeat(), {"at": time.time()})
+        print(reminders.add(line, ["sam"], "Bins out", "in 2 hours", scope="personal")["said"], flush=True)
+
     def let_in(self):
         window = self.window()
         print(f"TEST_RUNNER_DOOR={self.door.server_port} TEST_RUNNER_SCAN='{window.says}'", flush=True)
@@ -119,8 +131,11 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         name, digits = asking
         same = name == digits                 # the test names the phone after the digits on its screen
         print(window.answer(same, digits), json.dumps({"name": name, "digits": digits}), flush=True)
+        if same:
+            self.something_happens(devices.every()[0].line)
         while same and devices.every():
             time.sleep(0.2)
+        print("At the Mac, not cleared yet:", ", ".join(m["title"] for m in messages.waiting_for_owner()) or "nothing", flush=True)
         print("The phone took itself off." if same else "The digits weren't the same.", flush=True)
         time.sleep(3)                         # for the last few questions
 

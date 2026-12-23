@@ -17,7 +17,8 @@ What the app asks for, each through every wall of the door (phone_door.py):
                   check iOS lets a closed app make now and then
                     "mark"       what to send as `since` next time
                     "messages"   the newest: {"id", "at", "title", "body",
-                                 "read"}, and where they're true "security",
+                                 "read"}, and where they're true "security", "alert"
+                                 (one to the owner),
                                  "only_at_the_mac" (it can't be cleared here),
                                  "new" (this phone hasn't shown it), and
                                  "reminder" (the key of the one it's about: if
@@ -85,6 +86,8 @@ def now_for(phone: devices.Phone) -> dict:
         row = {"id": m["id"], "at": m["at"], "title": m.get("title") or "", "body": str(m.get("body") or "")[:BODY_MOST],
                "read": bool(m.get("read"))}
         row.update({k: m[k] for k in ("security", "only_at_the_mac", "reminder") if m.get(k)})
+        if m.get("alert"):
+            row["alert"] = True               # its mark ties the copies together, and is nobody else's to have
         if not m.get("read") and m["id"] not in shown and float(m["at"]) >= phone.paired:
             row["new"] = True
         rows.append(row)

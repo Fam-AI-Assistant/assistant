@@ -2,22 +2,54 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
 
+/// The app's parts, one of each. Siri and the Action Button use them with no
+/// screen up, so they don't belong to it.
+@MainActor
+final class Parts {
+    static let shared = Parts()
+
+    let settings: SettingsStore
+    let recorder = AudioRecorder()
+    let conversation: Conversation
+    let inbox: Inbox
+    let surface: Surface
+    let push: PushManager
+    let jobs: JobCards
+    var siri: SiriAsk { SiriAsk(settings: settings, talk: conversation, push: push) }
+
+    private init() {
+        FreshInstall.runOnce()                // before anything can read the key
+        settings = SettingsStore()
+        conversation = Conversation(settings: settings, microphone: recorder, ears: EarSpeaker())
+        inbox = Inbox(settings: settings)
+        surface = Surface(settings: settings, inbox: inbox)
+        push = PushManager(settings: settings, inbox: inbox)
+        jobs = JobCards(settings: settings)
+        conversation.news = { [inbox, jobs] feed in
+            inbox.took(feed)
+            Task { await jobs.took(feed.working) }
+        }
+        push.isUp = { [surface] in surface.top?.what == "messages" && surface.cover == nil }
+        push.hush = { [conversation] in conversation.mic != .shut }
+        push.open = { [surface] about in
+            surface.bringForward()
+            switch about {
+            case .message(let id): surface.openMessages(at: id)
+            case .answer: surface.go(home: false)
+            case .job: surface.open(.jobs)
+            }
+        }
+    }
+}
+
 @main
 struct AssistantApp: App {
-    @StateObject private var settings: SettingsStore
-    @StateObject private var conversation: Conversation
-    @StateObject private var surface: Surface
-    private let recorder = AudioRecorder()
-
-    init() {
-        FreshInstall.runOnce()                // before anything can read the key
-        let settings = SettingsStore(), recorder = recorder
-        _settings = StateObject(wrappedValue: settings)
-        _conversation = StateObject(wrappedValue: Conversation(settings: settings, microphone: recorder, ears: EarSpeaker()))
-        _surface = StateObject(wrappedValue: Surface(settings: settings))
-    }
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private let parts = Parts.shared
 
     var body: some Scene {
-        WindowGroup { ContentView(settings: settings, conversation: conversation, surface: surface, recorder: recorder) }
+        WindowGroup {
+            ContentView(settings: parts.settings, conversation: parts.conversation, surface: parts.surface, recorder: parts.recorder, push: parts.push)
+        }
     }
 }

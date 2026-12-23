@@ -35,7 +35,12 @@ enum MicTrouble: Error, Equatable {
 protocol Microphone: AnyObject {
     /// Called if it ends by itself: something took it, or it's `full`.
     var onEnd: ((_ full: Bool) -> Void)? { get set }
-    func open() async throws
+    /// `under`: the app is put away, and iOS lets it listen only under other apps' sound.
+    func open(under: Bool) async throws
+    /// Whether they've said yes to it. Only an app on the screen can ask.
+    var isAllowed: Bool { get }
+    /// Seconds of talking so far.
+    var spoken: Double { get }
     /// What was said, and the microphone is shut.
     func close() -> Clip
 }
@@ -106,12 +111,16 @@ final class AudioRecorder: ObservableObject, Microphone {
     private var heard = ClipBuffer()
     private var began = Date()
     private var tries = 0
+    private var under = false
     private var round = 0                     // goes up each time it's opened or closed
     private var ticking: Timer?
     private var observer: NSObjectProtocol?
     private var listening: AnyCancellable?
 
-    func open() async throws {
+    var isAllowed: Bool { AVAudioSession.sharedInstance().recordPermission == .granted }
+    var spoken: Double { heard.now.clip.spoken }
+
+    func open(under: Bool) async throws {
         switch AVAudioSession.sharedInstance().recordPermission {
         case .granted: break
         case .denied: throw MicTrouble.notAllowed
@@ -123,16 +132,22 @@ final class AudioRecorder: ObservableObject, Microphone {
         heard = ClipBuffer()
         tries = 0
         round += 1
+        self.under = under
         let mine = round
-        do { try start() } catch {
-            shut()
-            // Whatever had the sound a moment ago (an answer just stopped, Siri) is letting go of it.
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard mine == round else { throw MicTrouble.wontOpen }       // closed meanwhile, or opened again
-            do { try start() } catch {
+        // Whatever had the sound a moment ago (an answer just stopped, Siri) is letting go of it.
+        // With the app put away the microphone itself can take a second and a half to be there.
+        for left in (0...(under ? 3 : 1)).reversed() {
+            do {
+                try start()
+                break
+            } catch {
                 shut()
-                SoundSession.shared.letGo()
-                throw MicTrouble.wontOpen
+                guard left > 0 else {
+                    SoundSession.shared.letGo()
+                    throw MicTrouble.wontOpen
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard mine == round else { throw MicTrouble.wontOpen }   // closed meanwhile, or opened again
             }
         }
         began = Date()
@@ -163,7 +178,7 @@ final class AudioRecorder: ObservableObject, Microphone {
 
     private func start() throws {
         shut()                                // never two at once
-        try SoundSession.shared.take(.listen)
+        try SoundSession.shared.take(under ? .listenUnder : .listen)
         let e = AVAudioEngine(), format = e.inputNode.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw MicTrouble.wontOpen }
         let into = heard, change = ToClip()

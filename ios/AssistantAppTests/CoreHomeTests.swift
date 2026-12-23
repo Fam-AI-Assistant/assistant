@@ -18,14 +18,14 @@ final class CoreHomeTests: SurfaceCase {
         await until("they're there") { surface.glance?.tiles.count == 4 }
         await until("it's only asked what's new") { TalkingMac.all("GET /home").last?.query["have"] == "m1" }
         XCTAssertEqual(surface.glance?.tiles.count, 4)
-        XCTAssertEqual(surface.glance?.tiles.map(surface.opens), [true, false, true, false])        // no screen of its own yet, no tap
+        XCTAssertEqual(surface.glance?.tiles.map(surface.opens), [true, true, true, false])
         surface.open(surface.glance!.tiles[2])
         await until("it's open") { surface.top?.what == "jobs" }
         TalkingMac.does["POST /document"] = { asked in SurfaceCase.gives(asked.said["how"] as? String == "open" ? Paper.up() : ["ok": true]) }
         TalkingMac.does["GET /document"] = { _ in SurfaceCase.gives(Paper.up()) }
         surface.open(surface.glance!.tiles[0])
         await until("so is this") { surface.top?.what == "document" }
-        surface.open(surface.glance!.tiles[1])
+        surface.open(surface.glance!.tiles[3])
         XCTAssertNil(surface.opening)
     }
 

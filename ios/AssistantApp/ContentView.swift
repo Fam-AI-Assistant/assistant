@@ -9,6 +9,7 @@ struct ContentView: View {
     let conversation: Conversation
     let surface: Surface
     let recorder: AudioRecorder
+    let push: PushManager
     @State private var scanning = false
     @State private var showSettings = false
 
@@ -32,7 +33,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $scanning) { SetupScanSheet(settings: settings) }
-        .sheet(isPresented: $showSettings) { SettingsView(settings: settings).padPageSheet() }
+        .sheet(isPresented: $showSettings) { SettingsView(settings: settings, push: push).padPageSheet() }
         .task { await cameBack() }
         .onAppActive { active in if active { Task { await cameBack() } } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
@@ -47,14 +48,30 @@ struct ContentView: View {
             if may, conversation.onScreen { conversation.cameBack() }
         }
         // The screens ask once it's known how things stand: a Mac that doesn't know this phone counts every try.
-        .onChangeValue(of: settings.asking) { if !$0, conversation.onScreen { surface.cameBack() } }
+        .onChangeValue(of: settings.asking) { asking in
+            guard !asking, conversation.onScreen else { return }
+            surface.cameBack()
+            Task { await push.cameBack() }
+        }
+        .onChangeValue(of: surface.cameFor) { _ in (scanning, showSettings) = (false, false) }
+        .onOpenURL { url in
+            if CardLink(url) != nil { surface.bringForward() }
+            switch CardLink(url) {
+            case .conversation: surface.go(home: false)
+            case .jobs: surface.open(.jobs)
+            case nil: break
+            }
+        }
     }
 
     static let locked = "Unlock this phone once, then open this again."
 
     private func cameBack() async {
+        // Siri and the Action Button start the app without anybody seeing it.
+        guard UIApplication.shared.applicationState != .background else { return }
         settings.load()                       // a start before the phone was unlocked couldn't read it
         conversation.cameBack()
+        await ActionTalk.shared.cameBack()
         await settings.look()
     }
 
@@ -120,7 +137,7 @@ struct ConversationView: View {
                         .transition(.opacity)
                         .floats(.up)
                 } else if surface.atHome {
-                    CoreHome(surface: surface, conversation: conversation, player: conversation.player, recorder: recorder,
+                    CoreHome(surface: surface, conversation: conversation, player: conversation.player, inbox: surface.inbox, recorder: recorder,
                              reachable: settings.trouble == nil && settings.mayAsk, talk: beside ? nil : { surface.go(home: false) })
                         .overlay(alignment: .leading) { if beside { Rectangle().fill(Color(.separator)).frame(width: 0.5) } }
                         .transition(.opacity)
@@ -133,6 +150,7 @@ struct ConversationView: View {
         // A page makes room for its own keyboard.
         .ignoresSafeArea(surface.top?.what == "browser" && !typing ? .keyboard : [], edges: .bottom)
         .onChangeValue(of: conversation.isOn) { if !$0 { surface.lookAgain() } }
+        .onChangeValue(of: surface.cameFor) { _ in showMe = nil }
         .modifier(ShowMeSheets(way: $showMe, asking: conversation.asking?.question.text) { conversation.show($0, $1) } cover: { surface.cover = $0 ? "other" : nil })
         .onChangeValue(of: surface.byHand) { _ in readUpTo = conversation.isOn ? nil : conversation.newest }
         .navigationTitle(settings.assistant)

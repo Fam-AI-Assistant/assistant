@@ -57,6 +57,7 @@ final class Surface: ObservableObject {
         case panel(PanelPage)
         case pictures(PictureSet)
         case browser(BrowserSession)
+        case messages
 
         /// Its name for the Mac (ui_control.SEEN).
         var what: String {
@@ -66,6 +67,7 @@ final class Surface: ObservableObject {
             case .panel(let p): return p.panel
             case .pictures: return "pictures"
             case .browser: return "browser"
+            case .messages: return "messages"
             }
         }
 
@@ -76,6 +78,7 @@ final class Surface: ObservableObject {
             case .panel(let p): return p.title
             case .pictures(let p): return p.words.isEmpty ? "Pictures" : p.words.prefix(1).uppercased() + p.words.dropFirst()
             case .browser: return "Browser"
+            case .messages: return "Messages"
             }
         }
 
@@ -109,9 +112,13 @@ final class Surface: ObservableObject {
     @Published private(set) var folded: Set<String> = []
     /// Goes up each time they open something themselves.
     @Published private(set) var byHand = 0
+    /// Goes up when a notification, a card or the widget brings them here: whatever is over it goes.
+    @Published private(set) var cameFor = 0
+
+    func bringForward() { cameFor += 1 }
 
     /// What of the phone's own is over all of this: "settings", or "other".
-    var cover: String? {
+    @Published var cover: String? {
         didSet {
             guard cover != oldValue else { return }
             if cover == nil, let there { drew(there) }
@@ -121,6 +128,7 @@ final class Surface: ObservableObject {
     }
 
     let settings: SettingsStore
+    let inbox: Inbox
     private let sleep: (Double) async -> Void
     private let load: @MainActor (WKWebView, URLRequest) -> Void
     private var onScreen = false
@@ -154,10 +162,11 @@ final class Surface: ObservableObject {
     private var whose: Data?
     private var watch: AnyCancellable?
 
-    init(settings: SettingsStore,
+    init(settings: SettingsStore, inbox: Inbox? = nil,
          sleep: @escaping (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
          load: @escaping @MainActor (WKWebView, URLRequest) -> Void = { $0.load($1) }) {
         self.settings = settings
+        self.inbox = inbox ?? Inbox(settings: settings, sleep: sleep)
         self.load = load
         self.sleep = sleep
         whose = settings.pairing?.key
@@ -375,6 +384,15 @@ final class Surface: ObservableObject {
         }
     }
 
+    /// Everything that has come, at one of them if they came for that.
+    func openMessages(at id: String? = nil) {
+        open("messages") { [inbox] client in
+            do { try await inbox.refresh(client) } catch { if !inbox.loaded { throw error } }     // what's here already is better than nothing
+            inbox.at = id                     // not before: a list without it would say it isn't kept any more
+            return .messages
+        }
+    }
+
     func openPictures() {
         open("pictures", orElse: "No pictures are up. Ask for some, and they're here.") {
             guard let set = try await $0.picturesToShow() else { throw DoorError.notHere }
@@ -395,12 +413,12 @@ final class Surface: ObservableObject {
     /// Whether a tap on this one opens something.
     func opens(_ tile: Glance.Tile) -> Bool {
         guard let open = tile.open else { return false }
-        return open.what == "document" ? open.id != nil : SurfacePanel(rawValue: open.what) != nil
+        return open.what == "document" ? open.id != nil : open.what == "messages" || SurfacePanel(rawValue: open.what) != nil
     }
 
     func open(_ tile: Glance.Tile) {
         guard opens(tile), let there = tile.open else { return }
-        if let id = there.id, there.what == "document" { openDocument(id) } else if let panel = SurfacePanel(rawValue: there.what) { open(panel) }
+        if there.what == "messages" { openMessages() } else if let id = there.id, there.what == "document" { openDocument(id) } else if let panel = SurfacePanel(rawValue: there.what) { open(panel) }
     }
 
     /// The sharp one of a picture that's up.
@@ -557,7 +575,7 @@ final class Surface: ObservableObject {
                 let now = try await client.pictures()
                 guard still() else { break }
                 if now == nil { layers.removeLast(); changed() } else if now?.key != p.key, let new = try await client.picturesToShow(), still() { put(.pictures(new)) }
-            case .browser: break
+            case .browser, .messages: break   // the conversation's own asking keeps these fresh
             }
         } catch { if mine == whose { quieted(error) } }          // what's up stays, and says when it's from
     }
@@ -640,6 +658,8 @@ final class Surface: ObservableObject {
                 guard case .page(let page) = try await client.document() else { return nil }
                 return .document(page)
             } isIt: { if case .document(let d) = $0 { return c.document == nil || d.id == c.document } else { return false } }
+        case ("show", "messages"):
+            return await show { try await inbox.refresh(client); return .messages }
         case ("show", "documents"): return await show { .documents(try await client.documents()) }
         case ("show", let what?):
             guard let panel = SurfacePanel(rawValue: what) else { return .notHere }
@@ -764,6 +784,7 @@ struct SurfaceStage: View {
         case .panel(let page) where page.panel == "plan": UsageDashboard(page: page)
         case .panel(let page): PanelView(page: page, folded: surface.folded) { surface.fold($0) }.id(page.panel)
         case .pictures(let set): PicturesView(set: set) { await surface.sharp($0) }.id(set.key)
+        case .messages: MessagesView(inbox: surface.inbox, covered: surface.cover != nil)
         case .browser: EmptyView()            // it has its own top
         }
     }
@@ -775,6 +796,7 @@ struct SurfaceMenu: View {
 
     var body: some View {
         Menu {
+            Button { surface.openMessages() } label: { Label("Messages", systemImage: "envelope") }
             if surface.hasBrowser { Button { surface.openBrowser() } label: { Label("Browser", systemImage: "globe") } }
             if surface.hasDocuments { Button { surface.openDocuments() } label: { Label("Documents", systemImage: "doc.text") } }
             if surface.hasPictures { Button { surface.openPictures() } label: { Label("Pictures", systemImage: "photo.on.rectangle") } }

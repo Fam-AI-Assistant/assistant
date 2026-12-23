@@ -117,10 +117,16 @@ final class MadeUpMic: Microphone {
     var clip = Clip(pcm: Data(count: 64_000), spoken: 1.8)
     var trouble: MicTrouble?
     var isOpen = false
+    var isAllowed = true
+    var spoken = 0.0
+    var under = false
+    /// How long it takes to open, in billionths of a second.
+    var slow: UInt64 = 0
 
-    func open() async throws {
+    func open(under: Bool) async throws {
+        if slow > 0 { try? await Task.sleep(nanoseconds: slow) }
         if let trouble { throw trouble }
-        isOpen = true
+        (isOpen, self.under) = (true, under)
     }
     func close() -> Clip {
         isOpen = false

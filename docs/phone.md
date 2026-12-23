@@ -7,8 +7,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 **The app isn't ready yet.** What there is of it is in `ios/`: adding the
 phone, its settings, a first screen with the orb and what's new, talking and
 typing, showing it a photo, and what it puts on your screen: documents,
-pictures, web pages, and the weather, scores, news, markets, your plan's use and
-the background jobs. Everything on the Mac's side is built: the way in, adding a phone, talking and typing, what the screens show,
+pictures, web pages, your messages, and the weather, scores, news, markets, your
+plan's use and the background jobs. Siri and the Action Button reach it too.
+Everything on the Mac's side is built: the way in, adding a phone, talking and typing, what the screens show,
 and the part of setup below. All of it is switched off, and setup asks nothing
 about a phone until the app can be put on one. None of it has been tried with a
 real phone yet. This page is what it will be like, so you can decide now
@@ -31,8 +32,9 @@ whether you'll want it.
     from the Mac every week.
   - *Paid:* Apple's developer program, about $99 a year. The app lasts a year
     at a time.
-  - Neither one brings up an alert on the phone by itself yet. When the app is
-    closed, the alert email is how it reaches you.
+  - Neither one brings up an alert on the phone by itself yet. While the app is
+    open, what's new comes up as a notification; when it's closed, the alert
+    email is how it reaches you.
 
 ## Know this before you say yes
 
@@ -49,6 +51,9 @@ whether you'll want it.
   sends. If you don't trust everyone with an account on it, don't switch the
   phone on.
 - **Whoever holds your phone unlocked** can ask for whatever its menu has on.
+- **Notifications show on the lock screen,** what they say included. To hide
+  that until the phone is unlocked: the iPhone's Settings, *Notifications*, the
+  app, *Show Previews*, *When Unlocked*.
 - **A photo you show it** goes to your Mac, and Claude looks at it there. Where
   it was taken isn't sent with it. The assistant doesn't save it, but Claude
   Code's own record of the conversation, on this Mac, has it. What's written in
@@ -59,6 +64,37 @@ whether you'll want it.
   it and forgets where you were. It can't use the camera, the microphone or
   where you are, and it saves no files. For a page that needs any of those, the
   compass button opens it in Safari.
+
+## Without opening the app
+
+Every one of these needs the phone unlocked. On a locked one, iOS asks for your
+face or passcode first.
+
+- **Siri.** Say "Ask" and the app's name, then your question. Siri reads the
+  answer and listens for another; "that's all" ends it. If it takes longer than
+  Siri waits, the answer is in the app, and a notification says so. When the
+  assistant needs a yes or no from you first, that's answered in the app. In the
+  Shortcuts app it's *Ask a question*, and the answer goes to the next step.
+- **The Action Button** (iPhone 15 Pro and later, on iOS 18 and later). In the
+  iPhone's Settings, *Action Button*, swipe to *Controls* and choose *Talk*.
+  Press once and talk, and press again to send it. It also sends by itself once
+  you've been quiet for eight seconds, and gives up if you say nothing. With
+  music or a television on it may not notice you've stopped: after two minutes it
+  stops listening, and what it heard waits in the app, to send or not. A card
+  on the lock screen shows how it's going. With headphones in, you hear the
+  answer; without, the card says when it's there to read, so nobody near you
+  hears it. It needs *Live Activities* on for the app, in the iPhone's Settings.
+- **The same button** can go in Control Center and on the lock screen.
+- **The widget** for your home screen, or the small round one for the lock
+  screen, opens the conversation. It shows nothing of yours.
+
+## Alerts and messages
+
+Reminders, alerts and jobs that finished while you were away are in
+**Messages**: tap *new messages* on the first screen, or ask for them. The orb
+is red until you've opened an alert. Opening one there clears it on the Mac too,
+except for one about your phones, which only the Mac can clear: somebody who took
+your phone can't take that news away.
 
 ## Setting it up
 

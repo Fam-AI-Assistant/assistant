@@ -44,7 +44,7 @@ final class UICommandsTests: SurfaceCase {
     }
 
     func testWhatItCantDoItSays() async {
-        await run([["id": "c1", "do": "show", "what": "messages"], ["id": "c2", "do": "show", "what": "pictures", "key": "abc"],
+        await run([["id": "c1", "do": "show", "what": "a word of the day"], ["id": "c2", "do": "show", "what": "pictures", "key": "abc"],
                    ["id": "c3", "do": "show", "what": "jobs"], ["id": "c4", "do": "show", "what": "document", "document": Paper.id],
                    ["id": "c5", "do": "dance"]])
         await until("it says so") { said == ["c1 not_here", "c2 not_here", "c3 not_here", "c4 gone", "c5 not_here"] }
