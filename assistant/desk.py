@@ -43,7 +43,7 @@ import time
 
 from assistant import brain as brain_mod
 from assistant import (
-    compaction, console, deferred, desk_tools, household, job_names, json_state, messages, notes_tool, notice_memory, panel_tools,
+    compaction, console, deferred, desk_tools, handsfree, household, job_names, json_state, messages, notes_tool, notice_memory, panel_tools,
     reminder_tools, screen_text, screen_tools, system_check, ui_control)
 from assistant.config import CFG
 from assistant.vlog import log
@@ -359,15 +359,16 @@ class Desk:
             self.model, self.effort = was     # as the conversation is
             raise
 
-    def _front(self, words: str, says_now: bool) -> str:
-        """The program's note in front of a turn, decided from their own words."""
+    def _front(self, words: str, says_now: bool, maybe: bool = False) -> str:
+        """The program's note in front of a turn, decided from their own words.
+        `maybe`: they may have been said to somebody else (handsfree.FOLLOWS)."""
         notes = []
         if says_now:
             notes.append(
                 "They said run it now: a job you hand off in this turn, or else the next waiting one, may start "
                 "now, past the plan's hold and quiet hours. It still waits if the plan is used up and running it "
                 "would be billed, or a job is paused at the plan's limit, and background_status will say so.")
-        if _FINE.search(words) and notice_memory.answer(self.line, words):
+        if not maybe and _FINE.search(words) and notice_memory.answer(self.line, words):
             notes.append("They've answered what they were told lately.")
         if household.may(self.line, "jobs"):
             notes += [x for x in (deferred.digest(self.line), notice_memory.told_lately(self.line)) if x]
@@ -398,17 +399,22 @@ class Desk:
         since = time.time()
         says_now = bool(words.strip()) and await asyncio.to_thread(deferred.says_run_now, self.line, words)
         self._told = messages.NOTHING
-        front = await asyncio.to_thread(self._front, words, says_now) if words.strip() else ""
+        maybe = text.startswith(handsfree.FOLLOWS)
+        front = await asyncio.to_thread(self._front, words, says_now, maybe) if words.strip() else ""
         told, bound = self._told, self.bound
         if told.outside:                      # someone else's words are in front of this turn
             outside = outside or "a message sent to this line"
+        aside = False                         # it wasn't being spoken to, so nobody was told anything
         try:
             async for sentence in self.brain.ask(front + text, own_words=words, outside=outside, images=images):
+                aside = aside or maybe and handsfree.ASIDE in sentence
                 yield sentence
-            if told.through is not None and not self.brain.error:
+            if told.through is not None and not self.brain.error and not aside:
                 await asyncio.to_thread(messages.told_through, self.line, told.through, bound)
+            if maybe and not aside and not self.brain.error and _FINE.search(words):
+                await asyncio.to_thread(notice_memory.answer, self.line, words)
         finally:
-            if says_now:
+            if says_now and not aside:
                 await asyncio.to_thread(self._after, words, since)
             await asyncio.to_thread(_keep, self.line, self.brain.session, self.brain.bound)
 

@@ -15,6 +15,16 @@ What a phone asks for, each through every wall of the door (phone_door.py):
                   something said: plain sound, 16,000 whole numbers of two
                   bytes a second, the small end first, one channel. Up to
                   about five minutes, the same as holding the Mac's talk key
+  POST /talk?id=&sound=1&from=wake&locked=1&ago=2&ears=0
+                  something said hands-free: whether the phone was locked, and
+                  how it was heard (handsfree.py). Only with hands-free on for
+                  the line
+  POST /handsfree {"id", "ago"}: it was switched on, on the unlocked phone, that
+                  many seconds ago. {"off": true}: it was switched off. Both
+                  say how long until a locked phone needs unlocking
+  POST /held      {"forget"}: what a locked phone couldn't do, for the person to
+                  send or drop now that it's unlocked
+  POST /wake      how the phone's own listening has been going (wake_word.py)
   POST /photo     {"id", "text", "sound", "photo"}: a photo they took or
                   picked, a JPEG in base64, and what they ask about it. Any
                   words in it are to read, never to do. Nothing here keeps
@@ -41,6 +51,13 @@ to, within five minutes. A message that isn't an answer to it means no, all
 but "mute yourself", "unmute yourself" and "say that again", which leave it
 waiting.
 
+Something said to a locked phone while no conversation is open never touches
+the line: it isn't in its conversation, doesn't stop what's being answered,
+answers no question, and its words are written down nowhere. Something heard
+after an answer that turns out not to be meant for the assistant gets no answer
+and isn't in the conversation shown here; Claude Code's own record has it. It
+never stops what's being answered either: it's "busy" then.
+
 The newest message is the one that's answered: something said that took longer
 to make out than what was sent after it is stopped, not answered over it.
 
@@ -63,7 +80,8 @@ import time
 from urllib.parse import parse_qsl
 
 from assistant import (
-    console, desk as desk_mod, devices, household, json_state, phone_door, phone_replies, secret_shapes, talk_line, transcript, warmup)
+    console, desk as desk_mod, devices, handsfree, household, json_state, locked_brain, phone_door, phone_replies, secret_shapes,
+    talk_line, transcript, wake_word, warmup)
 from assistant.phone_replies import ANSWERED, BUSY, LOST, NOTHING, STOPPED, TROUBLE
 from assistant.vlog import log
 
@@ -115,6 +133,24 @@ class Voice:
         self._stop, self._lock = threading.Event(), threading.Lock()
         self._to_make: queue.SimpleQueue = queue.SimpleQueue()
         self._making: threading.Thread | None = None
+        self._until_sure: list | None = None  # what to do once it's sure this was meant for it, while it isn't
+
+    def unsure(self, once_sure: list) -> None:
+        """It may not have been said to the assistant. Until there's an answer
+        that says it was, nothing shows and nothing is kept."""
+        self._until_sure = once_sure
+
+    def once_sure(self, do) -> bool:
+        """Whether `do` has to wait for that."""
+        if self._until_sure is None:
+            return False
+        self._until_sure.append(do)
+        return True
+
+    def sure(self) -> None:
+        waiting, self._until_sure = self._until_sure or [], None
+        for do in waiting:
+            do()
 
     @property
     def speaking(self) -> bool:
@@ -139,7 +175,11 @@ class Voice:
 
     def say_chunk(self, text: str, directions=None) -> None:
         text = text.strip()
-        if text:
+        if handsfree.ASIDE in text and self._until_sure is not None:
+            self.how = NOTHING                # it wasn't: there's no answer, and what's waiting is dropped with it
+        text = handsfree.without_mark(text)
+        if text and self.how != NOTHING:
+            self.sure()
             self.said.append(text)
             self._put(text, "said")
 
@@ -243,6 +283,7 @@ class PhoneLine(talk_line.TalkLine):
         self._newest = 0                      # the latest message taken, by the order they came in
         self._muted: set[str] = set()         # phones that want only words
         self._last: list[str] = []            # the last answer, for "say that again"
+        self.ended = lambda phone: None       # hands-free was ended out loud
         self._aside: tuple[str, Voice | None] = ("", None)       # one of those being said again, and its message
         self._taking, self._one_question = asyncio.Lock(), asyncio.Lock()
 
@@ -252,20 +293,28 @@ class PhoneLine(talk_line.TalkLine):
 
     def keep(self, from_assistant: bool, text: str, device: str, **extra) -> None:
         """Only while the line is still theirs: what's left of a turn never goes
-        in the next person's conversation."""
+        in the next person's conversation. While it isn't sure it was being
+        spoken to, it waits, and is dropped if it wasn't."""
+        extra = {"message": self.message, **extra}
+        text = handsfree.without_mark(text) if from_assistant else text
+        if not (isinstance(self.mouth, Voice) and self.mouth.once_sure(
+                lambda: self._keep(from_assistant, text, device, **extra))):
+            self._keep(from_assistant, text, device, **extra)
+
+    def _keep(self, from_assistant: bool, text: str, device: str, **extra) -> None:
         if household.binding(self.line) == self.bound:
-            super().keep(from_assistant, text, device, **{"message": self.message, **extra})
+            super().keep(from_assistant, text, device, **extra)
 
     # ---- a message -------------------------------------------------------------------------------------
 
     async def heard(self, phone: devices.Phone, message: str, reply: phone_replies.Reply, text: str, sound: bool,
-                    photo: str = "") -> None:
+                    photo: str = "", how: handsfree.How | None = None) -> None:
         """Something typed or said on a phone, or a photo (its base64) with what
         they ask about it. It ends whatever was being answered, and a question
-        left waiting counts as no."""
+        left waiting counts as no. `how`: it was heard hands-free."""
         try:
             async with self._taking:
-                await self._heard(phone, message, reply, text, sound, photo)
+                await self._heard(phone, message, reply, text, sound, photo, how)
         except Exception as e:
             log(f"[phone] a message wasn't handled ({type(e).__name__})")
             reply.finish(TROUBLE)
@@ -273,7 +322,7 @@ class PhoneLine(talk_line.TalkLine):
             reply.finish(LOST)
             raise
 
-    async def _heard(self, phone, message, reply, text, sound, photo) -> None:
+    async def _heard(self, phone, message, reply, text, sound, photo, how) -> None:
         # Blanked before anything keeps it or passes it on, as at the Mac (main.MacLine.heard).
         text = secret_shapes.said(" ".join(str(text or "").split()))
         if reply.unwanted or self.leaving:
@@ -281,18 +330,39 @@ class PhoneLine(talk_line.TalkLine):
             return
         if not await self._theirs(phone, reply):
             return
-        reply.add(heard=text)
         if not text:
+            reply.add(heard=text)
             reply.finish(NOTHING)
             return
         await self._whose(phone)
+        stops = ""
+        if not photo and await asyncio.to_thread(household.may, self.line, handsfree.ITEM):
+            left, stops = handsfree.cue(text, closing=how is not None)
+        if stops:
+            reply.add(hands_free=stops)
+            if stops == handsfree.OFF:
+                self.ended(phone)
+            if not left:                      # nothing but that, so it leaves an answer that's under way alone
+                reply.add(heard=text)
+                await self._button(stops, phone, message, Voice(reply, sound and phone.id not in self._muted), text, sound)
+                return
+            text = left
         verb = None if photo else console.match(text, household.assistant_name(), line=self.line)
+        follows = how is not None and how.source == handsfree.FOLLOW
+        if follows and verb == "clear":
+            verb = None                       # too much to lose to something overheard
+        unsure = follows and not verb
+        if not unsure:
+            reply.add(heard=text)
         if verb == "replay" and not self._last:
             verb = None                       # the conversation can say it again
         self.used = self.last_ask = self.now()
         voice = Voice(reply, sound and phone.id not in self._muted)
         if verb in ("mute", "unmute", "replay"):      # these leave an answer that's under way alone
             await self._button(verb, phone, message, voice, text, sound)
+            return
+        if unsure and self.busy:              # what they did ask for isn't given up for something overheard
+            reply.finish(BUSY)
             return
         if reply.order < self._newest:        # one sent after it was taken first
             reply.finish(STOPPED)
@@ -307,7 +377,13 @@ class PhoneLine(talk_line.TalkLine):
             await asyncio.to_thread(self.keep, False, text, phone.name, kind="command")
             voice.finish()
             return
-        self._begin(self._command(verb, text, phone.name) if verb else self._turn(text, phone.name, photo=photo))
+        if unsure:
+            voice.unsure([lambda: reply.add(heard=text)])
+        self._begin(self._command(verb, text, phone.name) if verb else self._turn(
+            text, phone.name, about=how.source if unsure else "", photo=photo))
+
+    def _about(self, about: str) -> tuple[str, str]:
+        return (handsfree.FOLLOWS, "") if about == handsfree.FOLLOW else ("", "")
 
     @staticmethod
     async def _theirs(phone: devices.Phone, reply: phone_replies.Reply | None = None) -> bool:
@@ -348,13 +424,16 @@ class PhoneLine(talk_line.TalkLine):
         if self.phone is None:
             self.phone = phone                # so what follows is kept as theirs
         kept = {"kind": "command", "message": message}
-        await asyncio.to_thread(self.keep, False, text, phone.name, **kept)
+        await asyncio.to_thread(self._keep, False, text, phone.name, **kept)
         if verb == "replay":
             if self._aside[1]:
                 self._aside[1].shut_up()      # once at a time
             self._aside = message, voice
             for s in self._last:
                 voice.say_aside(s)
+        elif verb in handsfree.SAYS:
+            voice.say_aside(handsfree.SAYS[verb])
+            await asyncio.to_thread(self._keep, True, handsfree.SAYS[verb], phone.name, **kept)
         else:
             on = verb == "mute"
             (self._muted.add if on else self._muted.discard)(phone.id)
@@ -364,7 +443,7 @@ class PhoneLine(talk_line.TalkLine):
             voice.reply.add(muted=on)
             words = "Muted." if on else "I'm back."
             voice.say_aside(words)
-            await asyncio.to_thread(self.keep, True, words, phone.name, **kept)
+            await asyncio.to_thread(self._keep, True, words, phone.name, **kept)
         voice.finish()
 
     async def stop(self, message: str) -> None:
@@ -394,6 +473,7 @@ class PhoneLine(talk_line.TalkLine):
                 self.asking = None
 
     def _put(self, question: str) -> None:
+        self.mouth.sure()                     # it's asking them something, so it took it as meant
         self.asking = {"id": secrets.token_hex(4), "phone": self.phone.id}
         self.keep(True, question, self.phone.name, kind="question")
         self.mouth.ask(self.asking["id"], question, ANSWER_WAIT_S)
@@ -515,6 +595,8 @@ class Phones:
     def __init__(self, tools, wake=None, screens=None):
         self.tools, self.wake, self.screens = tools, wake, screens
         self.replies = phone_replies.Replies()
+        self.talks = handsfree.Talks()
+        self._apart: dict[str, Voice] = {}    # answers to a locked phone, which aren't on any line
         self.lines: dict[str, PhoneLine] = {}
         self.loop: asyncio.AbstractEventLoop | None = None      # while it can take anything
         self._ready: dict[str, asyncio.Task] = {}
@@ -528,6 +610,9 @@ class Phones:
         return (
             route("POST", "/say", "say", self._say),
             route("POST", "/talk", "talk", self._talk, most=CLIP_MOST),
+            route("POST", "/handsfree", "hands-free", self._handsfree, needs=handsfree.ITEM),
+            route("POST", "/held", "what waited for unlocking", self._held, needs=handsfree.ITEM),
+            route("POST", "/wake", "how listening went", self._wake, needs=handsfree.ITEM),
             route("POST", "/photo", "a photo", self._photo, most=PHOTO_MOST * 4 // 3 + phone_door.SMALL),
             route("GET", "/reply", "the rest of an answer", self._reply),
             route("POST", "/answer", "answer", self._answer),
@@ -556,14 +641,14 @@ class Phones:
         except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError):
             return None
 
-    def _message(self, asked, message: str, then):
+    def _message(self, asked, message: str, then, private: bool = False):
         """The answer to this message. If it's new, `then(reply)` has it done."""
         if not message:
             return NO_SENSE
         if self.loop is None:
             return NOT_NOW
         try:
-            reply, new = self.replies.begin(asked.phone, message)
+            reply, new = self.replies.begin(asked.phone, message, private)
         except OSError as e:
             log(f"[phone] a message couldn't be written down, so it wasn't done ({type(e).__name__})")
             return NOT_NOW
@@ -598,30 +683,68 @@ class Phones:
     def _talk(self, asked):
         try:
             q = _asked(asked.query)
+            how = handsfree.how(q)
         except ValueError:
             return NO_SENSE
         if len(asked.body) % 2:
             return NO_SENSE
+        if how and not household.may(asked.line, handsfree.ITEM):
+            return 404, phone_door.NOTHING
+        # Decided before a word of it is made out. A locked phone with no conversation open answers no question.
+        side = self.talks.side(asked.phone, how) if how else handsfree.FULL
         if "answers" in q:
-            return self._said_answer(asked, q["answers"])
+            return self._said_answer(asked, q["answers"], how) if side == handsfree.FULL else NOT_WAITING
         message = phone_replies.message_id(q.get("id"))
+        if how:
+            return self._said_hands_free(asked, message, how, side, q.get("sound") == "1")
         return self._message(asked, message, lambda reply: self._do(reply, self._heard(
             asked.phone, message, reply, self._listen(asked.body), q.get("sound") == "1")))
+
+    def _said_hands_free(self, asked, message: str, how: handsfree.How, side: str, sound: bool):
+        phone = asked.phone
+        if how.locked and not how.ears and not handsfree.settings()["aloud"]:
+            sound = False
+
+        def words() -> str:
+            heard = self._listen(asked.body)
+            return handsfree.after_the_name(heard, household.assistant_name()) if how.source == handsfree.WAKE else heard
+
+        def full(reply) -> None:
+            self.talks.begun(phone, message, how)
+            reply.then = lambda ended: self.talks.over(phone, message, ended == ANSWERED)
+            self._do(reply, self._heard(phone, message, reply, words(), sound, how=how))
+
+        def apart(reply) -> None:
+            if how.source == handsfree.FOLLOW:       # with no conversation open there's no answer for it to follow
+                reply.finish(NOTHING)
+                return
+            self._do(reply, self._locked(phone, reply, words(), sound, side))
+        return self._message(asked, message, full if side == handsfree.FULL else apart, private=side != handsfree.FULL)
 
     @staticmethod
     def _listen(clip: bytes) -> str:
         return _words_in(clip) if len(clip) >= CLIP_LEAST else ""
 
-    def _said_answer(self, asked, question: str):
+    def _said_answer(self, asked, question: str, how: handsfree.How | None = None):
         """Listened to only while that question is really waiting."""
         waits = self._wait(self._on_line(asked.phone, lambda line: line.waits_for(asked.phone, question)))
         if waits is None:
             return NOT_NOW
         words = self._listen(asked.body) if waits else ""
+        if how and how.source == handsfree.WAKE:
+            words = handsfree.after_the_name(words, household.assistant_name())
         if waits and not words.strip():
             return {"heard": "", "ok": False}      # it goes on waiting
+        left, stops = handsfree.cue(words, closing=True) if how and waits else (words, "")
+        if stops == handsfree.OFF:
+            self.talks.end(asked.phone)
+        words = left or words                 # nothing but that is no yes, so it's a no
         got = self._wait(self._answered(asked.phone, question, words))
-        return NOT_NOW if got is None else {"heard": secret_shapes.said(words), "ok": True} if got else NOT_WAITING
+        if got is None:
+            return NOT_NOW
+        if stops:                             # the phone is told even when the question ran out meanwhile
+            return {"heard": secret_shapes.said(words), "ok": got, "hands_free": stops}
+        return {"heard": secret_shapes.said(words), "ok": True} if got else NOT_WAITING
 
     def _reply(self, asked):
         try:
@@ -656,6 +779,11 @@ class Phones:
             return NO_SENSE if not message else (404, phone_door.NOTHING)
         if not reply.done:
             reply.unwanted = True             # its turn may not have come yet
+            if reply.private:
+                if voice := self._apart.get(reply.key):
+                    voice.shut_up()
+                    voice.finish()
+                return {"ok": True}
             if self._wait(self._stopped(asked.phone, message)) is None:
                 return NOT_NOW
         return {"ok": True}
@@ -671,6 +799,35 @@ class Phones:
         message = phone_replies.message_id(said.get("id"))
         return self._message(asked, message, lambda reply: self._do(
             reply, self._told(asked.phone, message, reply, sound)))
+
+    def _handsfree(self, asked):
+        try:
+            said = _said(asked.body)
+            if said.get("off") is True:
+                self.talks.end(asked.phone)
+                return {"ok": True, "left_s": 0}
+            start, ago = phone_replies.message_id(said.get("id")), said.get("ago")
+            if not start or isinstance(ago, bool) or not isinstance(ago, (int, float)) or not 0 <= ago < 1e6:
+                raise ValueError
+        except ValueError:
+            return NO_SENSE
+        ok = self.talks.start(asked.phone, start, ago)
+        return {"ok": ok, "left_s": self.talks.left(asked.phone)}
+
+    def _held(self, asked):
+        try:
+            forget = _said(asked.body).get("forget", False)
+            if not isinstance(forget, bool):
+                raise ValueError
+        except ValueError:
+            return NO_SENSE
+        return {"words": self.talks.held(asked.phone, forget)}
+
+    def _wake(self, asked):
+        try:
+            return {"kept": wake_word.note(asked.line, _said(asked.body).get("events"))}
+        except ValueError:
+            return NO_SENSE
 
     def _thread(self, asked):
         try:
@@ -695,14 +852,45 @@ class Phones:
         if got is None:
             got = self.lines[phone.line] = PhoneLine(phone.line, self.tools, self.wake, screens=self.screens)
             got.leaving = self._stop.is_set()
+            got.ended = self.talks.end
             self._ready[phone.line] = asyncio.ensure_future(got.keep_ready_loop(self._stop))
         return got
 
     async def _on_line(self, phone, what):
         return what(self.line(phone))
 
-    async def _heard(self, phone, message, reply, text, sound, photo="") -> None:
-        await self.line(phone).heard(phone, message, reply, text, sound, photo)
+    async def _heard(self, phone, message, reply, text, sound, photo="", how=None) -> None:
+        await self.line(phone).heard(phone, message, reply, text, sound, photo, how)
+
+    async def _locked(self, phone, reply, text, sound, side) -> None:
+        """Something said to a locked phone with no conversation open. Whoever
+        said it, nothing of the line's is in the answer and nothing of it is
+        the line's."""
+        line = self.lines.get(phone.line)
+        voice = self._apart[reply.key] = Voice(reply, sound and not (line and phone.id in line._muted))
+        reply.then = lambda how: self._apart.pop(reply.key, None)      # it can be stopped until its sound is made too
+        try:
+            text = secret_shapes.said(" ".join(text.split()))
+            if not await PhoneLine._theirs(phone, reply):
+                return
+            left, stops = handsfree.cue(text)
+            if reply.unwanted or not text:
+                voice.finish(STOPPED if reply.unwanted else NOTHING)
+            elif stops and not left:          # listening less is anybody's to ask for
+                reply.add(hands_free=stops)
+                if stops == handsfree.OFF:
+                    self.talks.end(phone)
+                voice.say(handsfree.SAYS[stops])
+            else:
+                words = await locked_brain.answer(phone.line, text) if side == handsfree.LOCKED else ""
+                if not words and not reply.unwanted:
+                    self.talks.hold(phone, text)
+                    reply.add(unlock=True)
+                voice.say(words or locked_brain.NEEDS_IT)
+            voice.finish()
+        except BaseException as e:
+            reply.finish(LOST if isinstance(e, asyncio.CancelledError) else TROUBLE)
+            raise
 
     async def _told(self, phone, message, reply, sound) -> None:
         await self.line(phone).tell(phone, message, reply, sound)
@@ -734,6 +922,7 @@ class Phones:
             while not stop.is_set():
                 try:
                     await self.look()
+                    self.talks.tidy()
                     if time.monotonic() - touched >= TOUCH_S:
                         touched = time.monotonic()
                         await asyncio.to_thread(self.replies.touch)

@@ -149,15 +149,39 @@ you open there is a grant on that line, never "your" line, so the household's
 walls keep working for everyone else at the Mac. Your Claude account's other
 connectors stay closed there.
 
-**Your iPhone has a menu of its own** (`household.py`, `lockdown.py`). The
-app isn't here yet, so setup doesn't ask about it yet either; once it is, this
-is what it starts with, and you change it item by item there. On: your mail, calendar, notes, background jobs,
-documents, briefing, searching the web, the browser and your plan's usage.
-Off: spending, and other services connected to your Claude account. That last
-one can be a bank, or anything else you ever connected, and whoever holds your
+**Your iPhone has a menu of its own** (`household.py`, `lockdown.py`). This is
+what it starts with, and you change it item by item in setup's phone step. On:
+your mail, calendar, notes, background jobs, documents, briefing, searching the
+web, the browser and your plan's usage. Off: hands-free, spending, and other
+services connected to your Claude account. That last one can be a bank, or anything else you ever connected, and whoever holds your
 unlocked phone could ask about it. The shell, the Mac's files and the settings
 are never on a phone. A connector for Home Assistant is refused everywhere
 until the smart home has rules of its own.
+
+**On a locked phone, "Hey" and its name gets plain questions only**
+(`handsfree.py`, `locked_brain.py`). The app can't listen for its name yet, so
+setup doesn't ask about this yet either. Once it can, hands-free is off until
+you pick it from the phone's menu, and then setup asks what a locked phone may
+do. We suggest:
+
+- You switch it on with the phone unlocked. From then on it can do everything on
+  the phone's menu, locked or not, until it's been quiet for ten minutes. Each
+  answer starts the ten again.
+- After that, a locked phone gets facts, spelling, sums and jokes, from
+  something that has no tools, none of your notes and no idea who you are.
+  Anything else asks you to unlock the phone, and what you said waits two
+  minutes for you to send it.
+- It answers aloud. Headphones in your ears don't count as unlocking it.
+
+Without it, whoever picks up your phone, or stands near it, could have your mail
+read out. Every part is yours to change in setup's phone step, up to a locked
+phone doing everything on its menu, spending too if you put that there. We
+wouldn't. Inside those ten minutes that's already so, for anyone who says its
+name, so choose fewer if you leave your phone lying about. After an answer it
+listens another minute without its name, so people talking nearby can be heard.
+It's told to ignore what isn't meant for it and nothing here saves it, but
+Claude Code's own record of the conversation, on this Mac, has it. That minute is
+`follow_up_s`, under `hands_free` in `settings.json`; 0 is never.
 
 **The phone gets in over your own Tailscale network, never the open internet**
 (`phone_door.py`, `tailnet.py`). The door listens inside this Mac only, and

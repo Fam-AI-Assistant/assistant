@@ -13,6 +13,7 @@ means before the owner agrees to it:
   alert email   if it isn't on yet: no phone is added until an alert could
                 reach the owner away from the Mac
   the menu      what the phone may ask for, item by item (household.PHONE_ITEMS)
+  hands-free    if that's on the menu, what a locked phone may do (handsfree.py)
   the app       made here and put on the phone (tools/build_app.py)
   Apple's push  with a paid account only, and never in the way of the rest: a
                 key the owner makes with Apple, so that alerts come up on the
@@ -48,8 +49,8 @@ from datetime import datetime
 from pathlib import Path
 
 from assistant import (
-    alerts, apns, app_versions, config, devices, heartbeat, household, json_state, packets, phone_door, phone_pair, private_logs,
-    setup_extras, tailnet, tailscale_watch, what_they_have)
+    alerts, apns, app_versions, config, devices, handsfree, heartbeat, household, json_state, packets, phone_door, phone_pair,
+    private_logs, setup_extras, tailnet, tailscale_watch, wake_word, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 ADMIN = tailscale_watch.ADMIN
@@ -80,7 +81,15 @@ MENU = {
     "other_services": ("other services", "Everything else you ever connected to your Claude account. We'd leave it off: that can be "
                        "a bank, and whoever holds your phone could ask about it."),
     "paid": ("spending", "Searches past the free ones. It asks each time. We'd leave it off until you want it."),
+    "hands_free": ("hands-free", "Say \u201cHey\u201d and its name, and talk without touching the phone. You switch it on in the app "
+                   "each time you want it. What it may do while the phone is locked is asked after this."),
 }
+_LOCKED = {
+    handsfree.NO_MORE: ("nothing", "It asks you to unlock it for everything."),
+    handsfree.QUESTIONS: ("plain questions", "Facts, spelling, sums, a joke. Nothing of yours, and nothing it would have to do."),
+    handsfree.EVERYTHING: ("everything", "Whatever is on the phone's menu, for whoever says its name."),
+}
+_MINUTES = {0: "not at all", 5: "5 minutes", 10: "10 minutes", 30: "30 minutes", 60: "an hour"}
 
 
 def app_here() -> bool:
@@ -241,16 +250,19 @@ def _menu(s: Session, alone: bool = False) -> Asking:
     about = ("What the assistant may do when you ask from your phone. It starts as we'd have it. Reminders, the weather and the "
              "self-check are always there. The shell, this Mac's files and these settings never are.",)
     while True:
-        off = [w for w in household.PHONE_ITEMS if w not in on]
+        items = wake_word.items()
+        off = [w for w in items if w not in on]
         got = yield Question(
             "phone.menu", "Anything to change?", ONE_OF, keep="leave", about=(*about, Now(
-                f"On: {', '.join(MENU[w][0] for w in on) or 'nothing'}. Off: {', '.join(MENU[w][0] for w in off) or 'nothing'}.")),
-            picks=(Pick("leave", "leave it like this", also=("no",)), *(Pick(w, *MENU[w]) for w in household.PHONE_ITEMS)))
+                f"On: {', '.join(MENU[w][0] for w in items if w in on) or 'nothing'}. Off: {', '.join(MENU[w][0] for w in off) or 'nothing'}.")),
+            picks=(Pick("leave", "leave it like this", also=("no",)), *(Pick(w, *MENU[w]) for w in items)))
         if got == "leave":
             break
         on, about = [w for w in household.PHONE_ITEMS if (w in on) != (w == got)], ("Pick another to switch it, or leave it.",)
     if alone and on == before:
         return True
+    if handsfree.ITEM in on and handsfree.ITEM not in before and not (yield from _hands_free(s)):
+        return False
     household.phone_line(household.owner().id, on)
     s.kept += 1
     more = [MENU[w][0] for w in on if w not in before]
@@ -260,6 +272,53 @@ def _menu(s: Session, alone: bool = False) -> Asking:
         alerts.owner("Your phone's menu changed", text, security=True, tag="phone-menu", packet=packets.make(
             text, origin="code", sender="setup", source="setup's phone step"))
     return True
+
+
+def _hands_free(s: Session) -> Asking:
+    """What a locked phone may do. All of it is the owner's to say, whatever we'd pick."""
+    was = handsfree.settings()
+    ours = config.DEFAULTS["hands_free"]
+    name = household.assistant_name()
+    minutes = {**_MINUTES, was["minutes"]: _MINUTES.get(was["minutes"], f"{was['minutes']} minutes")}
+    talking = int((yield Question(
+        "phone.talking", "How long does a conversation stay open?", ONE_OF, keep=str(was["minutes"]), title="A conversation", card=card(
+            f"You switch hands-free on with the phone unlocked. From then on \u201cHey {name}\u201d can do everything on the phone's menu, "
+            "locked or not, until it's been quiet this long. Each answer starts the time again, and so does using it unlocked.",
+            "Nothing.", _MINUTES[ours["minutes"]],
+            "In that time anyone near your locked phone can ask for what you could, your mail included."),
+        picks=tuple(Pick(str(n), words) for n, words in sorted(minutes.items())))))
+    locked = yield Question(
+        "phone.locked", "And a locked phone after that?", ONE_OF, keep=was["locked"], title="A locked phone", card=card(
+            f"What \u201cHey {name}\u201d may do on a locked phone when no conversation is open. What it can't do waits two minutes for you "
+            "to unlock the phone and send it.",
+            "Nothing.", _LOCKED[ours["locked"]][0],
+            "With everything, whoever picks up your phone can use all that's on its menu without unlocking it: read your mail, and say "
+            "yes to sending some."),
+        picks=tuple(Pick(k, *v) for k, v in _LOCKED.items()))
+    ears = (yield yes_no("phone.ears", "Do headphones in your ears count as unlocked?", was["ears"], title="Headphones", card=card(
+        "While your phone knows its headphones are being worn, it's taken to be you, and a locked phone does everything on its menu.",
+        "AirPods, or others that can tell they're in an ear, with that switched on in the iPhone's settings.", "no",
+        "It can't tell whose ears they are in, and covering the sensors can fool them.")))
+    aloud = (yield yes_no("phone.aloud", "May it answer out loud while the phone is locked?", was["aloud"], title="Out loud", card=card(
+        "With no headphones in, it says its answers from the phone's own speaker. Without this, they're there once you unlock it.",
+        "Nothing.", "yes", "Anyone near the phone hears the answer.")))
+    now = {"minutes": talking, "locked": locked, "ears": ears, "aloud": aloud}
+    if any(was[k] != v for k, v in now.items()):
+        config.change(hands_free=now)
+        s.kept += 1
+        order = list(_LOCKED)
+        if _phones() and (talking > was["minutes"] or order.index(locked) > order.index(was["locked"]) or ears > was["ears"]
+                          or aloud > was["aloud"]):
+            text = ("At the Mac, your phone was allowed to do more while it's locked. If that wasn't you, change it back in setup, under "
+                    "the phone.")
+            alerts.owner("Your locked phone may do more", text, security=True, tag="phone-locked", packet=packets.make(
+                text, origin="code", sender="setup", source="setup's phone step"))
+    return True
+
+
+def _locked_words() -> str:
+    now = handsfree.settings()
+    return f"{_LOCKED[now['locked']][0]} while locked"
 
 
 # ---- the app -----------------------------------------------------------------------------------------
@@ -535,6 +594,8 @@ def phone(s: Session, part: str) -> Asking:
         return (yield from _menu(s, alone=True))
     if part == "off":
         return (yield from _take_off(s))
+    if part == "hands-free":
+        return (yield from _hands_free(s))
     if part == "app":
         return (yield from _app(s, again=True))
     if part == "push":
@@ -573,7 +634,13 @@ def phone_now(_: dict) -> str:
 def _menu_words() -> str:
     if household.load().problem or household.owner() is None:
         return "not set yet"
-    return f"{len(_menu_now())} of {len(household.PHONE_ITEMS)} on"
+    items = wake_word.items()
+    return f"{len([w for w in _menu_now() if w in items])} of {len(items)} on"
+
+
+def _listens() -> bool:
+    return handsfree.ITEM in wake_word.items() and not household.load().problem and household.owner() is not None \
+        and handsfree.ITEM in _menu_now()
 
 
 def _how_many() -> str:
@@ -585,4 +652,5 @@ PARTS = (Part("add", "add a phone", lambda: "on" if _on() else "off", lambda: ap
          Part("app", "put the app on a phone", _app_now, lambda: app_here()),
          Part("push", "alerts while the app is closed", _push_now, lambda: app_here() and _paid()),
          Part("menu", "what the phone may do", _menu_words, lambda: app_here()),
+         Part("hands-free", "what a locked phone may do", _locked_words, lambda: app_here() and _listens()),
          Part("off", "take a phone off", _how_many, lambda: app_here()))

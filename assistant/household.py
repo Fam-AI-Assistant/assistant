@@ -87,6 +87,7 @@ CEILING = {
     "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
     "settings": ONLY_OWNER,
     "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
+    "hands_free": ONLY_OWNER,                 # talking to a phone without touching it (handsfree.py)
 }
 ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
 # What the owner's phone can have besides those, and whether we recommend it.
@@ -96,6 +97,7 @@ PHONE_ITEMS = {
     "browser": True,                          # the one inside the phone's app (browse_gate.py)
     "usage": True,
     "other_services": False, "paid": False,
+    "hands_free": False,                      # only offered once the app can listen (wake_word.items)
 }
 NEVER_BY_PHONE = frozenset({"files", "settings"})   # no person's line can have these, whatever its file says
 OFF, READ, CHANGE, ON = "off", "read", "change", "on"

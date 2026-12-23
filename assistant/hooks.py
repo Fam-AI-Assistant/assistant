@@ -99,7 +99,7 @@ _PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices|
 # The same reached another way in a program: through a module that brings them in, or their setting.
 _PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_left|apns|live_activity)\b(?!\.py)|"
                          r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
-                         r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push)[\"']?\s*[=:]", re.I)
+                         r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push|hands_free)[\"']?\s*[=:]", re.I)
 # Who's in the household and what each line may do: the owner's, from setup or typed.
 _HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b",
                     re.I)

@@ -62,7 +62,8 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from assistant import (
-    alerts, apns, config, devices, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record, tailnet)
+    alerts, apns, config, devices, handsfree, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record,
+    tailnet, wake_word)
 from assistant.vlog import log
 
 HERE = "127.0.0.1"
@@ -119,7 +120,8 @@ class Route:
 def _me(asked: Asked) -> dict:
     """What the app shows about itself."""
     return {"assistant": household.assistant_name(), "person": household.speaker(asked.line), "name": asked.phone.name,
-            "menu": {item: household.may(asked.line, item) for item in household.PHONE_ITEMS},
+            "menu": {item: household.may(asked.line, item) for item in wake_word.items()},
+            **({"hands_free": wake_word.settings()} if household.may(asked.line, handsfree.ITEM) else {}),
             **({"push": True} if apns.ready() else {})}      # so the app gives an address (phone_feed.py)
 
 

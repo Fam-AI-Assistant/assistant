@@ -98,7 +98,7 @@ class AGoodFile(Case):
         self.assertEqual(hh.phone_line("sam"), "sam-phone")
         may = {f for f in hh.CEILING if hh.may("sam-phone", f)}
         self.assertEqual(may - hh.ALWAYS_ON, {f for f, ours in hh.PHONE_ITEMS.items() if ours})
-        self.assertEqual({f for f, ours in hh.PHONE_ITEMS.items() if not ours}, {"other_services", "paid"})
+        self.assertEqual({f for f, ours in hh.PHONE_ITEMS.items() if not ours}, {"other_services", "paid", "hands_free"})
         self.assertEqual(set(hh.PHONE_ITEMS) & hh.NEVER_BY_PHONE, set())
         self.assertEqual(hh.line("sam-phone").device, "their phone")
         hh.save(change(["lines", "sam-phone", "on"], ["mail"]))

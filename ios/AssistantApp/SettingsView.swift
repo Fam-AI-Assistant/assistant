@@ -27,6 +27,7 @@ struct SettingsView: View {
         ("usage", "Plan usage"),
         ("other_services", "Other services"),
         ("paid", "Spending"),
+        ("hands_free", "Hands-free"),
     ]
 
     static func menu(_ on: [String: Bool]) -> [(name: String, on: Bool)] {

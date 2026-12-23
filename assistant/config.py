@@ -149,6 +149,16 @@ DEFAULTS = {
     # it, chosen when the door first opens and kept, because the phone knows it.
     # address_to is the port here it was last pointed at. The door sets both.
     "phone": {"on": False, "port": 8797, "address_port": 0, "address_to": 0},
+    # Talking to that phone without touching it (handsfree.py), once "hands_free"
+    # is on in its menu. "minutes": how long a conversation stays open after the
+    # last answer, the phone locked or not; 0 for none. "follow_up_s": how long
+    # it listens after an answer without its name being said; 0 for never.
+    # "locked": what a locked phone may do outside a conversation, "nothing",
+    # "questions" (plain ones, nothing of yours) or "everything". "aloud":
+    # whether it answers aloud while locked, with no headphones in. "ears":
+    # whether headphones in the ears count as the phone being unlocked. Setup's
+    # phone step asks all but the second. They hold at once.
+    "hands_free": {"minutes": 10, "follow_up_s": 60, "locked": "questions", "aloud": True, "ears": False},
     # Pushes to that phone, with a paid Apple account only (apns.py): which key
     # of the owner's, and their team, both from Apple. The key itself is the
     # saved secret "apple-push", never here. Setup's phone step fills these in.
@@ -205,12 +215,13 @@ CHOICES = {
     "mic_mode": ("ptt", "open"),
     "effort": ("", "low", "medium", "high", "max"),
     "weather.units": ("f", "c"),
+    "hands_free.locked": ("nothing", "questions", "everything"),
 }
 LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "phone.port": (1024, 65535),
           "phone.address_port": (0, 65535), "phone.address_to": (0, 65535), "free_searches": (0, 1_000_000),
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
           "transcript_days": (1, 3650), "alert_email.port": (1, 65535), "weather.lat": (-90, 90),
-          "weather.lon": (-180, 180)}
+          "weather.lon": (-180, 180), "hands_free.minutes": (0, 120), "hands_free.follow_up_s": (0, 300)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (
@@ -280,6 +291,9 @@ def _saved() -> dict:
     return user
 
 
+ALL_DEFAULTS = "so every setting is its default"
+
+
 def load() -> dict:
     """The settings as they stand. Never raises; what was wrong is under
     "problems", for the log and the self-check."""
@@ -288,7 +302,7 @@ def load() -> dict:
         user = _saved()
     except ValueError as e:
         user = {}
-        problems.append(f"{e}, so every setting is its default")
+        problems.append(f"{e}, {ALL_DEFAULTS}")
     cfg = _merged(DEFAULTS, user, problems)
     cfg["problems"] = problems
     for k in ("agent_dir", "cli_path", "thinking_sound"):

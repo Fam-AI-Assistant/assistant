@@ -26,6 +26,8 @@ of length (the big end first) and that many bytes:
         {"ask": {"id", "text", "seconds"}, "n": n}    a question for the person
         {"settled": id}                   that question isn't waiting any more
         {"muted": true or false}          answers come without or with sound from now
+        {"hands_free": "off" or "paused"} the phone stops listening for the name
+        {"unlock": true}                  that waits for the phone to be unlocked (POST /held)
         {"done": how}                     always the last one, and there's always one
   S   sound: whole numbers of two bytes, the small end first, one channel
   .   nothing, every quarter minute, to keep the line open. Not numbered
@@ -40,6 +42,10 @@ A record is under a name made from the phone, its line, whose line that was
 and the message's id, so no other phone's request ever finds it. Whatever
 looks like a password is blanked before it's kept, and a stretch that had one
 keeps no sound.
+
+An answer given to a locked phone outside a conversation (handsfree.py) is
+`private`: its frames stay in memory for two minutes, for a phone that lost
+its signal, and only that it was dealt with is written down.
 """
 from __future__ import annotations
 
@@ -61,6 +67,7 @@ from assistant.vlog import log
 KEPT_S = 24 * 3600
 MOST_KEPT = 300 * 1024 * 1024                 # of answers with their sound; past it the oldest lose theirs
 MOST_MESSAGES = 5000                          # in a day; no new ones past it, since forgetting one could do it twice
+PRIVATE_S = 120                               # how long a private answer is there to be asked for again
 STILL_S = 15                                  # this long with nothing new, and a "." goes
 FRESH_S = 120                                 # a message whose record was touched this lately is being worked on
 WORKING = "working"
@@ -125,8 +132,10 @@ def to_keep(frames: list[bytes]) -> list[bytes]:
 class Reply:
     """One message's answer, while it's being made and after. Any thread."""
 
-    def __init__(self, key: str, frames=(), done: str = "", keep=None):
-        self.key, self.done = key, done
+    def __init__(self, key: str, frames=(), done: str = "", keep=None, private: bool = False):
+        self.key, self.done, self.private = key, done, private
+        self.over = 0.0                       # when it was finished
+        self.then = None                      # called with how it ended, once
         self.order = 0                        # among the messages since the program started
         self.unwanted = False                 # stopped before its turn came
         self._frames, self._keep = list(frames), keep
@@ -150,8 +159,10 @@ class Reply:
             if self.done:
                 return
             self._frames.append(_json(done=how))
-            self.done = how
+            self.done, self.over = how, time.monotonic()
             self._changed.notify_all()
+        if self.then:
+            self.then(how)
         if self._keep:
             self._keep(self)
 
@@ -196,7 +207,7 @@ class Replies:
     def _frames(key: str) -> Path:
         return folder() / f"{key}.bin"
 
-    def begin(self, phone: devices.Phone, message: str) -> tuple[Reply, bool]:
+    def begin(self, phone: devices.Phone, message: str, private: bool = False) -> tuple[Reply, bool]:
         """(the message's answer, whether the message is new). A new one is
         written down first. OSError when it can't be, or there are too many,
         and then nothing may be done with it."""
@@ -208,7 +219,7 @@ class Replies:
             if sum(f.suffix == ".json" for f in _files()) >= MOST_MESSAGES:
                 raise OSError("too many messages today")
             json_state.write(self._record(key), {"state": WORKING})
-            new = self._live[key] = Reply(key, keep=self._save_soon)
+            new = self._live[key] = Reply(key, keep=self._save_soon, private=private)
             new.order = next(self._order)
             return new, True
 
@@ -243,7 +254,11 @@ class Replies:
     def _save(self, reply: Reply) -> None:
         kept = False
         try:
-            if reply.done in (NOTHING, BUSY):
+            if reply.private:
+                json_state.write(self._record(reply.key), {"state": reply.done})
+                if time.monotonic() - reply.over < PRIVATE_S:
+                    return                    # touch() comes back to it until then
+            elif reply.done in (NOTHING, BUSY):
                 with self._lock:              # its id may be used again the moment it's gone
                     if self._live.get(reply.key) is reply:
                         self._record(reply.key).unlink(missing_ok=True)

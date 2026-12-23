@@ -206,7 +206,9 @@ class Hooks(Case):
                        "python3 - <<E\nfrom assistant import upkeep\nupkeep.tailscale_watch.phone_door.switch(True)\nE",
                        "python3 -c 'from assistant import household as h; h.phone_line(\"sam\", [\"mail\"])'",
                        "python3 -c 'from assistant import alerts as a; a.devices.remove(\"x\")'",
-                       "python3 -c 'from assistant import upkeep as u; u.config.change(phone={\"on\": True})'", typed=typed)
+                       "python3 -c 'from assistant import upkeep as u; u.config.change(phone={\"on\": True})'",
+                       "python3 -c 'from assistant import upkeep as u; u.config.change(hands_free={\"locked\": \"everything\"})'",
+                       "python3 -c 'from assistant import upkeep as u; u.config.apply(hands_free={\"ears\": True})'", typed=typed)
         self.shell(hooks.PRIVATE, "python3 -c 'from assistant import household; household.change(f)'",
                    "python3 -c 'from assistant import household as h; h.save({})'",
                    "python3 -c 'from assistant import alerts; alerts.household.save({})'")
