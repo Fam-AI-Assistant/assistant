@@ -34,6 +34,7 @@ targets:
       - path: Shared
     dependencies:
       - target: AssistantWidgets
+      # The listener's engine goes here (tools/build_app.py).
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ASSISTANT_BUNDLE_ID)

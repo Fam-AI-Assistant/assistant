@@ -117,7 +117,8 @@ unlocked nearby.
 **Do it again** every week with a free account, and after the assistant itself
 is updated with either one: setup's list says when the app is from an older
 version. If you rename the assistant, the app has the new name from the next
-time on.
+time on. The same goes for a wake name: the app gets it the next time it's put on
+(`docs/hands-free.md`).
 
 ## When it doesn't work
 

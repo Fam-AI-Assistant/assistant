@@ -31,6 +31,10 @@ enum Frame: Equatable {
     case ask(Question)
     case settled(String)
     case muted(Bool)
+    /// They said to stop listening for the name, or to pause it.
+    case handsFree(String)
+    /// What was said waits at the Mac for the phone to be unlocked.
+    case unlock
     case done(Ending)
     /// From a newer Mac. It counts, and nothing is done with it.
     case unknown
@@ -83,6 +87,8 @@ struct FrameReader {
         }
         if let id = said["settled"] as? String { return .settled(id) }
         if let on = said["muted"] as? Bool { return .muted(on) }
+        if let how = said["hands_free"] as? String { return .handsFree(how) }
+        if said["unlock"] as? Bool == true { return .unlock }
         return .unknown
     }
 }
@@ -165,9 +171,14 @@ protocol Sounding: AnyObject {
     func stop()
     /// What's being heard at this moment, as the orb draws it.
     var wave: [Float]? { get }
+    /// Waiting for more to come, with nothing to be heard meanwhile.
+    var isDry: Bool { get }
 }
 
-extension Sounding { var wave: [Float]? { nil } }
+extension Sounding {
+    var wave: [Float]? { nil }
+    var isDry: Bool { false }
+}
 
 /// Plays a clip from its first bit on, while the rest is still arriving.
 ///
@@ -323,6 +334,8 @@ final class SoundStream: Sounding {
         let at = heard + min(given - heard, max(0, bytes(Date().timeIntervalSince(progress))))
         return SoundStream.wave(clip.pcm, at: at, long: bytes(1 / 15.0))
     }
+
+    var isDry: Bool { !over && !clip.ended && given <= heard && heard >= clip.pcm.count }
 
     nonisolated static func wave(_ pcm: Data, at: Int, long: Int) -> [Float]? {
         let n = OrbMotion.points, from = max(0, at - long) / 2, samples = min(at, pcm.count) / 2 - from

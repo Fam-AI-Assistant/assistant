@@ -69,8 +69,8 @@ have only met in Apple's simulators. Expect a rough edge the first time.
 
 ## Without opening the app
 
-Every one of these needs the phone unlocked. On a locked one, iOS asks for your
-face or passcode first.
+The first four need the phone unlocked. On a locked one, iOS asks for your face
+or passcode first.
 
 - **Siri.** Say "Ask" and the app's name, then your question. Siri reads the
   answer and listens for another; "that's all" ends it. If it takes longer than
@@ -89,6 +89,8 @@ face or passcode first.
 - **The same button** can go in Control Center and on the lock screen.
 - **The widget** for your home screen, or the small round one for the lock
   screen, opens the conversation. It shows nothing of yours.
+- **"Hey" and its name,** with nobody touching the phone, locked or not. It's off
+  until you switch it on, and a locked phone can do less: `docs/hands-free.md`.
 
 ## Alerts and messages
 

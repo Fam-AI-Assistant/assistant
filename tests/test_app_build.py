@@ -20,7 +20,7 @@ from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
 
-from assistant import backups, downloads, household as hh, json_state, private_logs, setup_record
+from assistant import backups, downloads, household as hh, json_state, private_logs, setup_record, wake_name
 from tools import build_app as app
 
 FREE, PAID = app.Team("AAAAAAAAAA", "Sam Example (Personal Team)", True), app.Team("BBBBBBBBBB", "Sam Example", False)
@@ -286,6 +286,53 @@ class ItsParts(AMac):
         with mock.patch.object(downloads, "fetch", side_effect=downloads.Failed("couldn't be downloaded")):
             self.refused("XcodeGen, which makes the app's project, couldn't be downloaded", self.real[0])
 
+    def the_engine(self):
+        """Microsoft's package, as far as it's used."""
+        inner, whole = io.BytesIO(), self.home / "engine.zip"
+        with zipfile.ZipFile(inner, "w") as z:
+            for kind in app.ENGINE_KINDS:
+                z.writestr(f"onnxruntime.xcframework/{kind}/onnxruntime.framework/onnxruntime", "a library")
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("LICENSE", "its license")
+            z.writestr("ThirdPartyNotices.txt", "its notices")
+            z.writestr(app.ENGINE_PART, inner.getvalue())
+        return whole
+
+    def test_a_listener_goes_in_with_what_runs_it(self):
+        zipped, model = self.the_engine(), self.home / "made.onnx"
+        model.write_bytes(b"a listener")
+        with mock.patch.object(app, "ENGINE_SHA256", downloads.sha256(zipped)), mock.patch.object(wake_name, "for_the_app", return_value=model), \
+                mock.patch.object(wake_name, "record", return_value={"name": "Juniper", "sha256": "0123456789abcdef"}), \
+                mock.patch.object(downloads, "fetch", side_effect=lambda url, sha, to, most: to.write_bytes(zipped.read_bytes())) as fetch:
+            self.build()
+            self.build()
+        fetch.assert_called_once()            # kept for the next time, and checked before each
+        self.assertTrue(fetch.call_args[0][0].startswith("https://api.nuget.org/"))
+        at = self.home / "own/app/ios"
+        its = at / "AssistantApp"
+        self.assertEqual((its / "WakeListener.onnx").read_bytes(), b"a listener")
+        self.assertEqual(json.loads((its / "WakeListener.json").read_text()), {"name": "Juniper", "id": "0123456789ab"})
+        self.assertEqual([(its / f"WakeEngine-{n}.txt").read_text() for n in ("LICENSE", "NOTICES")], ["its license", "its notices"])
+        for kind in app.ENGINE_KINDS:
+            self.assertIn("onnxruntime_c_api.h", (at / f"onnxruntime.xcframework/{kind}/onnxruntime.framework/Modules/module.modulemap").read_text())
+        spec = (at / "project.yml").read_text()
+        self.assertIn("      - framework: onnxruntime.xcframework\n        embed: false\n", spec)
+        self.assertNotIn(app.ENGINE_GOES, spec)
+        self.assertIn("about 125 MB", " ".join(self.said))
+
+    def test_with_none_the_app_has_neither(self):
+        with mock.patch.object(downloads, "fetch") as fetch:
+            self.build()
+        fetch.assert_not_called()
+        at = self.home / "own/app/ios"
+        self.assertEqual([p.name for p in at.rglob("*") if p.name.startswith(("WakeListener", "WakeEngine", "onnx"))], [])
+        self.assertNotIn("onnxruntime", (at / "project.yml").read_text())
+
+    def test_one_that_cant_be_brought_stops_it(self):
+        with mock.patch.object(wake_name, "for_the_app", return_value=self.home / "made.onnx"), \
+                mock.patch.object(downloads, "fetch", side_effect=downloads.Failed("couldn't be downloaded")):
+            self.refused("What listens for the assistant's name on the phone couldn't be downloaded")
+
     def test_the_icon_is_a_picture_with_nothing_see_through(self):
         data = self.real[1](64)
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
@@ -315,3 +362,6 @@ class TheProject(unittest.TestCase):
         """The Mac says an app is from another version by comparing these."""
         said = re.search(r'MARKETING_VERSION: "([^"]+)"', (app.REPO / "ios/project.yml").read_text())
         self.assertEqual(said[1], app._version())
+
+    def test_it_has_the_listeners_place_once(self):
+        self.assertEqual((app.REPO / "ios/project.yml").read_text().count(app.ENGINE_GOES), 1)

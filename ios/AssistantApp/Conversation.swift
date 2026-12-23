@@ -55,6 +55,14 @@ final class Conversation: ObservableObject {
 
     /// Told each time the Mac says what's new.
     var news: ((BridgeClient.Feed) -> Void)?
+    /// For hands-free (HandsFreeController): "off" or "paused", as they said; that
+    /// something waits for unlocking; and how each message ended. `words`: it was
+    /// taken for theirs, and is in the conversation.
+    var handsFree: ((String) -> Void)?
+    var needsUnlock: (() -> Void)?
+    /// Whether somebody is saying something hands-free now. An answer waits for them to finish.
+    var isHearing: () -> Bool = { false }
+    var ended: ((_ id: String, _ words: Bool, _ how: SafeSend.Over) -> Void)?
 
     let settings: SettingsStore
     let player: AudioPlayer
@@ -78,6 +86,9 @@ final class Conversation: ObservableObject {
     private var had: [String: Int] = [:]
     /// Stopped here while the Mac couldn't be told.
     private var toStop: Set<String> = []
+    /// What was heard hands-free, in memory only.
+    private var overheard: [String: Data] = [:]
+    private var newestBefore = ""
     private var offered: Set<String> = []
     private var micFor: Question?
     private var micRound = 0
@@ -153,7 +164,7 @@ final class Conversation: ObservableObject {
         fetch?.cancel()
         going.values.forEach { $0.cancel() }
         (feed, fetch, going, offered, finished, toldAbout) = (nil, nil, [:], [], [], [])
-        (had, toStop, tellAgain) = ([:], [], .distantPast)
+        (had, toStop, tellAgain, overheard) = ([:], [], .distantPast, [:])
         for id in outside.keys { outside[id] = .some(.no) }
         late = [:]
         dropMic()
@@ -355,15 +366,15 @@ final class Conversation: ObservableObject {
         let id = p.id, late = posted && now().timeIntervalSince(p.at) > AnswerHold.stillWanted
         if late { offered.insert(id) }
         let safe = SafeSend(
-            post: { [kept] each in
+            post: { [weak self, kept] each in
                 if p.tells { return try await client.finished(id, sound: p.sound, each: each) }
                 if p.photo == true {
                     guard let jpeg = kept.read(id, .photo) else { throw DoorError.trouble }
                     return try await client.photo(id, p.words ?? "", jpeg, sound: p.sound, each: each)
                 }
                 if let words = p.words { return try await client.say(id, words, sound: p.sound, each: each) }
-                guard let pcm = kept.read(id) else { throw DoorError.trouble }
-                try await client.talk(id, pcm, sound: p.sound, each: each)
+                guard let pcm = self?.overheard[id] ?? kept.read(id) else { throw DoorError.trouble }
+                try await client.talk(id, pcm, sound: p.sound, how: p.how, each: each)
             },
             rest: { from, each in try await client.rest(id, from: from, each: each) },
             isNewest: { [weak self] in self?.newest == id }, now: now, sleep: sleep)
@@ -399,6 +410,7 @@ final class Conversation: ObservableObject {
             p.words = words
             store.put(p)
             if p.photo != true { kept.drop(id) }        // the Mac keeps no photo, so sending it again takes this one
+            overheard[id] = nil
             change(id) { t in
                 if t.pieces.first?.mine == true { t.pieces[0] = .init(mine: true, words: words) } else {
                     t.pieces.insert(.init(mine: true, words: words), at: 0)
@@ -417,6 +429,8 @@ final class Conversation: ObservableObject {
         case .muted(let on):
             mutedAtMac = on
             hears(!on)
+        case .handsFree(let how): handsFree?(how)
+        case .unlock: needsUnlock?()
         case .done: if player.knows(id) { player.clip(id).end() }
         case .silent, .unknown, .still: break
         }
@@ -429,6 +443,7 @@ final class Conversation: ObservableObject {
         }
         guard let p = store[id] else { return }
         tellOutside(id, how)
+        defer { if !p.tells { ended?(id, p.words != nil, how) } }
         if asking?.message == id, how != .lostTouch { asking = nil }
         if player.knows(id), how != .lostTouch { player.clip(id).end(whole: false) }
         if p.tells {
@@ -445,6 +460,10 @@ final class Conversation: ObservableObject {
             }
             if case .refused(let e) = how { settings.saw(e) }
             return
+        }
+        if let heard = p.how, how != .lostTouch, p.words == nil || heard.source == .follow && how == .ended(.nothing),
+           heard.locked || heard.source == .follow || [.ended(.answered), .ended(.stopped), .ended(.nothing)].contains(how) {
+            return neverMind(p, heard, how)
         }
         switch how {
         case .ended(.answered), .ended(.stopped), .ended(.gone):
@@ -473,8 +492,24 @@ final class Conversation: ObservableObject {
         }
     }
 
+    /// Heard hands-free, and never taken for something the owner said to it: a
+    /// television, or anybody at a locked phone. Nothing of it stays here.
+    private func neverMind(_ p: Pending, _ heard: Overheard, _ how: SafeSend.Over) {
+        forget(p.id)
+        if newest == p.id { newest = newestBefore }
+        switch how {
+        case .ended(.answered), .ended(.stopped), .ended(.nothing), .ended(.busy), .ended(.gone): break
+        case .refused(let e): settings.saw(e)
+        default: if heard.source == .wake { note = "Something said hands-free didn't get to your Mac. Say it again." }
+        }
+    }
+
     private func wait(_ p: Pending, _ why: Pending.Why) {
         var p = store[p.id] ?? p
+        if p.how != nil {                     // theirs, on their unlocked phone: from here it's like anything else they said
+            if let pcm = overheard[p.id], kept.save(pcm, p.id) { overheard[p.id] = nil }      // with no room for it, it stays in memory
+            p.how = nil
+        }
         p.why = why
         store.put(p)
         change(p.id) { $0.state = .waits(why) }
@@ -483,6 +518,7 @@ final class Conversation: ObservableObject {
     private func forget(_ id: String) {
         store.drop(id)
         kept.drop(id)
+        overheard[id] = nil
         turns.removeAll { $0.id == id }
     }
 
@@ -584,6 +620,30 @@ final class Conversation: ObservableObject {
         Pending(id: Conversation.newId(), at: now(), seconds: clip.seconds, spoken: clip.spoken, sound: wantsSound, inEars: inEars())
     }
 
+    /// Words the Mac kept while the phone was locked, and that they now want done.
+    func say(_ words: String) {
+        note = nil
+        begin(Pending(id: Conversation.newId(), at: now(), words: words))
+    }
+
+    /// Something heard hands-free. The message it is, or belongs to; nil when it can't be sent now.
+    func say(_ clip: Clip, _ how: Overheard) -> String? {
+        guard mic == .shut else { return nil }
+        lastTalk = now()
+        if let asking {
+            guard !asking.sent else { return nil }
+            Task { await answer(asking.question, clip.pcm, how) }
+            return asking.message
+        }
+        var p = pending(clip)
+        p.how = how
+        overheard[p.id] = clip.pcm
+        let before = newest
+        begin(p)
+        newestBefore = before
+        return p.id
+    }
+
     /// Never mind.
     func dropMic() {
         micRound += 1
@@ -629,9 +689,10 @@ final class Conversation: ObservableObject {
         }
     }
 
-    private func answer(_ q: Question, _ pcm: Data) async {
-        await answer(q) { client in
-            let got = try await client.answer(q.id, pcm)
+    private func answer(_ q: Question, _ pcm: Data, _ how: Overheard? = nil) async {
+        await answer(q, locked: how?.locked == true) { client in
+            let got = try await client.answer(q.id, pcm, how: how)
+            if let stops = got.hands_free { handsFree?(stops) }
             return got.ok ? got.heard : nil
         }
     }
@@ -639,7 +700,7 @@ final class Conversation: ObservableObject {
     /// `ask` gives back the words, or nil when none could be made out. Sent
     /// again it does no harm: the Mac knows it had the first.
     @discardableResult
-    private func answer(_ q: Question, _ ask: (BridgeClient) async throws -> String?) async -> Bool {
+    private func answer(_ q: Question, locked: Bool = false, _ ask: (BridgeClient) async throws -> String?) async -> Bool {
         let message = asking?.question == q ? asking?.message : nil
         func here(_ what: (inout Asking) -> Void) { if asking?.question == q { what(&asking!) } }
         note = nil
@@ -660,6 +721,11 @@ final class Conversation: ObservableObject {
                     }
                 }
                 return true
+            } catch DoorError.went(wrong: 409) where locked {
+                // No conversation is open to a locked phone, so the Mac took no answer from it. The question may well be waiting yet.
+                here { $0.sent = false }
+                needsUnlock?()
+                return false
             } catch DoorError.went(wrong: 409) {
                 if asking?.question == q { asking = nil }
                 note = "That question isn't waiting any more, so nothing was done with your answer."
@@ -702,7 +768,9 @@ final class Conversation: ObservableObject {
         guard p.sound, wantsSound, p.id == newest, offered.insert(p.id).inserted else { return }
         let since = now()
         func settled() -> Bool {
-            switch AnswerHold.step(onScreen: onScreen, talking: mic != .shut, askedInEars: p.inEars, inEars: inEars(),
+            if isHearing() { return false }
+            // Whoever asked hands-free is in the room. The Mac sends no sound where a locked phone is to stay quiet.
+            switch AnswerHold.step(onScreen: onScreen || p.how != nil, talking: mic != .shut, askedInEars: p.inEars, inEars: inEars(),
                                    waited: now().timeIntervalSince(since)) {
             case .play: play(p.id)
             case .leave: left = (p.id, now(), p.inEars)
@@ -725,7 +793,8 @@ final class Conversation: ObservableObject {
     }
 
     /// Quiet, whatever was being heard.
-    private func hush() {
+    /// Nothing more of an answer is heard. Its words still come.
+    func hush() {
         fetch?.cancel()
         (fetch, getting) = (nil, nil)
         player.stop()

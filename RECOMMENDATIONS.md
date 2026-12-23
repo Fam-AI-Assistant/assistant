@@ -241,10 +241,9 @@ It hasn't been tried on a real Home Assistant yet, so try each lock and door
 once while you're standing beside it.
 
 **On a locked phone, "Hey" and its name gets plain questions only**
-(`handsfree.py`, `locked_brain.py`). The app can't listen for its name yet, so
-setup doesn't ask about this yet either. Once it can, hands-free is off until
-you pick it from the phone's menu, and then setup asks what a locked phone may
-do. We suggest:
+(`handsfree.py`, `locked_brain.py`). Hands-free is off until you pick
+it from the phone's menu, and then setup asks what a locked phone may do. It also
+takes a name made for it (`docs/hands-free.md`). We suggest:
 
 - You switch it on with the phone unlocked. From then on it can do everything on
   the phone's menu, locked or not, until it's been quiet for ten minutes. Each

@@ -51,7 +51,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from assistant import downloads, household, json_state, private_logs, setup_record, tray_icon  # noqa: E402
+from assistant import downloads, household, json_state, private_logs, setup_record, tray_icon, wake_name  # noqa: E402
 
 # Moving these is a release step: the new version, GitHub's own checksum for
 # its xcodegen.zip, then a real build.
@@ -59,6 +59,15 @@ XCODEGEN = "2.49.1"
 XCODEGEN_SHA256 = "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
 XCODEGEN_URL = f"https://github.com/yonaskolb/XcodeGen/releases/download/{XCODEGEN}/xcodegen.zip"
 XCODEGEN_MOST = 40_000_000
+# What runs the listener for the assistant's name on the phone: ONNX Runtime, from Microsoft's own package at NuGet, the
+# version LiveKit's own iPhone code uses. Only brought for a household that has a listener.
+ENGINE = "1.24.2"
+ENGINE_SHA256 = "782564d3d68e87269ea1812cc94710ad06fe014faf093f01a6f89d0bd58719d3"
+ENGINE_URL = f"https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/{ENGINE}/microsoft.ml.onnxruntime.{ENGINE}.nupkg"
+ENGINE_MOST = 200_000_000
+ENGINE_PART = "runtimes/ios/native/onnxruntime.xcframework.zip"
+ENGINE_KINDS = ("ios-arm64", "ios-arm64_x86_64-simulator")
+ENGINE_GOES = "      # The listener's engine goes here (tools/build_app.py).\n"
 XCODE_LEAST = 16                              # the first that knows Control Center's buttons
 
 XCODE = Path("/Applications/Xcode.app")
@@ -261,7 +270,54 @@ def _entitlements(path: Path, free: bool) -> None:
         path.write_bytes(plistlib.dumps({"aps-environment": "development"}))
 
 
-def lay_out(free: bool) -> Path:
+def engine() -> Path:
+    """What runs the listener, checked before each use, as Xcode wants it."""
+    folder = private_logs.owner_only(_folder())
+    kept = folder / f"onnxruntime-{ENGINE}.nupkg"
+    if not kept.exists() or downloads.sha256(kept) != ENGINE_SHA256:
+        try:
+            downloads.fetch(ENGINE_URL, ENGINE_SHA256, kept, ENGINE_MOST)
+        except downloads.Failed as e:
+            raise NotMade(f"What listens for the assistant's name on the phone {e}.") from None
+    out = folder / "engine"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir()
+    with zipfile.ZipFile(kept) as z:
+        (out / "it.zip").write_bytes(z.read(ENGINE_PART))
+        (out / "LICENSE").write_bytes(z.read("LICENSE"))
+        (out / "NOTICES").write_bytes(z.read("ThirdPartyNotices.txt"))
+    with zipfile.ZipFile(out / "it.zip") as z:
+        z.extractall(out)
+    (out / "it.zip").unlink()
+    at = out / "onnxruntime.xcframework"
+    for kind in ENGINE_KINDS:                  # it comes without what lets Swift use it
+        modules = at / kind / "onnxruntime.framework" / "Modules"
+        modules.mkdir()
+        (modules / "module.modulemap").write_text('framework module onnxruntime {\n  header "onnxruntime_c_api.h"\n  export *\n  link "c++"\n}\n')
+    return at
+
+
+def _listener(to: Path, say=print) -> None:
+    """The listener for the assistant's name, with what runs it. Without one, the app has neither."""
+    model = wake_name.for_the_app()
+    if model is None:
+        return
+    say("Putting in what listens for the assistant's name. The first time, what runs it is a download of about 125 MB.")
+    shutil.move(engine(), to / "onnxruntime.xcframework")
+    app = to / "AssistantApp"
+    shutil.copyfile(model, app / "WakeListener.onnx")
+    (app / "WakeListener.json").write_text(json.dumps({"name": wake_name.record()["name"], "id": wake_name.record()["sha256"][:12]}))
+    for part, name in (("LICENSE", "WakeEngine-LICENSE.txt"), ("NOTICES", "WakeEngine-NOTICES.txt")):
+        shutil.move(_folder() / "engine" / part, app / name)               # its license asks to go wherever it goes
+    spec = to / "project.yml"
+    text = spec.read_text(encoding="utf-8")
+    if text.count(ENGINE_GOES) != 1:
+        raise NotMade("The app's project has no place for what listens for the name. The program's files may be from different versions.")
+    spec.write_text(text.replace(ENGINE_GOES, "      - framework: onnxruntime.xcframework\n        embed: false\n      - sdk: CoreML.framework\n"),
+                    encoding="utf-8")
+
+
+def lay_out(free: bool, say=print) -> Path:
     """ios/, copied to where it's made, with what's this household's own put in."""
     to = _folder() / "ios"
     shutil.rmtree(to, ignore_errors=True)
@@ -273,6 +329,7 @@ def lay_out(free: bool) -> Path:
         {"filename": "icon.png", "idiom": "universal", "platform": "ios", "size": f"{ICON}x{ICON}"}],
         "info": {"author": "xcode", "version": 1}}))
     _entitlements(to / "AssistantApp/AssistantApp.entitlements", free)
+    _listener(to, say)
     return to
 
 
@@ -401,7 +458,7 @@ def make(whose: Team, to: Phone, say=print) -> Path:
     # Written down before Apple hears of it: a free account can only have ten.
     now = _keep(id=app_id, build=int(was.get("build") or 0) + 1)
     say("Getting the app's files ready...")
-    at = lay_out(whose.free)
+    at = lay_out(whose.free, say)
     log = _folder() / "xcodegen.log"
     if _run([xcodegen(), "--quiet", "--spec", at / "project.yml", "--project", at], log=log).returncode:
         raise NotMade(f"The app's project couldn't be made. What it said is in {log}")

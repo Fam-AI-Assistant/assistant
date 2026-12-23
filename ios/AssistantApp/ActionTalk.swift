@@ -244,6 +244,8 @@ enum TalkTone {
         }
     }
 
+    var seconds: Double { notes.reduce(0) { $0 + $1.seconds } }
+
     /// Each note comes up and goes down softly, or it would click.
     var samples: [Float] {
         notes.flatMap { hertz, seconds -> [Float] in

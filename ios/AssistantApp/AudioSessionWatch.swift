@@ -34,6 +34,12 @@ final class SoundSession {
 
     let events = PassthroughSubject<SoundEvent, Never>()
     private var turn = 0
+    /// Hands-free has the microphone open. Nothing else changes how the sound
+    /// is set up meanwhile, or lets it go: that would shut the microphone, and
+    /// iOS doesn't let a locked phone open it again.
+    private(set) var isHeld = false
+    /// Something has taken it and not let it go.
+    private var inUse = false
     private var watching: [NSObjectProtocol] = []
 
     private init() {
@@ -49,9 +55,40 @@ final class SoundSession {
         on(AVAudioSession.mediaServicesWereResetNotification) { _ in .reset }
     }
 
+    /// `headset`: the headphones' own microphone, which also makes what's heard in them plainer.
+    func hold(headset: Bool) throws {
+        turn += 1
+        let s = AVAudioSession.sharedInstance()
+        try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers, headset ? .allowBluetoothHFP : .allowBluetoothA2DP])
+        try s.setActive(true)
+        isHeld = true
+    }
+
+    func release() {
+        guard isHeld else { return }
+        isHeld = false
+        if !inUse { letGo() }                 // an answer may be playing, or the talk button's microphone be open
+    }
+
+    /// Whether what the microphone hears comes from AirPods in somebody's ears: iOS
+    /// sends them sound only while they're worn, unless its owner switched that off.
+    var inOwnEars: Bool {
+        let way = AVAudioSession.sharedInstance().currentRoute
+        return SoundSession.areEars(ins: way.inputs.map { ($0.portType, $0.portName) }, outs: way.outputs.map { ($0.portType, $0.portName) })
+    }
+
+    nonisolated static func areEars(ins: [(AVAudioSession.Port, String)], outs: [(AVAudioSession.Port, String)]) -> Bool {
+        [ins, outs].allSatisfy { way in !way.isEmpty && way.allSatisfy { $0.0 == .bluetoothHFP && $0.1.localizedCaseInsensitiveContains("airpods") } }
+    }
+
     func take(_ use: Use) throws {
         turn += 1
         let s = AVAudioSession.sharedInstance()
+        guard !isHeld else {
+            try s.setActive(true)
+            inUse = true
+            return
+        }
         switch use {
         case .play: try s.setCategory(.playback, mode: .spokenAudio)
         case .playUnder: try s.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -61,14 +98,16 @@ final class SoundSession {
         case .listenUnder: try s.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothA2DP, .duckOthers])
         }
         try s.setActive(true)
+        inUse = true
     }
 
     /// A moment later, so one answer right after another doesn't make the music jump.
     func letGo(after seconds: Double = 0.6) {
         turn += 1
+        inUse = false
         let mine = turn
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [self] in
-            guard mine == turn else { return }
+            guard mine == turn, !isHeld else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }

@@ -51,6 +51,9 @@ final class AudioPlayer: ObservableObject {
     /// Whether any of it is.
     func knows(_ id: String) -> Bool { clips.contains { $0.id == id } }
 
+    /// Whether something is really to be heard: an answer that waits for a yes or no has gone quiet.
+    var isSounding: Bool { state == .playing && stream?.isDry == false }
+
     /// What's being heard at this moment.
     var wave: [Float]? { state == .playing ? stream?.wave : nil }
 

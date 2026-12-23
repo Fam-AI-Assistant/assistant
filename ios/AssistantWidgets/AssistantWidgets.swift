@@ -14,6 +14,7 @@ struct AssistantWidgets: WidgetBundle {
         OpenWidget()
         TalkCardWidget()
         JobCardWidget()
+        HandsFreeCardWidget()
         if #available(iOS 18.0, *) { TalkControl() }
     }
 
@@ -94,6 +95,38 @@ struct TalkCardWidget: Widget {
             }
             .widgetURL(CardLink.conversation.url)
             .keylineTint(SmallOrb.color(mood))
+        }
+    }
+}
+
+struct HandsFreeCardWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: HandsFreeActivity.self) { context in
+            HandsFreeCard(assistant: context.attributes.assistant, phase: context.state.phase).widgetURL(CardLink.conversation.url)
+        } dynamicIsland: { context in
+            let phase = context.state.phase, words = phase.words(context.attributes.assistant)
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) { SmallOrb(mood: phase.mood, size: 36).padding(.leading, 4) }
+                DynamicIslandExpandedRegion(.bottom) {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(words.title).font(.headline)
+                            Text(words.text).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        HandsFreeButtons(phase: phase)
+                    }
+                    .padding(.horizontal, 4)
+                }
+            } compactLeading: {
+                SmallOrb(mood: phase.mood, size: 20)
+            } compactTrailing: {
+                Image(systemName: phase.isOpen ? "ear" : "ear.trianglebadge.exclamationmark").foregroundStyle(SmallOrb.color(phase.mood))
+            } minimal: {
+                SmallOrb(mood: phase.mood, size: 18)
+            }
+            .widgetURL(CardLink.conversation.url)
+            .keylineTint(SmallOrb.color(phase.mood))
         }
     }
 }

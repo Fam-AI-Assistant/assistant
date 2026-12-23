@@ -54,11 +54,20 @@ license. Electron's license and all of theirs are kept in the built orb, in
 
 ## What makes the iPhone app
 
-Only for an owner who puts the app on a phone (`tools/build_app.py`), and none
-of it is in the app: XcodeGen by Yonas Kolb (github.com/yonaskolb/XcodeGen),
+Only for an owner who puts the app on a phone (`tools/build_app.py`), and not in
+the app: XcodeGen by Yonas Kolb (github.com/yonaskolb/XcodeGen),
 under the MIT license, which comes with it. It's brought from its own releases
 at the version and checksum in `tools/build_app.py`. Xcode is Apple's, under
 Apple's own terms, and the owner gets it from Apple.
+
+## What listens for a wake name, in the app
+
+Only in the app of an owner who had a wake name made: ONNX Runtime 1.24.2 by
+Microsoft (github.com/microsoft/onnxruntime), under the MIT license. It runs the
+listener on the phone. `tools/build_app.py` brings it from Microsoft's own package
+at nuget.org, at the version and checksum in that file. Its license and the
+notices of everything inside it are put into the app with it
+(`WakeEngine-LICENSE.txt`, `WakeEngine-NOTICES.txt`).
 
 ## What makes a wake name
 

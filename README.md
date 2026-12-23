@@ -66,6 +66,10 @@ above as well.
   type from anywhere, show it a photo, and see documents, pictures, the panels,
   web pages and your messages. It's off until setup's phone step, and it hasn't
   been tried on a real iPhone yet (`docs/phone.md`, `docs/iphone-app.md`).
+- Talking to that app without touching the phone, by saying "Hey" and the
+  assistant's name. Off until you have a name made and pick it from the phone's
+  menu, and not tried with a real phone or a real voice yet
+  (`docs/hands-free.md`).
 
 **Not here yet:** phones for anyone else in the household. At the Mac everyone
 talks to the same assistant, and it can't tell who's talking. Your phone, if you
@@ -220,7 +224,7 @@ beside the orb.
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
 | Home Assistant | Only if you have it: an account there for the assistant, signing in with it on Home Assistant's own page, one light to try, where the house may be asked for, and who may do what there, one kind of thing at a time or all as we suggest. Then whether you're told when a smoke, gas or water sensor or the house's alarm goes off, a speaker in the house, and what your phone may say about where you are. It hasn't been tried on a real Home Assistant yet. `docs/home-assistant.md` says what each is and isn't |
-| Wake name | Waking the iPhone app by saying "Hey" and its name. The app can't listen for one in this version yet, so this asks nothing for now. `tools/wake_name/README.md` says how one is made |
+| Wake name | Waking the iPhone app by saying "Hey" and its name. It asks only once the app is on your phone. Making the name takes about an hour and a half and a free LiveKit account. `docs/hands-free.md` says how it's used and what a locked phone may do, `tools/wake_name/README.md` how a name is made |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
 In setup's window you can also **say** your answer for the name, how it talks,

@@ -171,7 +171,7 @@ class TalkCase: XCTestCase {
                                                                          assistant: "Juniper")))
         settings = SettingsStore(kept: .init(ready: { true }, read: { data.map(KeychainHelper.Found.item) ?? .nothing },
                                              write: { data = $0; return true }, delete: { data = nil; return true }),
-                                 client: { BridgeClient(host: $0.host, port: $0.port, key: key, session: session) }, now: { self.clock })
+                                 client: { BridgeClient(host: $0.host, port: $0.port, key: key, session: session, now: { self.clock }) }, now: { self.clock })
         open()
     }
 

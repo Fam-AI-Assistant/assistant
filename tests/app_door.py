@@ -12,7 +12,8 @@ window, from the assistant's folder:
 It prints two settings. With those in front of xcodebuild's own words, the
 app's DoorTests do the whole thing for real: scan, wait, get in, talk, show it a
 photo, have a document and pictures put up, have the assistant open a page and
-press something on it, hear of an alert and clear it, ask as Siri does, leave.
+press something on it, hear of an alert and clear it, ask as Siri does, talk
+hands-free with the phone locked and not, leave.
 Without them they're skipped. Each start is good for one run.
 
 Claude, the voice and the listening are stand-ins. The sound is all zeros, since
@@ -33,8 +34,8 @@ from tests.test_brain import Claude, done, words
 import numpy as np
 
 from assistant import (
-    alerts, brain, canvas, config, devices, json_state, main as program, messages, phone_browser, phone_door, phone_feed, phone_screens,
-    phone_turns, pictures, reminders, safe_web, screen_tools, tailnet, usage_meters)
+    alerts, brain, canvas, config, devices, household, json_state, locked_brain, main as program, messages, phone_browser, phone_door,
+    phone_feed, phone_screens, phone_turns, pictures, reminders, safe_web, screen_tools, tailnet, usage_meters)
 
 HOST = "home-mac.made-up.ts.net"
 QUESTION = "Can I turn on the porch lamp?"
@@ -45,7 +46,8 @@ IN_THE_BROWSER = {
     "example.com": {"action": "open", "address": "example.com"}, "where do I add": {"action": "point", "item": "Add it"},
     "yes": {"action": "press", "item": "Add it"}, "close it": {"action": "close"}}
 TELL_THE_OWNER = alerts.owner                 # PairCase puts its own in the way of it
-AN_ANSWER = 32000                             # a clip this long says yes, and any other asks about the weather
+# What a clip this many bytes long says. Any other asks about the weather.
+CLIPS = {32000: "yes", 36000: "Hey Juniper, send it to Alex", 40000: "Hey Juniper, stop listening"}
 
 
 class Juniper(Claude):
@@ -104,7 +106,8 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         config.CFG["cli_path"] = __file__     # any file there is: getting the phone ready read the settings afresh
         self.patch(Juniper, "line", lambda _: next(iter(self.phones.lines.values())))
         self.patch(phone_turns, "_make_sound", lambda text, stopped: iter([(24000, np.zeros(12000, np.int16))]))
-        self.patch(phone_turns, "_words_in", lambda clip: "yes" if len(clip) == AN_ANSWER else "what's the weather")
+        self.patch(phone_turns, "_words_in", lambda clip: CLIPS.get(len(clip), "what's the weather"))
+        self.patch(locked_brain, "answer", AMac.plain)
         self.patch(usage_meters, "read_now", lambda now=None: None)      # there's no Claude here to ask
         self.patch(safe_web, "problem", lambda url, strict=True: "" if safe_web.site(url) == "example.com" else "it isn't the made-up page")
         stop = asyncio.Event()
@@ -115,7 +118,14 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
             stop.set()
             await running
 
+    @staticmethod
+    async def plain(line, text):
+        return "" if "send" in text else "Blue."      # nothing: it takes an unlocked phone
+
     def something_happens(self, line):
+        house = json.loads(json.dumps(household.raw()))
+        house["lines"][line]["on"].append("hands_free")
+        household.save(house)
         with mock.patch.object(alerts, "notify", test_reminders.Shown()), mock.patch.object(alerts, "_send_email"):
             TELL_THE_OWNER("The porch door", "It was left open.", security=True)
             TELL_THE_OWNER("Another phone tried", "It was refused.", security=True, only_at_the_mac=True)

@@ -1,0 +1,26 @@
+{
+  "Myrtle": {
+    "yes": ["Hey Myrtle", "hey, myrtle.", "Hey Murtle what time is it", "Tay Myrtle", "child went Myrtle", "He immyrtle hey myr tle", "Hey Murdle"],
+    "no": ["", "Hey", "Hey Merle", "Hey Marvel", "Hey Martha", "Hey Muriel", "Hey Turtle", "Hey metal", "Hey mobile", "Hey Michael", "Hey said Martha", "Get and stack them up"]
+  },
+  "Juniper": {
+    "yes": ["Hey Juniper", "hey junipur"],
+    "no": ["Hey Jennifer", "Hey Juno", "Hey"]
+  },
+  "Mia": {
+    "yes": ["Hey Mia", "hey miya"],
+    "no": ["Hey me", "Hey my", "Hey Mary", "Hey mommy", "Hey Emma"]
+  },
+  "Max": {
+    "yes": ["Hey Max", "hey macks"],
+    "no": ["Hey Matt", "Hey Mike", "Hey Mark"]
+  },
+  "Phoebe": {
+    "yes": ["Hey Phoebe", "hey phebe"],
+    "no": ["Hey Fiona", "Hey Bobby"]
+  },
+  "Mary Poppins": {
+    "yes": ["Hey Mary Poppins", "hey marypoppins", "hey merry poppins"],
+    "no": ["Hey Mary", "Hey Poppins", "Mary had popcorn"]
+  }
+}

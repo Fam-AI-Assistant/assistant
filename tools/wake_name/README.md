@@ -1,9 +1,8 @@
 # Making a wake name
 
 What makes the small model that listens for "Hey" and your assistant's name, so
-the iPhone app can be talked to with no button. The app can't use one in this
-version yet, so for now setup asks nothing about it, and there's no reason to
-make one.
+the iPhone app can be talked to with no button. `docs/hands-free.md` says how that
+is used. The app gets the model the next time it's put on the phone.
 
 ## What it takes
 
@@ -67,6 +66,10 @@ kitchen and nobody's real voice saying the name, so your own rooms may differ.
   219 times in 224, and took a close name for the right one once in 448.
 - The rule was settled on this same sound, so expect a little worse. The numbers
   are in `assistant/wake_name.py` (`wakes`), to be changed in one place.
+
+On the phone the second check is Apple's older recognizer, which works back to iOS
+16, not the newer one these numbers were taken with. So the numbers in the table
+may be off there, either way.
 
 Not yet tried: this recipe from start to finish. "Hey Myrtle" was made by hand
 with the same tool, version and settings, before `train.py` was written. The

@@ -21,7 +21,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, phone_door,
-                       phone_home, phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, yes_words as yw)
+                       phone_home, phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, wake_name,
+                       yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -321,6 +322,12 @@ class TheApp(unittest.TestCase):
     def test_its_times_are_the_doors(self):
         self.assertLess(self.number("clockMost", "BridgeClient.swift"), phone_door.OLD_S)
         self.assertEqual(self.number("most", "SetupScanner.swift"), phone_pair.GOOD_S)
+
+    def test_it_wakes_by_the_macs_rule(self):
+        there = self.swift("AssistantApp/WakeWord.swift")
+        said = {name: float(n) for name, n in re.findall(r"\b(loose|sure|alone): Float = ([\d.]+)", there)}
+        self.assertEqual(said, {"loose": wake_name.LOOSE, "sure": wake_name.SURE, "alone": wake_name.ALONE})
+        self.assertEqual(self.names(r"static let heys: Set<String> = \[(.+)\]", "WakeWord.swift"), set(wake_name.HEYS))
 
     def names(self, what, file):
         return set(re.findall(r"\w+", re.search(what, self.swift(f"AssistantApp/{file}"), re.M)[1]))

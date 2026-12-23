@@ -192,7 +192,7 @@ final class FreeAlerts {
             guard told != holds, !again, mine == inbox.whose, settings.mayAsk, let client = settings.makeClient() else { return }
             do {
                 try await client.holding(holds, ends: ends)
-                if mine == inbox.whose { told = holds }
+                if mine == inbox.whose, !again { told = holds }       // woken meanwhile: it hears that too
                 return
             } catch let e as DoorError {
                 if e == .notPaired { return settings.saw(e) }

@@ -74,6 +74,23 @@ struct BridgeClient {
         let menu: [String: Bool]
         /// The Mac can push, by its owner's paid Apple account. Not said by one that can't.
         var push: Bool?
+        /// Only while hands-free is on this phone's menu.
+        var hands_free: HandsFreeSettings?
+    }
+
+    /// The owner's answers about hands-free, set at the Mac (assistant/wake_word.py).
+    struct HandsFreeSettings: Codable, Equatable {
+        /// How long a conversation stays open for a locked phone once it's quiet.
+        let minutes: Double
+        /// How long the name can be left out after an answer.
+        let follow_up_s: Double
+        /// Outside a conversation: "nothing", "questions" or "everything".
+        let locked: String
+        let aloud: Bool
+        /// Headphones in the ears count as unlocked.
+        let ears: Bool
+        /// Which listener the Mac has for the name now. Empty: none that fits.
+        let listener: String
     }
 
     func me(again: Bool = true) async throws -> Me {
@@ -121,9 +138,10 @@ struct BridgeClient {
         try await frames("POST", "/say", body: try JSONEncoder().encode(Said(id: id, text: text, sound: sound)), each: each)
     }
 
-    /// POST /talk, with what was said as a Clip's sound.
-    func talk(_ id: String, _ pcm: Data, sound: Bool, each: @escaping SafeSend.Each) async throws {
-        try await frames("POST", "/talk", query: [("id", id), ("sound", sound ? "1" : "0")], body: pcm, kind: BridgeClient.bytes, each: each)
+    /// POST /talk, with what was said as a Clip's sound. `how`: heard hands-free.
+    func talk(_ id: String, _ pcm: Data, sound: Bool, how: Overheard? = nil, each: @escaping SafeSend.Each) async throws {
+        try await frames("POST", "/talk", query: [("id", id), ("sound", sound ? "1" : "0")] + (how?.query(now()) ?? []), body: pcm,
+                         kind: BridgeClient.bytes, each: each)
     }
 
     /// POST /photo: a photo, and what they ask about it.
@@ -152,16 +170,48 @@ struct BridgeClient {
         let heard: String
         /// False: no words could be made out, and the question goes on waiting.
         let ok: Bool
+        /// "off" or "paused": they also said to stop listening.
+        var hands_free: String?
     }
 
     /// The same, said.
-    func answer(_ question: String, _ pcm: Data) async throws -> Heard {
-        try read(try await ask("POST", "/talk", query: [("answers", question)], body: pcm, kind: BridgeClient.bytes, timeout: 90))
+    func answer(_ question: String, _ pcm: Data, how: Overheard? = nil) async throws -> Heard {
+        try read(try await ask("POST", "/talk", query: [("answers", question)] + (how?.query(now()) ?? []), body: pcm, kind: BridgeClient.bytes, timeout: 90))
     }
 
     /// POST /stop: enough of that one.
     func stop(_ id: String) async throws {
         _ = try await ask("POST", "/stop", body: try JSONEncoder().encode(["id": id]))
+    }
+
+    // MARK: hands-free (assistant/handsfree.py)
+
+    struct Open: Decodable, Equatable {
+        let ok: Bool
+        /// Seconds until a locked phone needs unlocking.
+        let left_s: Double
+    }
+
+    /// POST /handsfree: it was switched on at this moment, with the phone unlocked.
+    func handsFree(on id: String, at: Date) async throws -> Open {
+        struct Said: Encodable { let id: String, ago: Double }
+        return try read(try await ask("POST", "/handsfree", body: try JSONEncoder().encode(Said(id: id, ago: max(0, now().timeIntervalSince(at))))))
+    }
+
+    func handsFreeOff() async throws {
+        _ = try await ask("POST", "/handsfree", body: try JSONEncoder().encode(["off": true]))
+    }
+
+    /// POST /held: what this phone couldn't do while it was locked, or "". `forget`: it's sent, or not wanted.
+    func held(forget: Bool = false) async throws -> String {
+        struct Got: Decodable { let words: String }
+        let got: Got = try read(try await ask("POST", "/held", body: try JSONEncoder().encode(["forget": forget])))
+        return got.words
+    }
+
+    /// POST /wake: how the listening has been going, in numbers.
+    func woke(_ events: [WakeTestLog.Event]) async throws {
+        _ = try await ask("POST", "/wake", body: try JSONEncoder().encode(["events": events]))
     }
 
     /// GET /thread: the page before this time, or the newest.

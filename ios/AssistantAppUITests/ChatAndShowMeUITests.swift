@@ -32,6 +32,25 @@ final class ChatAndShowMeUITests: ScreenCase {
         }
     }
 
+    func testHandsFreeAndWhatWaitedForUnlocking() throws {
+        let me: [String: Any] = ["assistant": "Juniper", "person": "Sam", "name": "Sam's test phone", "menu": ScreenCase.menu.merging(["hands_free": true]) { $1 },
+                                 "hands_free": ["minutes": 10, "follow_up_s": 60, "locked": "questions", "aloud": true, "ears": false, "listener": ""] as [String: Any]]
+        for text in [nil, "UICTContentSizeCategoryAccessibilityXL"] {
+            let app = try open(["GET /me": me, "POST /held": ["words": "send the tent list to Alex"], "POST /say": ["frames": [["said": "Sent.", "n": 1], ["done": "answered"]]]], text: text)
+            app.buttons["goHome"].tap()
+            assertInReach(app, ["heldWords", "dropHeld", "sendHeld", "handsFree", "talk"])
+            assertApart(app.any("dropHeld"), app.any("sendHeld"))
+            assertApart(app.any("handsFree"), app.any("talk"))
+            app.any("handsFree").tap()                                       // this build has no listener in it, and says so
+            XCTAssertTrue(app.any("handsFreeNote").waitForExistence(timeout: 5))
+            keep(app, "what waited")
+            app.any("sendHeld").tap()
+            XCTAssertTrue(app.staticTexts["Sent."].waitForExistence(timeout: 10) || app.any("Sent.").exists)
+            XCTAssertFalse(app.any("heldWords").exists)
+            app.terminate()
+        }
+    }
+
     func testAPhotoIsOnePressAway() throws {
         let app = try open()
         assertInReach(app, ["showMe", "message", "talk"])

@@ -209,7 +209,47 @@ final class DoorTests: XCTestCase {
         let siri = await SiriAsk(settings: settings, talk: talk, push: push).ask("how far is the moon")
         XCTAssertEqual(siri, .answer("You asked: how far is the moon."))
         XCTAssertEqual(said().suffix(2), ["how far is the moon", "You asked: how far is the moon."])
+        try await handsFree(settings, talk) { await until($0, $1, line: $2) }
         talk.wentAway()
+    }
+
+    /// What's said to the phone with nobody touching it, locked and not.
+    private func handsFree(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
+        await settings.look()                                               // it was picked from the menu meanwhile
+        XCTAssertEqual(settings.me?.hands_free?.follow_up_s, 60)
+        let there = try XCTUnwrap(settings.makeClient())
+        var stops: [String] = [], unlocks = 0, ends: [Bool] = []
+        talk.handsFree = { stops.append($0) }
+        talk.needsUnlock = { unlocks += 1 }
+        talk.ended = { _, words, how in ends.append(words && how == .ended(.answered)) }
+        func say(_ bytes: Int, _ source: Overheard.Source = .wake, locked: Bool, line: UInt = #line) async {
+            let before = ends.count
+            XCTAssertNotNil(talk.say(Clip(pcm: Data(count: bytes), spoken: 1), .init(source: source, locked: locked, at: Date())), line: line)
+            await until("it's over", { ends.count > before && !talk.isOn }, line)
+        }
+        let rows = talk.rows.count
+        await say(64_000, locked: true)                                     // no conversation: a plain answer, and nothing of it here
+        await say(64_000, .follow, locked: true)
+        XCTAssertEqual(ends, [false, false])
+        XCTAssertEqual(talk.rows.count, rows)
+        XCTAssertTrue(talk.turns.isEmpty)
+        await say(36_000, locked: true)
+        XCTAssertEqual(unlocks, 1)
+        let waits = try await there.held()
+        XCTAssertEqual(waits, "send it to Alex")
+        _ = try await there.held(forget: true)
+        let gone = try await there.held()
+        XCTAssertEqual(gone, "")
+
+        let id = Conversation.newId(), first = try await there.handsFree(on: id, at: Date()), again = try await there.handsFree(on: id, at: Date())
+        XCTAssertTrue(first.ok && first.left_s > 500 && again.left_s > 500, "\(first) \(again)")
+        await say(64_000, locked: true)
+        XCTAssertEqual(ends.last, true)
+        await until("it's in the conversation", { talk.rows.last?.entry.text == "You asked: what's the weather." }, #line)
+        await say(40_000, locked: true)
+        XCTAssertEqual(stops, ["off"])
+        try await there.woke([.init(at: Date().timeIntervalSince1970, what: .nearly, sure: 0.7, check: "other", locked: true)])
+        try await there.handsFreeOff()
     }
 
     /// A photo they show it, a document the assistant puts up, the app's own

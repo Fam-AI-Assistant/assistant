@@ -2,6 +2,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import Foundation
 
+/// How something was heard with nobody touching the phone (HandsFreeController).
+/// Settled when it was said, and the same however often it's sent; only how long
+/// ago that was goes up.
+struct Overheard: Codable, Equatable {
+    enum Source: String, Codable {
+        /// After "Hey" and the name.
+        case wake
+        /// Just after an answer, without it.
+        case follow
+    }
+
+    var source: Source
+    /// The phone wasn't unlocked, with this app on the screen, all the while they said it.
+    var locked: Bool
+    /// When they began.
+    var at: Date
+    var ears = false
+
+    func query(_ now: Date) -> [(String, String)] {
+        [("from", source.rawValue), ("locked", locked ? "1" : "0"), ("ago", String(Int(min(99_999, max(0, now.timeIntervalSince(at)))))), ("ears", ears ? "1" : "0")]
+    }
+}
+
 /// A message that isn't over: on its way, being answered, or stopped somewhere
 /// and waiting for its owner to say what to do with it.
 struct Pending: Codable, Equatable, Identifiable {
@@ -46,6 +69,9 @@ struct Pending: Codable, Equatable, Identifiable {
     var tells = false
     /// It has a photo with it (KeptSpeech).
     var photo: Bool?
+    /// Heard hands-free. One of these is only in memory: it may not have been
+    /// the owner, or meant for the assistant at all.
+    var how: Overheard?
     var why: Why?
 }
 
@@ -99,6 +125,6 @@ final class PendingStore {
 
     private func save() {
         guard !waiting else { return }
-        if let file, let data = try? JSONEncoder().encode(all) { _ = OwnFolder.write(data, to: file) }
+        if let file, let data = try? JSONEncoder().encode(all.filter { $0.how == nil }) { _ = OwnFolder.write(data, to: file) }
     }
 }

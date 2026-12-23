@@ -16,6 +16,7 @@ final class Parts {
     let push: PushManager
     let free: FreeAlerts
     let jobs: JobCards
+    let handsFree: HandsFreeController
     var siri: SiriAsk { SiriAsk(settings: settings, talk: conversation, push: push) }
 
     private init() {
@@ -35,6 +36,7 @@ final class Parts {
         push = PushManager(settings: settings, inbox: inbox, notices: notices)
         free = FreeAlerts(settings: settings, inbox: inbox, ringer: ringer)
         jobs = JobCards(settings: settings)
+        handsFree = HandsFreeController(settings: settings, talk: conversation, mic: OpenMic(), phone: .live(notices))
         conversation.news = { [inbox, jobs] feed in
             inbox.took(feed)
             Task { await jobs.took(feed.working) }
@@ -63,7 +65,8 @@ struct AssistantApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(settings: parts.settings, conversation: parts.conversation, surface: parts.surface, recorder: parts.recorder, push: parts.push, free: parts.free)
+            ContentView(settings: parts.settings, conversation: parts.conversation, surface: parts.surface, recorder: parts.recorder, push: parts.push, free: parts.free,
+                        handsFree: parts.handsFree)
         }
     }
 }

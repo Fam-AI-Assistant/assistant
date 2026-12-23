@@ -11,6 +11,7 @@ struct ContentView: View {
     let recorder: AudioRecorder
     let push: PushManager
     let free: FreeAlerts
+    let handsFree: HandsFreeController
     @State private var scanning = false
     @State private var showSettings = false
 
@@ -18,7 +19,7 @@ struct ContentView: View {
         NavigationStack {
             Group {
                 if settings.pairing != nil {
-                    ConversationView(settings: settings, conversation: conversation, surface: surface, recorder: recorder)
+                    ConversationView(settings: settings, conversation: conversation, surface: surface, handsFree: handsFree, recorder: recorder)
                 } else if settings.waiting {
                     Text(ContentView.locked).padding()
                 } else {
@@ -37,6 +38,9 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) { SettingsView(settings: settings, push: push).padPageSheet() }
         .task { await cameBack() }
         .onAppActive { active in if active { Task { await cameBack() } } }
+        // It locks, or something of iOS's comes over it: from here on it may be anybody talking.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in handsFree.wentAway() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in handsFree.isBack() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             conversation.wentAway()
             surface.wentAway()
@@ -77,6 +81,7 @@ struct ContentView: View {
         conversation.cameBack()
         await ActionTalk.shared.cameBack()
         await settings.look()
+        handsFree.cameBack()
     }
 
     private var unpaired: some View {
@@ -116,6 +121,7 @@ struct ConversationView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var conversation: Conversation
     @ObservedObject var surface: Surface
+    @ObservedObject var handsFree: HandsFreeController
     let recorder: AudioRecorder
     @FocusState private var typing: Bool
     @Environment(\.dynamicTypeSize) private var textSize
@@ -198,6 +204,13 @@ struct ConversationView: View {
                 if let note = conversation.note { line(note, "info.circle", .secondary).accessibilityIdentifier("note") }
                 if let note = surface.note { line(note, "info.circle", .secondary).accessibilityIdentifier("surfaceNote") }
                 if let asking = conversation.asking { QuestionCard(conversation: conversation, asking: asking).id(asking.question.id).layoutPriority(1) }
+                if handsFree.isOffered {
+                    if let words = handsFree.held { HeldCard(words: words, busy: conversation.asking != nil, send: handsFree.sendHeld, drop: handsFree.dropHeld) }
+                    if let note = handsFree.note { line(note, "info.circle", .secondary).accessibilityIdentifier("handsFreeNote") }
+                    if let words = handsFree.state.words(settings.assistant), !typing {
+                        line(words, handsFree.state.isOpen ? "ear" : "ear.trianglebadge.exclamationmark", .accentColor).accessibilityIdentifier("handsFreeState")
+                    }
+                }
                 // With large text, a question's words need the room more.
                 if conversation.mic == .shut, conversation.asking == nil || !textSize.isAccessibilitySize { field }
                 if !typing { talk }
@@ -302,6 +315,8 @@ struct ConversationView: View {
                 if conversation.mic != .shut {
                     Button { conversation.dropMic() } label: { Image(systemName: "xmark").frame(width: 56, height: 56) }
                         .accessibilityLabel("Never mind")
+                } else if handsFree.isOffered {
+                    HandsFreeSwitch(handsFree: handsFree)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -317,6 +332,61 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity)
         }
         .font(.title2)
+    }
+}
+
+extension HandsFreeController.State {
+    /// Under the conversation, so it's plain when the microphone is open.
+    func words(_ assistant: String) -> String? {
+        switch self {
+        case .off: return nil
+        case .waiting: return "Hands-free is on. Say \u{201C}Hey \(assistant)\u{201D}."
+        case .hearing: return "Listening"
+        case .answering: return "Hands-free is on."
+        case .following: return "Go on, no need for the name."
+        case .paused: return "Hands-free is paused. The microphone is off."
+        case .stopped: return "Hands-free stopped."
+        }
+    }
+}
+
+private struct HandsFreeSwitch: View {
+    @ObservedObject var handsFree: HandsFreeController
+
+    var body: some View {
+        let on = handsFree.state.isOn
+        Button {
+            if handsFree.state == .paused { Task { await handsFree.resume() } } else if on { handsFree.stop() } else { Task { await handsFree.start() } }
+        } label: {
+            Image(systemName: handsFree.state.isOpen ? "ear.fill" : "ear").frame(width: 56, height: 56)
+                .foregroundStyle(handsFree.state.isOpen ? Color.accentColor : Color.secondary)
+        }
+        .disabled(handsFree.starting)
+        .accessibilityLabel("Hands-free")
+        .accessibilityValue(handsFree.state == .paused ? "Paused" : on ? "On" : "Off")
+        .accessibilityIdentifier("handsFree")
+    }
+}
+
+/// Something said while the phone was locked, that the Mac wouldn't do for just
+/// anybody. Whoever unlocked it says whether it's to be done.
+private struct HeldCard: View {
+    let words: String
+    /// A question comes first.
+    let busy: Bool
+    let send, drop: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Said while this phone was locked").font(.subheadline).foregroundStyle(.secondary)
+            Text(words).font(.headline).lineLimit(6).accessibilityIdentifier("heldWords")
+            HStack(spacing: 12) {
+                Button(action: drop) { Text("Cancel").frame(maxWidth: .infinity) }.buttonStyle(.bordered).accessibilityIdentifier("dropHeld")
+                Button(action: send) { Text("Send").frame(maxWidth: .infinity) }.buttonStyle(.borderedProminent).disabled(busy).accessibilityIdentifier("sendHeld")
+            }
+        }
+        .padding()
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 }
 

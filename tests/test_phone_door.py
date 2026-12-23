@@ -130,7 +130,7 @@ class Walls(DoorCase):
         self.assertEqual(status, 200)
         got = json.loads(body)
         self.assertEqual((got["assistant"], got["person"], got["name"]), ("Juniper", "Sam Example", "Sam's test phone"))
-        self.assertEqual(set(got["menu"]) | {"hands_free"}, set(hh.PHONE_ITEMS))      # that one's in once the app can listen
+        self.assertEqual(set(got["menu"]), set(hh.PHONE_ITEMS))
         self.assertEqual((headers["Cache-Control"], headers["X-Content-Type-Options"]), ("no-store", "nosniff"))
         self.assertNotIn("Set-Cookie", headers)
         self.assertFalse([h for h in headers if h.startswith("Access-Control")])

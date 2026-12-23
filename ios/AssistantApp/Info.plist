@@ -32,7 +32,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<key>NSCameraUsageDescription</key>
 	<string>$(ASSISTANT_NAME) uses the camera to scan the code your Mac shows when you add this phone, and to take a photo you want to show it. A photo you send goes to your own Mac, which has Claude look at it.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>$(ASSISTANT_NAME) listens only once you start it, with the talk button or the Action Button, and until you press again or stop talking. What you say goes to your own Mac, and nowhere else.</string>
+	<string>$(ASSISTANT_NAME) listens only once you start it: with the talk button or the Action Button, until you press again or stop talking, or with hands-free, until you turn that off. What you say to it goes to your own Mac, and nowhere else.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Only for hands-free: once $(ASSISTANT_NAME) thinks it heard its name, this phone checks the last two seconds. That stays on this phone, and nothing of it is kept.</string>
 	<!-- The card while the Action Button listens, and for a background job. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>

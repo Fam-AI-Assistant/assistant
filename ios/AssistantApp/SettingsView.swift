@@ -40,6 +40,7 @@ struct SettingsView: View {
                 if settings.pairing != nil {
                     mac
                     if let me = settings.me { may(me) }
+                    if settings.me?.hands_free != nil { handsFree }
                     if push.allowed == false { alerts }
                     off
                 } else if settings.waiting {
@@ -84,6 +85,20 @@ struct SettingsView: View {
             Text("What you can ask for from here")
         } footer: {
             Text("Changed at the Mac only: setup, then \u{201C}what the phone may do\u{201D}.")
+        }
+    }
+
+    private var handsFree: some View {
+        Section {
+            LabeledContent("Listens for", value: WakeFile.own.map { "Hey \($0.name)" } ?? "Nothing yet")
+        } header: {
+            Text("Hands-free")
+        } footer: {
+            Text(WakeFile.own == nil
+                 ? "This app was made before there was anything to listen for the name. Make it at the Mac, in setup's wake name step, then put the app on this phone again."
+                 : "Turn it on with the ear beside the talk button. The microphone then stays open, also with the phone locked, until you turn it off "
+                 + "or two hours pass without a word to it. What's heard stays on this phone unless it follows the name or an answer. "
+                 + "It uses more battery. How long a conversation stays open, and what a locked phone may do, are set at the Mac.")
         }
     }
 

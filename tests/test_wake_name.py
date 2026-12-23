@@ -22,17 +22,10 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from assistant import backups, config, credentials, household as hh, install_steps, private_logs, setup_engine, setup_extras, setup_phone, setup_steps, wake_name as wn
 from tools.wake_name import train
 
-# What Apple's recognition really wrote down in the desk test, or what sounds the same. The phone's app is held to these too.
-IS_IT = {
-    "Myrtle": (["Hey Myrtle", "hey, myrtle.", "Hey Murtle what time is it", "Tay Myrtle", "child went Myrtle", "He immyrtle hey myr tle", "Hey Murdle"],
-               ["", "Hey", "Hey Merle", "Hey Marvel", "Hey Martha", "Hey Muriel", "Hey Turtle", "Hey metal", "Hey mobile", "Hey Michael",
-                "Hey said Martha", "Get and stack them up"]),
-    "Juniper": (["Hey Juniper", "hey junipur"], ["Hey Jennifer", "Hey Juno", "Hey"]),
-    "Mia": (["Hey Mia", "hey miya"], ["Hey me", "Hey my", "Hey Mary", "Hey mommy", "Hey Emma"]),
-    "Max": (["Hey Max", "hey macks"], ["Hey Matt", "Hey Mike", "Hey Mark"]),
-    "Phoebe": (["Hey Phoebe", "hey phebe"], ["Hey Fiona", "Hey Bobby"]),
-    "Mary Poppins": (["Hey Mary Poppins", "hey marypoppins", "hey merry poppins"], ["Hey Mary", "Hey Poppins", "Mary had popcorn"]),
-}
+# What Apple's recognition really wrote down in the desk test, or what sounds the same. The phone's app is held to these too
+# (WakeWordTests.swift).
+IS_IT = {name: (it["yes"], it["no"]) for name, it in json.loads(
+    (config.REPO / "ios/AssistantAppTests/wake-names.json").read_text(encoding="utf-8")).items()}
 
 
 class HearingIt(unittest.TestCase):
@@ -477,9 +470,8 @@ class InSetup(Folder):
         self.here = True
         self.assertFalse(self.stands())       # so setup asks then
 
-    def test_the_real_app_in_this_folder_decides(self):
-        """With stage 28's file in the app, this starts to be asked: then take this test out."""
-        self.assertFalse((config.REPO / wn.APP_PART).exists())
+    def test_the_app_in_this_folder_can(self):
+        self.assertTrue((config.REPO / wn.APP_PART).is_file())
 
     def test_nor_without_a_phone(self):
         self.answers["phone"] = setup_phone.NO
