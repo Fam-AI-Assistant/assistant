@@ -89,9 +89,15 @@ fsspec==2026.9.0 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
 h11==0.16.0 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+h2==4.4.1 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
+    --hash=sha256:0e25f1462b23c9cb82d9eb02e28bc706dac2a68cb457c6a0d74d63c8a2a5d0e6 \
+    --hash=sha256:4e866ffb1a869ae14dd9b5e6beb5c24a13da0495ad72b65925ded182521c1516
 hf-xet==1.8.2 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
     --hash=sha256:64917f32e5e92494afec745d5cdaddf0cd9a3dbb7939eeb1b223c5a5e108457e \
     --hash=sha256:bc5440eace7757dd6353bc93e55f8b22e3c3903f26373440fb70032758f0887f
+hpack==4.2.0 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
+    --hash=sha256:0895cfa3b5531fc65fe439c05eb65144f123bf7a394fcaa56aa423548d8e45c0 \
+    --hash=sha256:858ac0b02280fa582b5080d68db0899c62a80375e0e5413a74970c5e518b6986
 httpcore==1.0.9 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
     --hash=sha256:2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55 \
     --hash=sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8
@@ -107,6 +113,9 @@ httpx2==2.18.1 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
 huggingface-hub==2.8.0 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
     --hash=sha256:4c14389247457225fa4f2eddbf59d39ec7fa5dcaec3d5d3aa641df19f443fa3e \
     --hash=sha256:e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6
+hyperframe==6.1.0 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
+    --hash=sha256:b03380493a519fce58ea5af42e4a42317bf9bd425596f7a0835ffce80f1a42e5 \
+    --hash=sha256:f630908a00854a7adeabd6382b43923a4c4cd4b821fcb527e6ab9e15382a3b08
 idna==3.22 ; platform_machine == 'arm64' and sys_platform == 'darwin' \
     --hash=sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed \
     --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4

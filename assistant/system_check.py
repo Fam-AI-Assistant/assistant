@@ -277,8 +277,9 @@ def main(argv: list[str]) -> int:
         print("the Mac's screen: " + ("shown" if went["mac"] else "NOT SHOWN"))
         print("your phone's Messages: " + ("no phone yet" if went["phone"] is None else
                                            "saved, and the app shows it while it's open" if went["phone"] else "NOT SAVED"))
-        print("email: " + ("not on" if went["email"] is None else "sent" if went["email"] else
-                           "DIDN'T GO, and it's tried again until it does" if went["kept"] else "DIDN'T GO"))
+        print("a push to your phone: " + ("not set up" if went["push"] is None else "Apple took it" if went["push"] else "DIDN'T GO"))
+        print("email: " + ("not needed, since the push went" if went["push"] else "not on" if went["email"] is None else
+                           "sent" if went["email"] else "DIDN'T GO, and it's tried again until it does" if went["kept"] else "DIDN'T GO"))
         return 0
     item = argv[0] if argv else "everything"
     if len(argv) > 1 or item not in ITEMS:

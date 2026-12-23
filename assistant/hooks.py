@@ -90,16 +90,16 @@ _DRIVES = re.compile(r"\bSystem\s+Events\b|\bkeystroke\b|\bkey\s+code\b|\bCGEven
                      r"\b(?:cliclick|pyautogui|pynput)\b|com\.apple\.systemevents|"
                      r"\bosascript\b[\s\S]*(?:\bclick\s+(?:at|button|menu|checkbox|radio|pop|row|text|static|UI|window|the|item|"
                      r"first|last|every|\()|\bperform\s+action\b|\bUI\s+elements?\b|\.(?:click|keyCode|keystroke)\s*\()", re.I)
-_PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices)\b(?!\.py)|"
-                     r"\bimport\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet)\b(?!\.py)|"
+_PHONES = re.compile(r"\bassistant[./]+(?:phone_pair|phone_door|tailnet|devices|apns|live_activity)\b(?!\.py)|"
+                     r"\bimport\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet|apns|live_activity)\b(?!\.py)|"
                      r"\bassistant\b[^\n;&|]*\bimport\b[^\n;&|]*\bdevices\b|"
-                     r"\bpython[\d.]*\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet|assistant/devices)\.py|"
+                     r"\bpython[\d.]*\b[^\n;&|]*\b(?:phone_pair|phone_door|tailnet|apns|live_activity|assistant/devices)\.py|"
                      r"\btailscale[\"']?(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+(?:(?:serve|funnel)\b(?!\s+status\b)|"
                      r"(?:up|down|set|login|logout|switch|cert|lock|configure|drive|file|ssh|update|web|debug)\b)", re.I)
 # The same reached another way in a program: through a module that brings them in, or their setting.
-_PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_left)\b(?!\.py)|"
+_PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_left|apns|live_activity)\b(?!\.py)|"
                          r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
-                         r"\b(?:change|apply)\s*\([^)]*\bphone[\"']?\s*[=:]", re.I)
+                         r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push)[\"']?\s*[=:]", re.I)
 # Who's in the household and what each line may do: the owner's, from setup or typed.
 _HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b",
                     re.I)

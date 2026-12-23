@@ -10,8 +10,9 @@ the owner gets one message instead of a scatter of them:
   * every item in full, as the briefing's last part ("Overnight")
 
 Where it goes: the Messages of each of the owner's lines with the briefing
-switched on (told at that line's next turn), and by email while no phone can
-be pushed to and the settings' "email" is on, once email works. The Mac's
+switched on (told at that line's next turn). A phone that can be pushed to
+hears that it's there, and not what's in it (apns.py); otherwise it's emailed,
+if the settings' "email" is on and email works. The Mac's
 shared screen gets it only when the owner opened the briefing there, and then
 only about the Mac's own jobs, messages and reminders (the self-check's
 findings only if that's open there too); never what the owner's own lines did.
@@ -37,7 +38,7 @@ import sys
 import time
 from datetime import date, datetime
 
-from assistant import (alerts, canvas, config, dashboards, deferred, heartbeat, household, job_names, json_state,
+from assistant import (alerts, apns, canvas, config, dashboards, deferred, heartbeat, household, job_names, json_state,
                        messages, morning_briefing, private_logs, reminders, weather_here)
 from assistant.vlog import log
 
@@ -251,7 +252,10 @@ def send(now: float | None = None) -> dict:
             log(f"[morning] a briefing wasn't made ({type(e).__name__})")
     json_state.write(_state_path(), {"day": date.fromtimestamp(now).isoformat(), "at": now})  # first: never twice
     said = out["said"] + (" " + morning_briefing.summary(made[0], now) if made else "")
-    saved = [line for line in own if messages.record(line, TITLE, said, tag=TAG)]
+    ids = {line: messages.record(line, TITLE, said, tag=TAG) for line in own}
+    saved = [line for line, mid in ids.items() if mid]
+    phones = [line for line in alerts.owners_phone_lines() if line in ids]      # a lock screen isn't for what's in it
+    pushed = bool(phones) and all([bool(ids[line]) and apns.message(line, ids[line], TITLE, "It's in the app.") for line in phones])
     if mac is not None:
         said_mac = mac["said"] + (" " + morning_briefing.summary(made_mac, now) if made_mac else "")
         said = said if own else said_mac      # the owner's email: the Mac's night when it's their only briefing
@@ -260,14 +264,14 @@ def send(now: float | None = None) -> dict:
             made += [made_mac] if made_mac else []
     emailed = None
     try:
-        if settings().get("email") and alerts.email_needed() and alerts.email_ready():
+        if settings().get("email") and not pushed and alerts.email_ready():
             emailed = alerts.email_owner(f"{household.assistant_name()}: {TITLE}", said, good_for_s=EMAIL_GOOD_S)
     except Exception as e:
         emailed = False
         log(f"[morning] the recap's email didn't go ({type(e).__name__})")
     if not saved and not emailed:
         log("[morning] the recap reached nobody: no line of the owner's has the briefing, and email isn't set up")
-    return {"briefings": len(made), "lines": len(saved), "email": emailed}
+    return {"briefings": len(made), "lines": len(saved), "push": pushed, "email": emailed}
 
 
 class Runner:

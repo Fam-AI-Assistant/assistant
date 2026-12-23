@@ -27,6 +27,11 @@ The runner holds a job, without ever stopping one that's running:
   * while a job is paused because the plan's limit was reached. That job
     picks up again after the reset, told to carry on from where it stopped.
 
+A job that ends is told by whoever has the line open: the conversation, or the
+app. A phone whose app is closed is pushed its name and how it stands, never
+what it found (apns.py), and the card on its lock screen is kept true
+(live_activity.py).
+
 The person hears a hold once (notice_memory.py). A job they cancel stops
 within seconds and isn't trouble: they're only told about it if it had
 already started changing something. After a restart a job that was running
@@ -65,7 +70,7 @@ import threading
 import time
 from pathlib import Path
 
-from assistant import config, flight_recorder, household, hooks, job_names, json_state, lockdown, messages, \
+from assistant import apns, config, flight_recorder, household, hooks, job_names, json_state, lockdown, messages, \
     notice_memory, packets, private_logs, secret_shapes, usage_gate
 from assistant.vlog import log
 
@@ -587,8 +592,23 @@ def mac_closed(now: float | None = None) -> list[dict]:
 def _say(line: str | None, text: str) -> None:
     flight_recorder.record(line, "told", text, alert=True)
     if line is not None and line != household.MAC:   # where that person's own phone shows it
-        messages.record(line, "Background work", text, packet=packets.make(
+        saved = messages.record(line, "Background work", text, packet=packets.make(
             text, origin="job", sender="background jobs", source="the job runner"))
+        apns.message(line, saved, "Background work", text)
+
+
+_ENDED_HOW = {DONE: "It's finished.", BLOCKED: "It stopped short.", FAILED: "It didn't finish.",
+              CANCELLED: "It stopped, as you asked, after it had started changing things."}
+
+
+def push_ended(line: str | None, job_id: str, who: str) -> bool:
+    """Pushes that this job is over, if nobody has been told yet. An app that's
+    open shows it by itself, and keeps the push quiet."""
+    job = get(line, job_id, who)
+    if line in (None, household.MAC) or job is None or job.get("state") not in ENDED or job.get("delivered") \
+            or household.binding(line) != who or not household.may(line, "jobs"):
+        return False
+    return apns.tell(line, job_names.label(job), _ENDED_HOW[job["state"]] + " Open the app for more.", {"job": job["id"]})
 
 
 def _runner_lock():
@@ -634,21 +654,25 @@ class Runner:
 
     async def _notice(self, line, key: str, text: str) -> None:
         if text and await asyncio.to_thread(notice_memory.claim, line, key, text):
-            await self._call(self.tell, line, text)
+            if self.tell is _say:             # it may wait on Apple, so not where everything else runs
+                await self._call(asyncio.to_thread, _say, line, text)
+            else:
+                await self._call(self.tell, line, text)
 
     async def forever(self, stop: asyncio.Event | None = None) -> None:
         """Runs until `stop` is set. Waits while another runner has the list.
         Once it has the list it beats (heartbeat.py) for as long as it runs, a
         long job included: a job's own time limit (MOST_RUN_S) is what ends
         one that hangs."""
-        lock = beating = None
-        from assistant import heartbeat
+        lock = beating = cards = None
+        from assistant import heartbeat, live_activity
         try:
             while not (stop and stop.is_set()):
                 try:
                     lock = lock or await asyncio.to_thread(_runner_lock)
                     if lock and beating is None:  # only the runner that has the list counts as running it
                         beating = asyncio.ensure_future(heartbeat.keep_beating("jobs"))
+                        cards = asyncio.ensure_future(live_activity.keep())
                     if lock:
                         await self.step()
                 except Exception as e:
@@ -657,10 +681,11 @@ class Runner:
                 with contextlib.suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(self._wake.wait(), self.every_s)
         finally:
-            if beating:
-                beating.cancel()
-                with contextlib.suppress(BaseException):
-                    await beating
+            for beside in (beating, cards):
+                if beside:
+                    beside.cancel()
+                    with contextlib.suppress(BaseException):
+                        await beside
             if lock:
                 lock.close()
 
@@ -678,7 +703,8 @@ class Runner:
             who = await asyncio.to_thread(household.binding, line)
             mine = await asyncio.to_thread(jobs, line, who)
             if any(j.get("state") == RUNNING for j in mine):
-                await asyncio.to_thread(recover, now, [line], who)
+                for left in await asyncio.to_thread(recover, now, [line], who):
+                    await self._call(asyncio.to_thread, push_ended, line, left["id"], who)
                 mine = await asyncio.to_thread(jobs, line, who)
             for j in mine:
                 if j.get("state") == PAUSED:
@@ -783,6 +809,7 @@ class Runner:
                                f"{_clock(saved['paused_until'])}.")
         else:
             await self._call(self.done, saved)
+            await self._call(asyncio.to_thread, push_ended, line, jid, who)
         return saved["state"]
 
     @staticmethod

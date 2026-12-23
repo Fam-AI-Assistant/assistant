@@ -31,7 +31,7 @@ final class MadeUpMac: URLProtocol {
     }
 
     /// iOS isn't asked for anything: its question would be over the screen.
-    static let notices = Notices(mayAsk: { false }, ask: { false }, allowed: { true }, put: { _, _, _ in true }, take: { _ in })
+    static let notices = Notices(mayAsk: { false }, ask: { false }, allowed: { true }, put: { _, _, _ in true }, take: { _ in }, there: { [] })
     static let ringer = Ringer(allowed: { true }, waiting: { [:] }, ring: { _, _ in true }, cancel: { _ in }, take: { _ in })
 
     override class func canInit(with request: URLRequest) -> Bool { true }

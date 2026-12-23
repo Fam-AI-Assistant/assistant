@@ -149,6 +149,10 @@ DEFAULTS = {
     # it, chosen when the door first opens and kept, because the phone knows it.
     # address_to is the port here it was last pointed at. The door sets both.
     "phone": {"on": False, "port": 8797, "address_port": 0, "address_to": 0},
+    # Pushes to that phone, with a paid Apple account only (apns.py): which key
+    # of the owner's, and their team, both from Apple. The key itself is the
+    # saved secret "apple-push", never here. Setup's phone step fills these in.
+    "apple_push": {"key_id": "", "team_id": ""},
     # Background work waits when the plan runs low (usage_gate.py): past
     # hold_at percent of the five-hour window it waits for the window to start
     # again; past stop_at of either the window or the week, nothing in the

@@ -485,7 +485,7 @@ class Recap(MorningCase):
         self.no_fetching()
         with mock.patch.object(dashboards, "refresh_all"):
             out = morning_recap.send(NOW)
-        self.assertEqual(out, {"briefings": 1, "lines": 1, "email": None})
+        self.assertEqual(out, {"briefings": 1, "lines": 1, "push": False, "email": None})
         said = [m for m in messages.all_of(OWNER) if m["title"] == "Morning recap"]
         self.assertEqual(len(said), 1)
         body = said[0]["body"]

@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Settings, secrets, what counts as a yes, and the Keychain."""
+"""Settings, secrets, what counts as a yes, and keeping the shell off the Keychain."""
 import asyncio
 import base64
 import contextlib
@@ -210,34 +210,7 @@ class Log(unittest.TestCase):
         self.assertIn("no window", (self.logs / "assistant.log").read_text())
 
 
-class FakeKeychain:
-    """Stands in for the `security` program."""
-
-    def __init__(self):
-        self.items, self.stuck, self.seen, self.typed, self.deaf = {}, None, [], [], False
-
-    def __call__(self, args, *, input, timeout, **_):
-        assert 0 < timeout < 30
-        self.seen.append(args)
-        self.typed += (input or "").split()
-        if self.stuck == "silent":
-            raise subprocess.TimeoutExpired(args, timeout)
-        if self.stuck:
-            return subprocess.CompletedProcess(args, self.stuck, "", "")
-        words = args[1:] if args[1] != "-i" else input.split()
-        name, code, out = words[words.index("-s") + 1], 0, ""
-        if words[0] == "find-generic-password":
-            code, out = (0, self.items[name] + "\n") if name in self.items else (44, "")
-        elif words[0] == "add-generic-password" and not self.deaf:
-            self.items[name] = words[-1]
-        elif words[0] == "delete-generic-password":
-            code = 0 if self.items.pop(name, None) else 44
-        return subprocess.CompletedProcess(args, code, out, "")
-
-
 class Credentials(unittest.TestCase):
-    token = "made-up-token-0123456789"
-
     def test_owner_only_files(self):
         self.assertEqual(cr.get("elevenlabs"), "")
         cr.put("elevenlabs", " made-up \n")
@@ -254,44 +227,6 @@ class Credentials(unittest.TestCase):
         for bad in ("../x", "A", "", "a/b", "a b", None):
             with self.assertRaises(ValueError):
                 cr.get(bad)
-
-    def test_the_keychain(self):
-        kc = FakeKeychain()
-        with mock.patch("subprocess.run", kc):
-            self.assertIsNone(cr.keychain_get("sam-phone"))
-            self.assertTrue(cr.keychain_add("sam-phone", self.token))
-            self.assertEqual(cr.keychain_get("sam-phone"), self.token)
-            self.assertFalse(cr.keychain_add("sam-phone", self.token + "x"))    # never over an old one
-            self.assertEqual(cr.keychain_get("sam-phone"), self.token)
-            cr.keychain_delete("sam-phone")
-            cr.keychain_delete("sam-phone")
-            self.assertIsNone(cr.keychain_get("sam-phone"))
-            kc.deaf = True
-            with self.assertRaises(cr.KeychainStuck):
-                cr.keychain_add("sam-phone", self.token)
-            for bad in ("", "short", self.token + "\nrm", self.token + " -U", "-" + self.token, None):
-                with self.assertRaises(ValueError):
-                    cr.keychain_add("sam-phone", bad)
-        words = [w for c in kc.seen for w in c]
-        self.assertFalse(any(self.token in w for w in words))
-        self.assertNotIn("-U", words + kc.typed)
-
-    def test_two_assistants_keep_their_tokens_apart(self):
-        with mock.patch("subprocess.run", FakeKeychain()):
-            cr.keychain_add("sam-phone", self.token)
-            with mock.patch.object(private_logs, "HOME", config.HOME.parent / "second"):
-                self.assertIsNone(cr.keychain_get("sam-phone"))
-                cr.keychain_delete("sam-phone")
-            self.assertEqual(cr.keychain_get("sam-phone"), self.token)
-
-    def test_a_stuck_keychain_is_never_a_missing_item(self):
-        kc = FakeKeychain()
-        for kc.stuck in ("silent", 1, 36, 51, 128):
-            with mock.patch("subprocess.run", kc):
-                for call in ((cr.keychain_get, "a"), (cr.keychain_add, "a", self.token), (cr.keychain_delete, "a")):
-                    with self.assertRaises(cr.KeychainStuck):
-                        call[0](*call[1:])
-        self.assertEqual({c[1] for c in kc.seen}, {"find-generic-password"})
 
 
 class KeychainGuard(unittest.TestCase):

@@ -1,12 +1,14 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""How the owner's phone hears about alerts and reminders without Apple's push.
+"""How the owner's phone hears about alerts and reminders, with Apple's push or without.
 
 An app made with a free Apple account can't be pushed to, so it asks. While
 it's open it keeps one request waiting here, answered the moment there's
 something new. What's coming up it's handed ahead, to ring by itself. And an
 email carries every alert, and every reminder no phone has said it holds
-(alerts.py, reminders.py), so nothing depends on the app being open.
+(alerts.py, reminders.py), so nothing depends on the app being open. With a
+paid account it does all the same, and what comes up while it's closed is
+pushed (apns.py).
 
 What the app asks for, each through every wall of the door (phone_door.py):
 
@@ -31,6 +33,9 @@ What the app asks for, each through every wall of the door (phone_door.py):
                                  isn't rung again, or taken on if it's new
                     "finished"   jobs that ended and weren't told yet: {"id",
                                  "name", "state"}. POST /finished tells them
+                    "working"    only when this Mac can push: the job that's
+                                 running, {"id", "name", "since", "more": how
+                                 many beside it}, to put a card up for
   POST /holding   {"reminders": [keys], "ends"}: the ones it holds now, all of
                   them, and when the app itself runs out (0 if it doesn't),
                   both in whole seconds. Sent after each change, and each time
@@ -40,6 +45,12 @@ What the app asks for, each through every wall of the door (phone_door.py):
                   these. An alert is then cleared everywhere, but for one about
                   the phones: those come back in "at_the_mac". A reminder stops
                   coming back
+  POST /push      {"address", "test"}: where Apple takes a push for it, in hex,
+                  and whether through its test server. "" when iOS won't show
+                  any, so nothing is left to a push nobody would see. Only for
+                  a Mac that says it can push ("push" in GET /me)
+  POST /card      {"job", "address"}: the same for a job's card on the lock
+                  screen (live_activity.py)
 
 Whose line it is, is who had it when the phone was let in, all through a
 request that waits: if the line changes hands meanwhile, nothing of the next
@@ -55,8 +66,8 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alert_outbox, alerts, deferred, devices, household, job_names, messages, packets, phone_door, phone_turns,
-    private_logs, reminders)
+    alert_outbox, alerts, apns, deferred, devices, household, job_names, live_activity, messages, packets, phone_door,
+    phone_turns, private_logs, reminders)
 from assistant.vlog import log
 
 HOLD_S = 25                                   # Tailscale's serve carried one of 28 seconds (its proof, 2026-12-22)
@@ -99,6 +110,9 @@ def now_for(phone: devices.Phone) -> dict:
     if household.may(phone.line, "jobs"):
         out["finished"] = [{"id": j["id"], "name": job_names.label(j), "state": j["state"]}
                            for j in deferred.undelivered(phone.line, bound)]
+        going = live_activity.working(phone.line, bound) if apns.ready() else None
+        if going:
+            out["working"] = going
     return {"mark": hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:24], **out}
 
 
@@ -206,6 +220,44 @@ def _seen(asked):
     return {"ok": True, "at_the_mac": messages.seen_by_owner(asked.line, ids, _bound(asked.phone)) if ids else []}
 
 
+NO_PUSH = (404, {"error": "this Mac doesn't push"})
+NO_JOB = (404, {"error": "there's no job like that"})
+
+
+def _where(said: dict, or_none: bool = False) -> str:
+    got = said.get("address")
+    if not isinstance(got, str) or not (apns.ADDRESS.fullmatch(got) or or_none and not got):
+        raise ValueError
+    return got
+
+
+def _push(asked):
+    try:
+        said = phone_turns._said(asked.body)
+        where, test = _where(said, or_none=True), said.get("test", False)
+        if type(test) is not bool:
+            raise ValueError
+    except ValueError:
+        return phone_turns.NO_SENSE
+    if where and not apns.ready():
+        return NO_PUSH
+    apns.given(asked.phone, where, test)
+    return {"ok": True}
+
+
+def _card(asked):
+    try:
+        said = phone_turns._said(asked.body)
+        where, job = _where(said), said.get("job")
+        if not isinstance(job, str):
+            raise ValueError
+    except ValueError:
+        return phone_turns.NO_SENSE
+    if not apns.ready():
+        return NO_PUSH
+    return {"ok": True} if live_activity.given(asked.phone, job, where) else NO_JOB
+
+
 def routes() -> tuple[phone_door.Route, ...]:
     waiting = Waiting()
 
@@ -216,6 +268,8 @@ def routes() -> tuple[phone_door.Route, ...]:
         route("POST", "/holding", "the reminders it holds", _holding, often=True),
         route("POST", "/shown", "shown", _shown),
         route("POST", "/seen", "seen", _seen),
+        route("POST", "/push", "where to push", _push),
+        route("POST", "/card", "a job's card", _card, needs="jobs"),
     )
 
 

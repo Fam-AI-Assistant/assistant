@@ -61,7 +61,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from assistant import alerts, config, devices, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record, tailnet
+from assistant import (
+    alerts, apns, config, devices, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record, tailnet)
 from assistant.vlog import log
 
 HERE = "127.0.0.1"
@@ -118,7 +119,8 @@ class Route:
 def _me(asked: Asked) -> dict:
     """What the app shows about itself."""
     return {"assistant": household.assistant_name(), "person": household.speaker(asked.line), "name": asked.phone.name,
-            "menu": {item: household.may(asked.line, item) for item in household.PHONE_ITEMS}}
+            "menu": {item: household.may(asked.line, item) for item in household.PHONE_ITEMS},
+            **({"push": True} if apns.ready() else {})}      # so the app gives an address (phone_feed.py)
 
 
 def _leave(asked: Asked) -> dict:

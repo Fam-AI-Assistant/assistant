@@ -140,7 +140,7 @@ class TheStep(PhoneCase):
         self.go()
         read = {q.key: " ".join([*q.about, *(t for _, t in q.card), *(p.says for p in q.picks)]) for q in self.asked}
         for key, said in (("phone", "awake"), ("phone", "six people"), ("phone.always on", "awake"), ("phone.apple", "seven days"),
-                          ("phone.apple", "isn't built"), ("phone.tailscale", "one VPN at a time"),
+                          ("phone.apple", "only with the paid one"), ("phone.tailscale", "one VPN at a time"),
                           ("phone.tailscale", "two-step sign-in"), ("phone.tailscale", "other accounts"),
                           ("phone.name", "public records"), ("phone.name", "home-mac"), ("phone.menu", "never are")):
             self.assertIn(said, read[key])

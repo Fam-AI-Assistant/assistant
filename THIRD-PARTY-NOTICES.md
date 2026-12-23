@@ -113,12 +113,15 @@ python-xlib), so a Mac never installs them and they aren't listed.
 | filelock | 4.7.0 | MIT |
 | fsspec | 2026.9.0 | BSD-3-Clause |
 | h11 | 0.16.0 | MIT License |
+| h2 | 4.4.1 | MIT |
 | hf-xet | 1.8.2 | Apache-2.0 |
+| hpack | 4.2.0 | MIT |
 | httpcore | 1.0.9 | BSD-3-Clause |
 | httpcore2 | 2.18.1 | BSD-3-Clause |
 | httpx | 0.29.0 | BSD-3-Clause |
 | httpx2 | 2.18.1 | BSD-3-Clause |
 | huggingface-hub | 2.8.0 | Apache Software License |
+| hyperframe | 6.1.0 | MIT |
 | idna | 3.22 | BSD-3-Clause |
 | isodate | 0.7.2 | BSD License |
 | jinja2 | 3.1.6 | BSD License |

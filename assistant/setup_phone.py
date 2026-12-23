@@ -14,6 +14,9 @@ means before the owner agrees to it:
                 reach the owner away from the Mac
   the menu      what the phone may ask for, item by item (household.PHONE_ITEMS)
   the app       made here and put on the phone (tools/build_app.py)
+  Apple's push  with a paid account only, and never in the way of the rest: a
+                key the owner makes with Apple, so that alerts come up on the
+                phone while the app is closed (apns.py)
   the phone     the door opens, the phone scans a code, both screens show the
                 same four digits, and the owner says yes (phone_pair.py)
 
@@ -42,13 +45,15 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 from assistant import (
-    alerts, app_versions, config, devices, heartbeat, household, json_state, packets, phone_door, phone_pair, private_logs, setup_extras,
-    tailnet, tailscale_watch, what_they_have)
+    alerts, apns, app_versions, config, devices, heartbeat, household, json_state, packets, phone_door, phone_pair, private_logs,
+    setup_extras, tailnet, tailscale_watch, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 ADMIN = tailscale_watch.ADMIN
+DOWNLOADS = Path.home() / "Downloads"
 HEARD_S = 5                                   # for the phone to hear that it's in, before the code is gone
 ON, NO, NO_APP = "on", "no", "no app"         # setup's own answer
 NAME = "phone name"                           # and which name they agreed to, as a mark
@@ -136,12 +141,12 @@ def _apple(s: Session) -> Asking:
         "phone.apple", "Which Apple account will you use for the app?", ONE_OF, keep=had if had in ("free", "paid") else "free",
         about=("The app is made on this Mac and put on your own phone from here, not from the App Store. Apple lets you do that "
                "with your own Apple account, free, or with a paid developer account.",
-               "With either one, reminders ring on the phone by themselves. Anything unexpected can't come up there while the app is "
-               "closed: that needs the paid one, and isn't built yet. So an alert email is how that reaches you."),
+               "With either one, reminders ring on the phone by themselves. Anything unexpected comes up there while the app is closed "
+               "only with the paid one. With the free one, an alert email is how that reaches you."),
         picks=(Pick("free", says="Costs nothing. Apple has the app stop after seven days, so it's put on the phone again from this "
                                  "Mac every week. The assistant reminds you."),
                Pick("paid", says="Apple's developer program, about $99 a year. The app lasts much longer at a time: "
-                                 "you're told the date.")))
+                                 "you're told the date. Alerts and finished jobs come up on the phone while the app is closed.")))
 
 
 def _tailscale(s: Session) -> Asking:
@@ -328,6 +333,54 @@ def _app(s: Session, again: bool = False) -> Asking:
     return True
 
 
+def _paid() -> bool:
+    return bool(_made()) and not _made().get("free")
+
+
+def _push(s: Session, again: bool = False) -> Asking:
+    """The key Apple's push needs. Nothing waits for it: until there's one, alerts are emailed."""
+    if not _paid() or not again and apns.ready():
+        return True
+    about = ("With your paid account, alerts, finished jobs and reminders can come up on your phone while the app is closed. This Mac "
+             "hands them straight to Apple, which can read them, so they're kept short. It needs a key that you make with Apple, once. "
+             "Without one, alerts are emailed.",
+             f"In a browser, go to {apns.WHERE} and sign in. Press the plus, give the key a name, tick Apple Push Notifications service, "
+             "and under Configure choose Sandbox & Production, and Team Scoped. Then Continue, Register, and Download.",
+             "Apple lets you download it only once, and the assistant's backups leave it out. So keep a copy somewhere safe, like your "
+             "password manager. Leave the file in Downloads with the name it has.")
+    while True:
+        got = yield Question("phone.push", "Is the key in Downloads?", ONE_OF, about=about, keep="later", picks=(
+            Pick("look", "it's there", "It's saved on this Mac and tried with Apple.", also=("yes", "look", "check")),
+            *((Pick("off", "take the key off this Mac", "Alerts are emailed again.", also=("off",)),) if apns.chosen() else ()), LATER))
+        if got == "later":
+            return True
+        if got == "off":
+            apns.forget()
+            s.kept += 1
+            s.say(f"The key is gone from this Mac. To take it back at Apple too: {apns.WHERE}")
+            return True
+        file = apns.newest(DOWNLOADS)
+        if file is None:
+            about = ("There's no key in Downloads. Its name starts with AuthKey_ and ends with .p8. If macOS asked whether this may look "
+                     "in Downloads, it needs a yes.",)
+            continue
+        try:
+            why = apns.take_file(file)
+        except apns.NoKey as e:
+            about = (str(e),)
+            continue
+        s.kept += 1
+        if not why:
+            s.say("Apple knows the key. Once the app is open on your phone, a first push comes up on it. The file is still in Downloads: "
+                  "put it somewhere safe, or delete it.")
+            return True
+        about = (f"That one doesn't work yet: {why}.",)
+
+
+def _push_now() -> str:
+    return (apns.problem() or "on") if apns.chosen() else "off"
+
+
 def _day(at: float) -> str:
     return f"{datetime.fromtimestamp(at):%A, %B %-d}"
 
@@ -438,6 +491,7 @@ def _add(s: Session) -> Asking:
             or not (yield from _until("phone.running", _running)) or not (yield from _list_is_fine(s)) \
             or not (yield from _app(s)):
         return False
+    yield from _push(s)
     return (yield from _pair(s))
 
 
@@ -483,6 +537,8 @@ def phone(s: Session, part: str) -> Asking:
         return (yield from _take_off(s))
     if part == "app":
         return (yield from _app(s, again=True))
+    if part == "push":
+        return (yield from _push(s, again=True))
     if part == "add" and s.answers.get("phone") == ON:
         return (yield from _add(s))
     s.all_of_it()
@@ -527,5 +583,6 @@ def _how_many() -> str:
 
 PARTS = (Part("add", "add a phone", lambda: "on" if _on() else "off", lambda: app_here()),
          Part("app", "put the app on a phone", _app_now, lambda: app_here()),
+         Part("push", "alerts while the app is closed", _push_now, lambda: app_here() and _paid()),
          Part("menu", "what the phone may do", _menu_words, lambda: app_here()),
          Part("off", "take a phone off", _how_many, lambda: app_here()))

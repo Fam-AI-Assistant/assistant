@@ -31,9 +31,9 @@ have only met in Apple's simulators. Expect a rough edge the first time.
     from the Mac every week. You're reminded the day before.
   - *Paid:* Apple's developer program, about $99 a year. The app lasts much
     longer at a time.
-  - With either one, reminders ring on the phone by themselves. An alert can't
-    come up there while the app is closed: that needs the paid one, and isn't
-    built yet. The alert email is how it reaches you then.
+  - With either one, reminders ring on the phone by themselves. Only with the
+    paid one can an alert come up there while the app is closed. With a free
+    one, the alert email is how it reaches you then.
 
   `docs/iphone-app.md` has all of it: what a free account loses, how the app is
   put on, and what to do when it won't.
@@ -101,8 +101,9 @@ your phone can't take that news away.
 **Reminders** ring on the phone even with the app closed or no signal, once the
 phone has heard of them: open the app now and then, and say yes when it asks
 about notifications. One the phone doesn't hold is emailed to you. With the app
-open, anything else that's new comes up as a notification; with it closed, the
-alert email is what to count on.
+open, anything else that's new comes up as a notification. With it closed, that
+takes a paid Apple account and a key from Apple (`docs/iphone-app.md`); without
+them, the alert email is what to count on.
 
 ## Setting it up
 
@@ -119,7 +120,8 @@ in Terminal, in the assistant's folder, `./setup.sh open phone`.
    *Enable HTTPS*.
 6. The alert email, if it isn't on yet.
 7. The phone's menu: what you may ask for from it.
-8. The app, made here and put on the phone.
+8. The app, made here and put on the phone. With a paid Apple account, then the
+   key that lets alerts come up while it's closed. That can wait.
 9. The phone. The Mac shows a square code, and the app scans it. The app says
    which Mac the code is for: go on only if it's yours. Both screens then show
    the same four digits. Say yes at the Mac only if they match.

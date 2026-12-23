@@ -11,11 +11,12 @@ for a few minutes, so they don't both send it. If one is cut off just as the
 server took it, it does go twice, with the same message id, which most mail
 apps show once.
 
-"Told" means the mail server took it, or it was on the Mac's screen and
-somebody opened it. Saved in a list never counts. So with no alert email, an
-alert waits here too: it's shown again until it has been on the screen, and
-once more the next day if nobody opened it. Turn alert email off, and alerts
-that were waiting for it do the same.
+"Told" means the mail server took it, or Apple took a push of it (alerts.py
+then takes it off here), or it was on the Mac's screen and somebody opened it.
+Saved in a list never counts. So with no alert email, an alert waits here too:
+it's shown again until it has been on the screen, and once more the next day if
+nobody opened it. Turn alert email off, and alerts that were waiting for it do
+the same.
 
 One that's sent late says when it's from. A newer alert about the same thing
 (its tag) takes the place of one still waiting, and good news takes it off
@@ -37,7 +38,7 @@ import os
 import secrets
 import time
 
-from assistant import alerts, household, json_state, messages, packets, private_logs
+from assistant import alerts, apns, household, json_state, messages, packets, private_logs
 from assistant.vlog import log
 
 EMAIL, MAC = "email", "mac"
@@ -122,6 +123,12 @@ def on_the_mac_too(eid: str, title: str, text: str, *, shown: bool, entry: str |
         _change(eid, lambda e: e.update(mac={"title": title, "text": text, "shown": shown, "entry": entry}))
 
 
+def drop(eid: str) -> None:
+    """This one has been told another way, so its email needn't go."""
+    with contextlib.suppress(OSError):
+        _change(eid, lambda _: False)
+
+
 def withdraw(tag: str) -> None:
     """It's over, so what's still waiting about it needn't go."""
     try:
@@ -179,7 +186,9 @@ def _on_the_screen(title: str, text: str, tag: str = "") -> None:
 
 def _in_messages(lines: list[str], title: str, text: str, tag: str) -> None:
     for line in lines:
-        messages.record(line, title, text, tag=tag, packet=_packet(text))
+        saved = messages.record(line, title, text, tag=tag, packet=_packet(text))
+        if line != household.MAC:
+            apns.message(line, saved, title, text)
 
 
 def _packet(text: str) -> dict:

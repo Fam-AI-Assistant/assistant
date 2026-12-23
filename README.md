@@ -48,7 +48,8 @@ above as well.
 - The teams, news and stocks you pick, for the cards and the morning briefing.
 - Alerts by email, from your own mail account to yourself, each one tried again
   until it goes. Setup sends you a test first, and they're on once you say it
-  arrived.
+  arrived. With the phone app and a paid Apple account, they can come up on your
+  phone instead, through Apple.
 - A morning recap: a few sentences at the time you pick, on the Mac if you
   opened the briefing there, by email if that's on, or both.
 - A premium voice from ElevenLabs, on your own account with them. What it says
@@ -488,8 +489,9 @@ under your own account.
 The weather services are told only where the middle of your town is. The scores,
 news and stock prices come from public sites, which see which teams and
 stocks are asked for, and are told nothing about you. Alert emails go through your own mail
-service, and nothing here reads your mail for them. If you turned on the GitHub
-backup, its notes and settings are kept by GitHub too.
+service, and nothing here reads your mail for them. If alerts come up on your
+phone while the app is closed, their words go through Apple. If you turned on the
+GitHub backup, its notes and settings are kept by GitHub too.
 
 Everything it keeps about you is in `~/.assistant`, which only your Mac account can
 open: settings, who's in the household, saved keys, and each line's

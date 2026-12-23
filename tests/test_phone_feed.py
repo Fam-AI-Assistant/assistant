@@ -916,7 +916,8 @@ class Pieces(FeedCase):
         from assistant import main
         self.assertIn("phone_feed.routes()", inspect.getsource(main))
         self.assertEqual({(r.method, r.path) for r in phone_feed.routes()},
-                         {("GET", "/feed"), ("POST", "/holding"), ("POST", "/shown"), ("POST", "/seen")})
+                         {("GET", "/feed"), ("POST", "/holding"), ("POST", "/shown"), ("POST", "/seen"), ("POST", "/push"),
+                          ("POST", "/card")})
 
     def test_the_test_alert_says_which_way_worked(self):
         with mock.patch("builtins.print") as out:
@@ -928,6 +929,7 @@ class Pieces(FeedCase):
         said = [c.args[0] for c in out.call_args_list]
         self.assertEqual(said, ["the Mac's screen: shown",
                                 "your phone's Messages: saved, and the app shows it while it's open",
+                                "a push to your phone: not set up",
                                 "email: sent"])
 
     def test_a_phones_notes_are_the_owners_alone(self):

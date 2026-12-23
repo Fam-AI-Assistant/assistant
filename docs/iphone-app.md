@@ -33,7 +33,7 @@ the part that's still to be seen.
 | --- | --- | --- |
 | How long the app runs | Seven days, then you put it on again | Much longer. You're told the date |
 | Reminders | The phone rings them itself | The same |
-| Anything unexpected, with the app closed | An alert email | The same for now: that isn't built yet |
+| Anything unexpected, with the app closed | An alert email | It comes up on the phone, once this Mac has Apple's key (below). Until then, an alert email |
 | Apple's limits | Three such apps on a phone, three devices, ten app ids in seven days. This app uses two | None you'd notice |
 
 **What a free account loses:** Apple doesn't let its apps be pushed to. So while
@@ -51,6 +51,45 @@ the app is closed, the Mac can't make the phone ring. What it does instead:
 
 An app that has run out won't open, and nothing in it is lost. Put it on again
 and it's still paired.
+
+## Alerts with the app closed, with the paid account
+
+Apple passes them on, and wants a key that proves they're yours. You make it
+once, in a browser. Setup asks for it right after the app is on the phone, and
+it's in setup's list as **alerts while the app is closed**.
+
+1. Go to developer.apple.com/account/resources/authkeys and sign in. Press the
+   plus and give the key a name.
+2. Tick *Apple Push Notifications service*. Under *Configure*, choose *Sandbox &
+   Production*, and *Team Scoped*.
+3. *Continue*, *Register*, *Download*. Leave the file in Downloads with the name
+   it has, and tell setup it's there. Setup saves the key and tries it with
+   Apple.
+
+**Keep the file somewhere safe,** like your password manager. Apple lets you
+download it only once, and the assistant's backups leave it out.
+
+Then open the app once. A first push comes up on the phone, and from then on:
+
+- **Alerts, reminders the phone doesn't ring itself, the morning recap and
+  finished jobs** come up with the app closed. A tap opens the app at the one
+  it's about.
+- **A job that's running** has a card on the lock screen that keeps up with it
+  while the app is closed.
+- **Email is the backup.** What Apple doesn't take is emailed, as it was before.
+  An alert about your safety, like a phone being added, is always emailed too.
+  With notifications off for the app, everything is emailed.
+- **With two phones on your line,** both have to be able to get them, or alerts
+  are emailed as well. Take one you no longer use off the list.
+
+**What Apple sees:** the words of each one, so they're kept short. A personal
+reminder says only that there is one, a finished job only its name and how it
+ended, and the recap only that it's there. The app gets the rest from your Mac.
+
+    .venv/bin/python -m assistant.apns status     whether it works, and if not, why
+    .venv/bin/python -m assistant.apns off        takes the key off this Mac
+
+To take a key back for good, revoke it at Apple, on the same page.
 
 ## The one step
 
@@ -89,6 +128,7 @@ time on.
 | Yours are used up (ten app ids) | Wait: Apple gives each one back after seven days |
 | Three apps made with free accounts | Delete one of them from the phone |
 | macOS wouldn't let Xcode use your signing key | Try again and stay at the Mac for the password |
+| Apple doesn't know the push key | Make another on Apple's page, and open **alerts while the app is closed** in setup's list. Until then alerts are emailed |
 | Apple didn't give the app its papers | Xcode's *Settings*, *Accounts*: a warning beside yours says why |
 
 For anything else, all of what Xcode said is in the assistant's own folder,
@@ -101,6 +141,8 @@ in `app/xcode.log`.
 - Beside it, `app.json`: the app's id, made up once. It's in your backups,
   because an app with another id would be another app, and have to be paired
   again.
+- With a paid account: Apple's push key, in the assistant's own folder, readable
+  only by you. It stays at Apple until you revoke it there.
 - With Apple: that id, on your account. In your login keychain: the certificate
   Xcode made to sign it.
 - XcodeGen, which makes the app's project, comes from its own page at one

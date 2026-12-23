@@ -3,7 +3,7 @@
 """Getting something to the owner, phone or no phone.
 
 No phone is a normal way to run this, so nothing about reaching the owner may
-depend on one. Three ways, and an alert takes every one that's working:
+depend on one. Three ways:
 
   the Mac      Always there. The orb shows it, until somebody closes it
                (orb_controls.py). When the orb isn't up, or doesn't say it's
@@ -14,19 +14,25 @@ depend on one. Three ways, and an alert takes every one that's working:
                the owner hasn't seen, which closing it doesn't clear, so
                it's always there for the owner to find.
   their phone  The owner's own phone line: saved in its Messages, which the
-               app shows at once while it's open (phone_feed.py). It can't be
-               pushed to yet, so nothing leans on it.
+               app shows at once while it's open (phone_feed.py). With a paid
+               Apple account it's pushed there too, with the app closed
+               (apns.py). A push says what the Mac's shared screen may say.
   email        From the owner's own mail account to itself, through a sign-in
                setup makes (its password is the saved secret "alert-email",
                never in the settings). Needed whenever the phone can't be
-               pushed to, which today is always. It counts only once a test
+               pushed to, which with a free Apple account is always, and for
+               every security alert, pushed or not: whoever has the phone may
+               be what it's about. It counts only once a test
                email has been sent and the owner has said it arrived, and only
                for the address and server that test went to. Each one is written
                down before it's sent, and tried again until the mail server has
                taken it (alert_outbox.py).
 
-An alert counts as told once an email was taken, or once somebody opened it on
-the Mac. One that's only saved in a list doesn't. Whoever raised it asks
+An alert counts as told once an email was taken, once Apple took a push of it
+for every phone on the owner's line, or once somebody opened it on the Mac.
+One that's only saved in a list doesn't. The email is written down before the
+push is tried, and crossed off when Apple takes it, so one cut off in between
+is emailed after all. Whoever raised it asks
 in_hand(): whether it's told, or being kept at until it is.
 
 What goes through here: a reminder that didn't go out, a line or the assistant
@@ -53,7 +59,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 from assistant import (
-    alert_outbox, config, credentials, devices, flight_recorder, household, json_state, messages, orb_controls, private_logs)
+    alert_outbox, apns, config, credentials, devices, flight_recorder, household, json_state, messages, orb_controls, private_logs)
 from assistant.vlog import log
 
 OSASCRIPT = "/usr/bin/osascript"              # by full path: nothing earlier on the PATH stands in for it
@@ -148,10 +154,10 @@ def owners_phone_lines() -> list[str]:
 
 
 def can_push(line: str | None) -> bool:
-    """Whether this line's phone can be pushed to. Pushing isn't built yet, so
-    no line can. An app made with a free Apple account never can, however often
-    it asks (phone_feed.py), so nothing that matters is left to it."""
-    return False
+    """Whether this line's phones can be pushed to. An app made with a free
+    Apple account never can, however often it asks (phone_feed.py), so nothing
+    that matters is left to it."""
+    return apns.can_push(line)
 
 
 # ---- email ------------------------------------------------------------------------------------------
@@ -379,8 +385,9 @@ def confirm_email() -> str:
 
 
 def email_needed() -> bool:
-    """Email is required while the owner can't be pushed to on a phone."""
-    return not any(can_push(line) for line in owners_phone_lines())
+    """Email is required while the owner can't be pushed to on every phone of theirs."""
+    lines = owners_phone_lines()
+    return not lines or not all(can_push(line) for line in lines)
 
 
 # ---- one alert, every way -----------------------------------------------------------------------
@@ -388,18 +395,17 @@ def email_needed() -> bool:
 def owner(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
           on_screen: str | None = None, only_at_the_mac: bool = False) -> dict:
     """Tells the owner, every way that works. {"mac": it was on the screen,
-    "phone": saved to the owner's phone lines, "email": taken by the mail
-    server, or None where it wasn't tried, "kept": it's written down and kept
-    at until it's told}. `on_screen`, when given, is what the Mac's shared
-    screen and panel say instead of `text`, for an alert whose details are only
-    the owner's. `only_at_the_mac`: a phone can't clear it, since it's about
-    the phones. Never raises."""
+    "phone": saved to the owner's phone lines, "push": Apple took it for them,
+    "email": taken by the mail server, or None where it wasn't tried, "kept":
+    it's written down and kept at until it's told}. `on_screen`, when given, is
+    what the Mac's shared screen and panel, and a push, say instead of `text`,
+    for an alert whose details are only the owner's. `only_at_the_mac`: a phone
+    can't clear it, since it's about the phones. Never raises."""
     title, text = _one_line(title, TITLE_MAX) or "Notice", str(text or "").strip()[:TEXT_MAX]
-    went = {"mac": False, "phone": None, "email": None, "kept": False}
+    went = {"mac": False, "phone": None, "push": None, "email": None, "kept": False}
     try:
         named = f"{household.assistant_name()}: {title}"
-        needed = email_needed()
-        by_email = needed and email_chosen()
+        by_email = email_chosen()
         waiting = None
         if by_email:                          # before anything that can take a while, or be cut off
             waiting = alert_outbox.put(named, text, tag=tag, security=security)
@@ -415,17 +421,26 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
         went["mac"] = bool(mac["shown"])
         phones = owners_phone_lines()
         if phones:
-            went["phone"] = all([messages.record(line, title, text, packet=packet, tag=tag, security=security, **copies)
-                                 for line in phones])
-        if by_email:
+            saved = {line: messages.record(line, title, text, packet=packet, tag=tag, security=security, **copies)
+                     for line in phones}
+            went["phone"] = all(saved.values())
+            if apns.ready():
+                went["push"] = all([apns.message(line, mid, title, shared) for line, mid in saved.items()])
+        if went["push"] and not security:     # told, so the email needn't go
+            if waiting:
+                alert_outbox.drop(waiting)
+            else:
+                alert_outbox.withdraw(tag)    # an older one about the same thing is out of date
+            went["kept"] = False
+        elif by_email:
             went["email"] = alert_outbox.try_now(waiting) if waiting else bool(_send_email(named, text))
             if waiting and not went["email"]:
                 alert_outbox.on_the_mac_too(waiting, named, shared, shown=went["mac"], entry=mac["saved"])
-        elif needed:
+        else:
             went["kept"] = alert_outbox.follow(named, shared, shown=went["mac"], entry=mac["saved"], tag=tag,
                                                security=security)
         flight_recorder.record(None, "alert", title, alert=True)
-        if not (went["mac"] or went["email"]):
+        if not (went["mac"] or went["push"] or went["email"]):
             log(f"[alerts] NOT SEEN ANYWHERE YET: {title} (kept in the Mac's alert panel"
                 + (")" if mac["saved"] else ", and even that failed)"))
     except Exception as e:                    # an alert is never the thing that breaks
@@ -436,17 +451,17 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
 def in_hand(went: dict) -> bool:
     """Whether whoever raised an alert (owner's answer) can leave it: it's been
     told, or it's kept at until it is. Never because it was only saved."""
-    return bool(went.get("kept") or went.get("email") or went.get("mac"))
+    return bool(went.get("kept") or went.get("push") or went.get("email") or went.get("mac"))
 
 
 def problems() -> list[str]:
     """For the self-check: what's missing for the owner to be reached."""
     out = []
-    if email_needed():
-        why = email_problem()
-        if why:
-            out.append(f"{why}, and with no phone to push to they're how the owner hears about trouble")
-    return out + alert_outbox.problems()
+    why = email_problem()
+    if why:
+        out.append(f"{why}, and " + ("with no phone to push to they're how the owner hears about trouble" if email_needed() else
+                                     "an alert about the phones or a way in is always emailed too, in case it's the phone that's gone"))
+    return out + apns.problems() + alert_outbox.problems()
 
 
 def main(argv: list[str]) -> int:

@@ -228,7 +228,12 @@ Without it, one bad minute on your internet could lose the alert that mattered.
 `reminders.py`). An app made with a free Apple account can't be sent alerts
 while it's closed, and it stops opening after seven days. So email carries
 every alert, and any reminder of yours your phone hasn't said it's holding,
-and you're told the day before the app runs out. Opening an alert on your
+and you're told the day before the app runs out. With a paid one, Apple can
+carry them (`apns.py`), and email is still the backup: an alert is written down
+as an email first, and that's called off only once Apple has taken the push for
+every phone of yours. One about your safety is always emailed too, since a
+phone somebody took would be the only thing told. Apple can read a push, so a
+personal reminder's words and what a job found are never in one. Opening an alert on your
 phone clears it, but one about your phones is cleared only at the Mac, so
 whoever has a lost phone can't hide that it got in.
 

@@ -35,8 +35,9 @@ A file that can't be read lets nobody in, and isn't written over: see
 start_over().
 
 What a phone's app says about itself is kept beside that list, one small file
-each: the reminders it holds and will ring by itself, and when the app runs
-out. Nothing there lets anybody in either.
+each: the reminders it holds and will ring by itself, when the app runs out,
+where Apple takes a push for it, and which job cards it has up. Nothing there
+lets anybody in either.
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ import binascii
 import contextlib
 import fcntl
 import hashlib
+import json
 import os
 import re
 import time
@@ -269,16 +271,28 @@ def _notes_path(device: str) -> Path:
 
 def notes(device: str) -> dict:
     """{"holds": [reminder keys], "held_at", "ends": when the app runs out, or
-    0, "told": the "ends" the owner was warned of, "shown": [message ids]}."""
+    0, "told": the "ends" the owner was warned of, "shown": [message ids],
+    "push": where Apple takes a push for it (apns.py), "cards": the job cards
+    it has up (live_activity.py)}."""
     got = json_state.read(_notes_path(device), {})
     return got if isinstance(got, dict) else {}
 
 
-def note(device: str, **now) -> None:
-    """Changes these. Not for one that was taken off meanwhile."""
+def alter(device: str, change) -> None:
+    """change(what's noted), which alters it in place, with nobody else at it.
+    Not for one that was taken off meanwhile."""
     with held():
         if device in _read():
-            json_state.write(_notes_path(device), {**notes(device), **now})
+            was = notes(device)
+            now = json.loads(json.dumps(was))
+            change(now)
+            if now != was:                    # a phone's waiting request looks at when it was saved
+                json_state.write(_notes_path(device), now)
+
+
+def note(device: str, **now) -> None:
+    """Changes these."""
+    alter(device, lambda notes: notes.update(now))
 
 
 def number(value) -> float:

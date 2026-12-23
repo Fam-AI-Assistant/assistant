@@ -17,7 +17,8 @@ final class MadeUpNotices {
                 ask: { await MainActor.run { self.asked += 1; self.undecided = false; return self.allowed } },
                 allowed: { await MainActor.run { self.allowed && !self.undecided } },
                 put: { about, title, text in await MainActor.run { self.up.append((about, title, text)); return true } },
-                take: { gone in self.up.removeAll { gone?.contains($0.about) ?? true } })
+                take: { gone in self.up.removeAll { gone?.contains($0.about) ?? true } },
+                there: { await MainActor.run { self.up.map(\.about) } })
     }
 }
 
@@ -81,6 +82,48 @@ final class TappedPushTests: SurfaceCase {
         XCTAssertEqual(phone.up.last?.text, "Tent 9")
         await until("all of them told") { told("POST /shown").last?.count == 7 }
         XCTAssertEqual(TalkingMac.all("POST /seen").count, 0)                               // only a tap says that
+    }
+
+    func testWhatTheMacPushedIsntPutUpAgain() async throws {
+        phone.up = [(.message("000000000001"), "The kettle", "It has boiled.")]              // it came while the app was closed
+        inbox.took(try feed([note(2, "Stoves"), note(1)]))
+        await until("only the other goes up") { phone.up.map(\.title) == ["The kettle", "Stoves"] }
+        await until("both are told") { told("POST /shown") == [["000000000001", "000000000002"]] }
+        inbox.took(try feed([note(2, "Stoves", read: true), note(1, read: true)]))
+        XCTAssertTrue(phone.up.isEmpty)
+    }
+
+    func testAPushWithTheAppOpenIsntSaidTwice() async throws {
+        let loud: UNNotificationPresentationOptions = [.banner, .list, .sound]
+        XCTAssertEqual(push.shows(.message("000000000001"), pushed: true), loud)            // it got here before the feed
+        inbox.took(try feed([note(1)]))
+        await until("it's up") { phone.up.count == 1 }
+        XCTAssertEqual(push.shows(.message("000000000001"), pushed: true), [])
+        XCTAssertEqual(push.shows(.message("000000000001"), pushed: false), loud)           // the app's own
+        XCTAssertEqual(push.shows(.job("j1"), pushed: true), [])
+        XCTAssertEqual(push.shows(nil, pushed: true), loud)
+        push.hush = { true }
+        XCTAssertEqual(push.shows(.message("000000000002"), pushed: true), [.banner, .list])
+        push.isUp = { true }
+        XCTAssertEqual(push.shows(.message("000000000002"), pushed: true), [])
+    }
+
+    func testNotificationsOffTheMacIsGivenNoAddress() async throws {
+        func given() -> [String] { TalkingMac.all("POST /push").compactMap { $0.said["address"] as? String } }
+        me(push: true)
+        await settings.look()
+        phone.allowed = false
+        await push.cameBack()
+        await until("it's told there's none") { given() == [""] }
+        XCTAssertEqual(registered, 0)
+        phone.allowed = true
+        await push.cameBack()
+        XCTAssertEqual(registered, 1)
+        push.got(Data([0xAB, 0x01]))
+        await until("and then the address") { given() == ["", "ab01"] }
+        phone.allowed = false
+        await push.cameBack()
+        await until("and none again") { given() == ["", "ab01", ""] }
     }
 
     func testNotAllowedNothingIsSaidToHaveBeenShown() async throws {
@@ -200,6 +243,9 @@ final class TappedPushTests: SurfaceCase {
         push.got(Data([0xAB, 0x01]))
         await until("the Mac has it") { TalkingMac.all("POST /push").count == 1 }
         XCTAssertEqual(TalkingMac.all("POST /push")[0].said["address"] as? String, "ab01")
+        await push.cameBack()
+        push.got(Data([0xAB, 0x01]))
+        await until("it's said again each time the app is opened") { TalkingMac.all("POST /push").count == 2 }
         XCTAssertFalse(PushManager.isTest(nil))
         XCTAssertTrue(PushManager.isTest(Data("..<key>aps-environment</key>\n\t<string>development</string>..".utf8)))
         XCTAssertFalse(PushManager.isTest(Data("<key>aps-environment</key><string>production</string><key>get-task-allow</key>".utf8)))
