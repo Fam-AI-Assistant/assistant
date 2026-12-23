@@ -190,7 +190,8 @@ class Hooks(Case):
             self.shell(hooks.PHONES, f"cat {home}/phone/devices.json", f"cat {home}/ph*/*", f"rm {home}/phone/used.log",
                        f"cd {home} && cat phone/pairing.json", f"cd {home}; ls phone", "ls $ASSISTANT_HOME/phone",
                        f"python3 -c \"open('{home}/phone/devices.json').read()\"", typed=typed)
-            self.shell(hooks.PHONES, "python -m assistant.phone_pair", ".venv/bin/python -m assistant.phone_pair off 1",
+            self.shell(hooks.PHONES, "python -m assistant.phone_pair", "python -m assistant.phone_pair answers",
+                       ".venv/bin/python -m assistant.phone_pair off 1",
                        ".venv/bin/python assistant/phone_pair.py", "python3 -c 'from assistant import phone_door; phone_door.switch(True)'",
                        "python3 -c 'from assistant import config, devices; devices.start_over()'",
                        ".venv/bin/python -m assistant.apns off", ".venv/bin/python assistant/apns.py key x.p8",

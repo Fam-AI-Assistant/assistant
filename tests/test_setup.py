@@ -118,7 +118,7 @@ class Typed(unittest.TestCase):
         "personality": ["own", "Calm and brief, like a librarian who likes jokes."], "voice": [""],
         "premium voice": [""],
         "household": ["household", "Sam Example", "", "yes", "Robin Example", "Robin", "child", "no"],
-        "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", ""],
+        "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", "", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
         "looks": ["", ""], "backups": ["", ""], "start": ["yes"],
@@ -181,7 +181,7 @@ class Setup(Typed):
         self.assertIn("Every step is done.", setup.describe()[0])
 
     def test_one_person(self):
-        typed = self.alone(["no", "read", "closed", *[""] * 7], household=["one", "Sam Example", "Sammy"], keys=["yes"],
+        typed = self.alone(["no", "read", "closed", *[""] * 8], household=["one", "Sam Example", "Sammy"], keys=["yes"],
                            start=["no"])
         code, said = self.run_it(typed, keys=["", "", ""])
         self.assertEqual(code, 0, said)
@@ -210,7 +210,7 @@ class Setup(Typed):
         boot = (self.notes / "CLAUDE.md").read_text()
         before = hh.raw()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
-        code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
+        code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", "", ""],
                                       [""] * len(choices.CHOICES), [""] * 9, ["no", "", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
@@ -220,7 +220,7 @@ class Setup(Typed):
 
     def test_again_with_return_all_the_way_keeps_what_was_opened(self):
         """Adding a key means every step again, and Return must change nothing on the way."""
-        opened = self.alone(["no", "sending", "read", "writing", "on", *[""] * 5],
+        opened = self.alone(["no", "sending", "read", "writing", "on", *[""] * 6],
                             choices=["off", *[""] * (len(choices.CHOICES) - 1)], voice=["heart"],
                             quiet_hours=["other times", "10 pm", "6:30 am"])
         code, said = self.run_it(opened, keys=["", "", ""])
@@ -323,7 +323,7 @@ class Setup(Typed):
         program.remove_agents.assert_called_once()                         # nothing there to take out
 
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
-        typed = self.alone(["no", "read", "read", *[""] * 7], start=["no"])
+        typed = self.alone(["no", "read", "read", *[""] * 8], start=["no"])
         self.run_it(typed, keys=["", "", ""])
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         undo("household")
@@ -405,11 +405,14 @@ class Setup(Typed):
                     "python3 -c 'from assistant.setup_steps import STEPS'", "python assistant/setup_steps.py",
                     "python -m assistant.setup_window", "python -m assistant.setup_phone", "python -m assistant.setup_home",
                     "python -c 'from assistant import setup_phone'", "python -c 'import assistant.setup_window'",
-                    "python3 assistant/setup_window.py"):
+                    "python3 assistant/setup_window.py", "python3 assistant/setup_people.py",
+                    "python -c 'from assistant import setup_people; setup_people.at_the_keyboard(\"alex\")'",
+                    "python -c 'from assistant import system_check; system_check.setup_people.save(\"alex\", d, d, \"adult\")'",
+                    "python - <<'E'\nimport assistant.phone_home as p\np.x.setup_people.save(1)\nE"):
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.SETUP, cmd)
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes, job=True), hooks.SETUP, cmd)
             self.assertNotEqual(hooks.check("Bash", {"command": cmd}, notes, typed=True), hooks.SETUP, cmd)
-        for fine in ("cat assistant/setup.py", "grep -n def assistant/setup_steps.py", "python -m assistant.setup_record"):
+        for fine in ("cat assistant/setup.py", "grep -n def assistant/setup_steps.py", "grep -rn setup_people assistant", "python -m assistant.setup_record"):
             self.assertNotEqual(hooks.check("Bash", {"command": fine}, notes), hooks.SETUP, fine)
 
     def test_nobody_clicks_or_types_for_the_owner(self):
@@ -553,7 +556,7 @@ class Setup(Typed):
         for step in ("the Mac", "start"):
             undo(step)
         connections.check.reset_mock()
-        return ["yes", "no", mail, calendar, *[""] * 7]
+        return ["yes", "no", mail, calendar, *[""] * 8]
 
     def test_kept_closed_at_the_mac_never_asks_to_connect(self):
         code, said = self.run_it(self.HOUSEHOLD, keys=["", "", ""])
@@ -623,7 +626,7 @@ class Alone(Typed):
 
     @property
     def ALONE(self):
-        return self.alone(["no", "read", "read", *[""] * 7])
+        return self.alone(["no", "read", "read", *[""] * 8])
 
     def open(self, which, typed=(), keys=()):
         code, said = self.run_it(typed, keys=keys, argv=["open", *which.split()])
@@ -703,7 +706,7 @@ class OneByItself(Alone):
         raw["kind"], raw["people"]["alex"] = "household", {"name": "Alex Example", "tier": "adult"}
         hh.save(raw)
         self.assertFalse(hh.mac_answered())
-        code, said = self.open("notes", ["yes", "yes"])
+        code, said = self.open("notes", ["yes", "yes", ""])
         self.assertIn("all of it is asked", " ".join(said.split()))
         self.assertTrue(hh.mac_answered())
         self.assertEqual({hh.mac_level(w) for w in hh.AT_THE_MAC}, {hh.OFF})
@@ -711,7 +714,7 @@ class OneByItself(Alone):
     def test_who_lives_here_asks_the_mac_right_after(self):
         self.set_up(self.ALONE)
         code, said = self.open("household", ["household", "", "", "yes", "Alex Example", "Alex", "adult", "no",
-                                             "yes", "yes"])
+                                             "yes", "yes", ""])
         self.assertEqual(code, 0, said)
         self.assertLess(said.index("== Household =="), said.index("== The Mac =="))
         self.assertTrue(hh.mac_answered())

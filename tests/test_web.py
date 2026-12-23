@@ -276,6 +276,24 @@ class Searching(Web):
         with mock.patch.object(web_search.fcntl, "flock", side_effect=OSError):
             self.assertEqual(web_search.search("trees", "robin-tablet").broken, web_search.NOT_COUNTED)
 
+    def test_the_macs_own_number_and_log_once_its_answered(self):
+        self.results = [self.result()]
+        logs = private_logs.HOME / "logs"
+        for _ in range(3):
+            self.assertTrue(web_search.search("trees", "mac").results)     # not answered: no number, and 90 days
+        self.assertEqual(web_search._log_of("mac")[1], 90)
+        household.answer(household.MAC, on=["web_search"], searches_a_day=2, log_days=0)
+        for want in (True, True, False):
+            self.assertEqual(bool(web_search.search("bushes", "mac").results), want)
+        self.assertEqual(web_search.search("bushes", "mac").broken, web_search.TODAYS)
+        self.assertNotIn("bushes", (logs / "shared-searches.jsonl").read_text() if (logs / "shared-searches.jsonl").exists() else "")
+        self.assertTrue(web_search.search("trees", OWNER).results)         # nobody else's count
+        household.answer("alex", on=["web_search"], searches_a_day=2)
+        self.assertTrue(web_search.search("trees", "alex-phone").results)
+        household.answer(household.MAC, searches_a_day=None, log_days=30)
+        self.assertTrue(web_search.search("hedges", "mac").results)
+        self.assertIn("hedges", (logs / "shared-searches.jsonl").read_text())
+
     def test_a_persons_count_that_cant_be_read_is_used_up(self):
         self.results = [self.result()]
         household.answer("robin", on=["web_search"], searches_a_day=2)
@@ -406,6 +424,10 @@ class Pictures(Searching):
             self.assertEqual(pictures.find(words, "robin-tablet").refused, "", words)
         self.assertEqual(pictures.find("a scary clown", "jo-phone").refused, "")
         self.assertEqual(pictures.find("a scary clown", OWNER).refused, "")
+        for answered in (None, False, True):                               # the Mac's: kept away once the owner has said so
+            if answered is not None:
+                household.answer(household.MAC, on=["web_search"], mild_pictures=answered)
+            self.assertEqual(pictures.mild("mac"), bool(answered))
         self.results[0]["title"] = "The scariest thing"
         self.assertNotIn("The scariest thing", self.titles("robin-tablet"))
         self.assertIn("The scariest thing", self.titles("jo-phone"))

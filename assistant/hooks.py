@@ -93,9 +93,10 @@ _CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;
                       r"\b(?:clear_for_owner|seen_by_owner|_clear|_clear_copies)\b|"          # the owner's alerts too
                       r"\b(?:phone_feed|alert_outbox|browse_gate|phone_browser|phone_screens|screen_queue|ui_control|app_versions)\b(?!\.py)|"
                       r"\bconfig\s*\.\s*(?:change|apply)\s*\(", re.I)                          # and the settings
-_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_home|_house|_window)?\b(?!\.py)|\bsetup\.sh\b|"
-                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_home|_house|_window)?\b(?!\.py)|"
-                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|home|house|window))\.py", re.I)
+_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_home|_house|_people|_window)?\b(?!\.py)|\bsetup\.sh\b|"
+                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_home|_house|_people|_window)?\b(?!\.py)|"
+                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|home|house|people|window))\.py", re.I)
+_SETUP_TOO = re.compile(r"\bsetup_people\b(?!\.py)", re.I)      # the owner's answers, through a module that brings it in
 # The house, by this program's own link to it or straight to Home Assistant.
 _HOUSE_CODE = r"(?:home_(?:assistant|basics|security|speaker)|house_(?:rules|words)|protected_devices|ha_events|device_picture|presence)"
 _HOME = re.compile(rf"\bassistant[./]+{_HOUSE_CODE}\b(?!\.py)|\bimport\b[^\n;&|]*\b{_HOUSE_CODE}\b(?!\.py)|"
@@ -272,7 +273,7 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
             return MAC_USE
         if not typed and _CHOICES.search(command):
             return CHOICES
-        if not typed and _SETUP.search(command):
+        if not typed and (_SETUP.search(command) or _PROGRAMS.search(joined) and _SETUP_TOO.search(joined)):
             return SETUP
         if not typed and not looking and _HOME.search(joined):
             return HOME

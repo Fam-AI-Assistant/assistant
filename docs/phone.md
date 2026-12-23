@@ -10,6 +10,9 @@ scores, news, markets, your plan's use and the background jobs. Siri and the
 Action Button reach it too. All of it is off until you go through setup's phone
 step.
 
+Another adult in the household can have one too, on a line of their own:
+"Somebody else's phone", below. A child or a guest can't yet.
+
 **None of it has been tried with a real phone yet.** The app and the Mac's side
 have only met in Apple's simulators. Expect a rough edge the first time.
 
@@ -131,6 +134,83 @@ in Terminal, in the assistant's folder, `./setup.sh open phone`.
 The way in is switched on right before the last step. If you stop before a
 phone is added, or setup's window is closed on it, it's switched off again.
 
+## Somebody else's phone
+
+Another adult can have the app on their own iPhone. It's a line of their own:
+their own conversation and messages, and only what you say it may have. It never
+gets yours.
+
+**What they have is your answer,** one person at a time. Nothing's on until you've
+given it, and each question says what it does and what it risks. We suggest looking
+things up, the shared lists, notes of their own, jobs, documents, the browser and
+reminders. The teams, news and stocks you follow come with the morning briefing, so
+without that their phone doesn't show them. We'd leave your mail, your calendar, your other notes, your other
+connected services and paid searches closed. If Home Assistant is connected, what
+they may do in the house is asked right after.
+
+**Before it can be added:**
+
+1. **Tailscale on their phone, signed in to an account of their own.** Never
+   yours. The account is how this Mac tells the two of you apart, so a phone
+   signed in as you is refused as anybody else's, and so are two people on one
+   account.
+2. **A rule that keeps a share to one door. Save it before you share anything.**
+   Without it, whoever you share with can reach whatever else this Mac has open to the network: file sharing,
+   say. On login.tailscale.com/admin/acls, a file you never changed has one
+   grant, from everybody to everything. Put these two in its place:
+
+   ```
+   {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+   {"src": ["autogroup:shared"], "dst": ["*"], "ip": ["443"]},
+   ```
+
+   The first is your own devices, as before. The second is everybody you share
+   with, and only the port the app uses. The command below prints them with the
+   port yours has. If you've changed that file before, add the second, and see
+   that nothing left in it still begins with `"src": ["*"]`: that takes in the
+   people you share with too.
+3. **Then this Mac shared with their account.** On
+   login.tailscale.com/admin/machines, open the menu beside this Mac, choose
+   *Share*, and send them the link. Don't invite them into your network: a share
+   is this one Mac and nothing else of yours.
+4. **The app on their phone,** put there from this Mac with a cable, as yours
+   was: `./setup.sh open put the app on a phone`.
+
+**Then, in Terminal, in the assistant's folder:**
+
+```
+.venv/bin/python -m assistant.phone_pair
+```
+
+It asks whose phone it is, then what they may have, and then shows the code to
+scan. Before your yes it says whose it would be and which Tailscale account the
+phone is signed in to: look at both, and at the four digits.
+
+Right before the code, and again at your yes, the assistant checks that every
+line has only what you gave it. If it finds anything wrong, no phone but yours can
+be added until it's mended. That check goes on every day after. If it ever fails,
+everybody else's line stops, their phone says so, and only a smoke, gas or water
+alarm still gets through to it.
+
+- **To change what they may have:**
+  `.venv/bin/python -m assistant.phone_pair answers`. It counts from the next
+  thing they ask.
+- **To take it off:** `./setup.sh open take a phone off`. If none of their phones
+  should reach this Mac any more, stop sharing it with them on Tailscale's
+  *Machines* page too.
+- **Not asked yet:** which of your alerts they hear, and an alert email of their
+  own. Smoke, gas and water go to every adult's phone either way, but with the app
+  closed that takes a paid Apple account, as it does for yours. With a free one
+  they hear it only while the app is open, and there's no email of theirs to fall
+  back on yet. So keep smoke alarms they can hear.
+- **Three conversations at once.** Each one takes memory on the Mac, so a fourth
+  phone waits until one of them has gone quiet, or is told to try again in a
+  minute.
+- **You can open any file on this Mac,** theirs too. Tell them.
+
+*Sharing a Mac this way hasn't been tried for real. It goes by what Tailscale's own
+pages say.*
+
 ## Losing it, selling it, changing it
 
 If a phone is lost, or going to somebody else, do both of these:
@@ -165,6 +245,10 @@ get an alert when it's been a while.
 | Something else has the port | Another program on this Mac is where the assistant should be. Find out what it is before you use the phone |
 | This Mac's Tailscale sign-in runs out soon | On login.tailscale.com/admin/machines, open the menu beside the Mac and choose *Disable key expiry*. Or log out and in again at the Mac |
 | The certificate runs out soon | Tailscale renews it by itself, so something is stopping it. Update Tailscale at the Mac, then quit it and open it again |
+
+When a phone is being added, the Mac's screen says why it closed the code. A
+phone signed in to the wrong Tailscale account closes it: sign in to the right one
+on the phone, and start again for a new code. The phone itself isn't told why.
 
 You hear about those last two dates two weeks ahead and again two days ahead.
 

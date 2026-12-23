@@ -110,7 +110,11 @@ own filter is at its strictest, adult sites are dropped, and each picture is
 checked by Google before it's shown (the `picture_check` setting; with no
 picture key, no pictures). The assistant fetches each one, makes a new file of
 it, and gives the orb only those: the orb itself never goes to a website for
-one. Searches at the Mac are written down for you.
+one. Searches at the Mac are written down for you, for as long as you say. The
+Mac's own answers (the filter, a number of searches a day, the log, scary
+pictures) are asked with the rest about the Mac
+(`.venv/bin/python -m assistant.mac_use`). Until you've answered, it's filtered
+and logged for 90 days, with no number.
 Without it, whatever comes back is shown to whoever's in the room.
 
 **So many searches a day, and who sees them** (`web_search.py`,
@@ -365,7 +369,8 @@ Claude Code's own record of the conversation, on this Mac, has it. That minute i
 
 **The phone gets in over your own Tailscale network, never the open internet**
 (`phone_door.py`, `tailnet.py`). The door listens inside this Mac only, and
-Tailscale carries your phone to it, signed in as you. If Tailscale's public
+Tailscale carries your phone to it, signed in as you, and another adult's signed
+in as them. If Tailscale's public
 kind, Funnel, is ever on for that address, the door shuts and you're told. It's
 off until setup's phone step switches it on, which is the last thing that step
 does, and it's off again whenever no phone is in. Without it, anyone who found the
@@ -384,6 +389,25 @@ could reach you away from the Mac. Without it, one stolen password would be
 every phone. For a lost phone, take it off here and then remove it on
 Tailscale's admin page too. Backups leave the phones out, so after getting a
 Mac back from one you add them again.
+
+**Somebody else's phone is an adult's, on a Tailscale login of their own**
+(`phone_pair.py`, `phone_door.py`, `setup_people.py`). A child's or a guest's
+isn't let in yet. The login has to be theirs: each request is checked against the
+one that phone was added with, yours never counts on anybody else's phone, and two
+people can't have the same one. Before there's a code you say what they may have,
+the teams, news and stocks you follow included (they come with the briefing), and
+every line is checked for anything it shouldn't have, then and again at your
+yes. If that check fails later, their line stops until it's mended, but for a smoke,
+gas or water alarm. You share this Mac with their login at Tailscale, and we recommend
+saving the rule in `docs/phone.md` first, which keeps a share to the app's one door. Without
+it, they could try whatever else this Mac has open to the network. Without the
+rest, whoever has a phone here could be taken for you.
+
+**At most three phones' conversations are open at once** (`phone_turns.py`).
+Each takes a hundred megabytes of memory or more. The one that's been quiet longest
+makes room, and it picks up where it was when it's asked again. The numbers are
+`AWAKE_MOST` and `ROOM_S` there. Without it, a full house could slow this Mac to a
+crawl.
 
 **A question on your phone is answered on your phone** (`phone_turns.py`).
 When it asks before doing something, only your answer to that question counts,

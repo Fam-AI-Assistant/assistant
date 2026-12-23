@@ -24,18 +24,19 @@ from tests.test_walls import HOUSE
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from assistant import config, devices, heartbeat, household as hh, phone_door, phone_pair, private_logs, system_check, tailnet
+from assistant import config, devices, heartbeat, household as hh, line_walls_check, phone_door, phone_pair, private_logs, system_check, tailnet
 
 NAME, LOGIN = "the-mac.example.test", "sam@example.com"
 ME = tailnet.Me(NAME, LOGIN)
+ALEXS = "alex@example.com"
 LINE = "sam-phone"
 
 
 class APhone:
     """What the app does: a key of its own, and every request signed with it."""
 
-    def __init__(self, name="Sam's test phone"):
-        self.name = name
+    def __init__(self, name="Sam's test phone", login=LOGIN):
+        self.name, self.login = name, login
         self.secret = ec.generate_private_key(ec.SECP256R1())
         raw = self.secret.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
         self.key, self.id = base64.b64encode(raw).decode(), hashlib.sha256(raw).hexdigest()[:20]
@@ -48,7 +49,8 @@ class APhone:
         return {"X-Phone": self.id, "X-Phone-Time": at, "X-Phone-Once": once,
                 "X-Phone-Signature": base64.b64encode(sig).decode()}
 
-    def paired(self, line=LINE, login=LOGIN):
+    def paired(self, line=LINE, login=None):
+        login = self.login = login or self.login
         devices.add(self.key, self.name, line, devices.login_mark(self.id, login))
         return self
 
@@ -114,7 +116,8 @@ class DoorCase(Case):
             c.close()
 
     def ask(self, method="GET", path="/me", body=b"", phone=None, extra=(), without=(), **signing):
-        h = {**FROM_SERVE, **(phone or self.phone).headers(method, path, body, **signing), **dict(extra)}
+        phone = phone or self.phone
+        h = {**FROM_SERVE, "Tailscale-User-Login": phone.login, **phone.headers(method, path, body, **signing), **dict(extra)}
         return self.send(method, path, {k: v for k, v in h.items() if k not in without}, body)
 
     def refused(self, got, status):
@@ -325,6 +328,75 @@ def _slowly(asked):
         time.sleep(0.4)
         yield b"two"
     return pieces()
+
+
+class TheirWalls(DoorCase):
+    """Another adult's phone, on a Tailscale login of their own."""
+    routes = (*phone_door.ROUTES, phone_door.Route("GET", "/open", "open", lambda a: {"line": a.line}),
+              phone_door.Route("GET", "/even-so", "even so", lambda a: {"line": a.line}, shut=True))
+
+    def setUp(self):
+        super().setUp()
+        self.alexs = APhone("Alex's phone", ALEXS).paired("alex-phone")
+
+    def test_theirs_gets_in_as_them(self):
+        got = json.loads(self.ask(phone=self.alexs)[2])
+        self.assertEqual((got["person"], got["name"]), ("Alex Example", "Alex's phone"))
+        self.assertEqual(json.loads(self.ask(path="/open", phone=self.alexs)[2]), {"line": "alex-phone"})
+        self.assertEqual(json.loads(self.ask(path="/open")[2]), {"line": LINE})
+        self.assertEqual(self.ask(phone=self.alexs, extra={"Tailscale-User-Login": ALEXS.upper()})[0], 200)
+
+    def test_their_phone_with_another_login(self):
+        self.refused(self.ask(phone=self.alexs, extra={"Tailscale-User-Login": LOGIN}), 401)          # the owner's own
+        self.until(lambda: self.told)
+        self.assertEqual([t[0] for t in self.told], ["A paired phone asked with another Tailscale login"])
+        self.refused(self.ask(phone=self.alexs, extra={"Tailscale-User-Login": "kim@example.com"}), 403)
+        self.refused(self.ask(extra={"Tailscale-User-Login": ALEXS}), 403)                            # and the owner's phone with theirs
+
+    def test_their_login_with_another_phone(self):
+        self.refused(self.ask(phone=APhone("Kim's phone", ALEXS)), 403)
+        other = APhone("Kim's phone", ALEXS)
+        other.id = self.alexs.id                                           # saying it's Alex's, signed with its own key
+        self.refused(self.ask(phone=other), 401)
+
+    def test_somebody_elses_phone_is_never_let_in_as_the_owners_login(self):
+        self.refused(self.ask(phone=APhone("Alex's other phone", LOGIN).paired("alex-phone")), 401)
+        self.refused(self.ask(phone=APhone("Sam's other phone", ALEXS).paired(LINE)), 403)
+
+    def test_a_childs_or_a_guests_isnt_let_in(self):
+        for line, login in (("robin-tablet", "robin@example.com"), ("jo-phone", "jo@example.com")):
+            self.refused(self.ask(phone=APhone("Theirs", login).paired(line)), 401)
+
+    def test_they_became_a_child_or_the_line_somebody_elses(self):
+        data = json.loads(json.dumps(HOUSE))
+        data["people"]["alex"]["tier"] = "kid"
+        hh.save(data)
+        self.refused(self.ask(phone=self.alexs), 401)
+
+    def test_pairing_takes_any_login_only_while_its_window_is_for_somebody_else(self):
+        new = APhone("Kim's phone", "kim@example.com")
+        self.refused(self.ask("POST", "/pair", b"{}", phone=new), 403)
+        with mock.patch.object(phone_pair, "for_somebody_else", lambda: True), mock.patch.object(phone_pair, "window_open", lambda: True):
+            self.assertNotEqual(self.ask("POST", "/pair", b"{}", phone=new)[0], 403)
+            self.refused(self.ask(phone=new), 403)                         # and nothing else
+            self.refused(self.ask(path="/open", phone=new), 403)
+
+    def test_while_the_wall_check_has_their_line_shut(self):
+        self.patch(line_walls_check, "closed", lambda line, *items: line != LINE)
+        self.assertEqual(self.ask(path="/open", phone=self.alexs)[0], 503)
+        self.assertEqual(self.ask(path="/even-so", phone=self.alexs)[0], 200)
+        self.assertEqual(self.ask(phone=self.alexs)[0], 200)
+        self.assertEqual(self.ask(path="/open")[0], 200)                   # the owner's goes on
+        self.assertEqual(self.ask("POST", "/leave", phone=self.alexs)[0], 200)
+
+    def test_which_routes_stay_while_its_shut(self):
+        """Written out here, so a new one is thought about: each sees to it itself, or has nothing of anybody's in it."""
+        from assistant import phone_browser, phone_feed, phone_screens, phone_turns
+        turns = phone_turns.Phones(lambda line: {}, asyncio.Event())
+        every = [*phone_door.ROUTES, *phone_feed.routes(), *turns.routes(), *phone_browser.routes(), *phone_screens.Screens().routes()]
+        self.assertEqual({r.path for r in every if r.shut}, {
+            "/me", "/leave", "/feed", "/holding", "/shown", "/seen", "/push", "/say", "/talk", "/handsfree", "/held", "/wake", "/photo",
+            "/reply", "/answer", "/stop"})
 
 
 def _forever(asked):

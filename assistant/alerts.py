@@ -530,7 +530,7 @@ def look_in_the_app(person: str, **how) -> tuple[bool, bool]:
 
 
 def _begin(person: str, title: str, text: str, *, tag: str = "", packet: dict | None = None, sound: bool | None = None,
-           every_way: bool = False, looks_like: tuple[str, str] | None = None, by_mail: bool = True) -> tuple[dict, object]:
+           every_way: bool = False, looks_like: tuple[str, str] | None = None, by_mail: bool = True, house_alarm: bool = False) -> tuple[dict, object]:
     """Everything of an alert to this adult that's quick, and what's left to do:
     sending the email, which is written down by now, or None."""
     went, named = {"phone": None, "push": None, "email": None, "kept": False}, f"{household.assistant_name()}: {title}"
@@ -540,10 +540,11 @@ def _begin(person: str, title: str, text: str, *, tag: str = "", packet: dict | 
         went["kept"] = waiting is not None
     lines = lines_of(person)
     if lines:
-        saved = {line: messages.record(line, title, text, packet=packet, tag=tag) for line in lines}
+        saved = {line: messages.record(line, title, text, packet=packet, tag=tag, house_alarm=house_alarm) for line in lines}
         went["phone"] = all(saved.values())
         if apns.ready():
-            went["push"] = all([apns.message(line, mid, *(looks_like or (title, text)), sound=sound) for line, mid in saved.items()])
+            went["push"] = all([apns.message(line, mid, *(looks_like or (title, text)), sound=sound, house_alarm=house_alarm)
+                                for line, mid in saved.items()])
     if not where:
         return went, None
     if went["push"] and not every_way:
@@ -586,7 +587,8 @@ def _begin_others(kind: str, but: str, title: str, text: str, **how) -> list:
         for p in household.hears(house, kind):
             if p.id != but:
                 try:
-                    left.append(_begin(p.id, title, text, every_way=kind in (household.ALARM, household.SECURITY), **how)[1])
+                    left.append(_begin(p.id, title, text, every_way=kind in (household.ALARM, household.SECURITY),
+                                       house_alarm=kind == household.ALARM, **how)[1])
                 except Exception as e:
                     log(f"[alerts] an alert didn't get to another adult ({type(e).__name__})")
     except Exception as e:

@@ -73,9 +73,9 @@ class Found:
 
 
 def mild(line: str | None) -> bool:
-    """Whether scary pictures stay away from whoever has this line: the owner's answer about them."""
-    me = household.line(line).person
-    return me is not None and me.tier != household.OWNER and me.answers.mild_pictures
+    """Whether scary pictures stay away from whoever has this line: the owner's answer about them, or about the Mac."""
+    here = household.line(line)
+    return here.tier != household.OWNER and bool(here.person or here.card.given_as) and here.answers.mild_pictures
 
 
 def scary(words: str) -> bool:

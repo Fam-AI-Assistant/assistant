@@ -33,6 +33,11 @@ what each grant gives. The Mac's line still belongs to nobody in particular
 whatever the answer: what's opened is a grant on that line, never the owner's
 own line.
 
+After those comes what whoever is at the Mac may look up: the filter, how many
+searches a day, how long the log is kept, scary pictures, and the shared lists
+(setup_people.py). Until that's answered it stays as it has been: filtered, no
+daily number, and a log of 90 days.
+
 Not answered yet means closed. Adding or taking someone off the household list,
 or a different owner, puts it back to closed until the owner answers again.
 Opening anything further is told to the owner as a security alert, which
@@ -52,7 +57,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from assistant import alerts, household, json_state, messages, setup_engine
+from assistant import alerts, household, json_state, messages, setup_engine, setup_people
 
 OFF, READ, CHANGE, ON = household.OFF, household.READ, household.CHANGE, household.ON
 SHARED_RISK = "Others use this Mac: anyone in the room, children included, could ask for this."
@@ -137,9 +142,10 @@ def describe(house: household.Household | None = None) -> list[str]:
     house = house or household.load()
     if house.problem:
         return [f"The household file can't be used ({house.problem}), so nothing private is open at the Mac."]
+    looks_up = [w for w in (setup_people.mac_words(),) if w]
     if not household.mac_answered():
         return ["Not answered yet, so nothing private to you is open at the Mac. "
-                "Run python -m assistant.mac_use to answer."]
+                "Run python -m assistant.mac_use to answer.", *looks_up]
     out = ["You said only you use this Mac." if house.mac_use.get("only_owner") is True
            else "You said others use this Mac, so anyone in the room could ask for what's open here."]
     for what in household.AT_THE_MAC:
@@ -148,7 +154,7 @@ def describe(house: household.Household | None = None) -> list[str]:
     later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
     if later:
         out.append("Not offered here yet, so closed: " + ", ".join(later) + ".")
-    return out
+    return out + looks_up
 
 
 def _save(answer: dict, was: dict | None = None) -> None:
@@ -236,9 +242,11 @@ def questions(say, part: str = ""):
     later = [MENU[w].name for w in household.MAC_ITEMS if w not in household.AT_THE_MAC]
     if later and not part:
         say("Not offered here yet, so closed: " + ", ".join(later) + ".")
+    looks_up = None if part else (yield from setup_people.the_mac())
     _save({"only_owner": not others, "people": sorted(house.people), "owner": household.owner().id,
            "answered": time.strftime("%Y-%m-%d %H:%M"), **levels}, was=house.mac_use)
     _tell(before, _open_now())
+    setup_people.save_the_mac(looks_up)
     say("")
     say("Saved. Here's what's open now:")
     for line in describe():

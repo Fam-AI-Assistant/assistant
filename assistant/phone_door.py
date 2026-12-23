@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The phone's door: where the owner's own iPhone reaches the assistant.
+"""The phones' door: where the owner's iPhone, and another adult's, reaches the assistant.
 
 It listens inside this Mac and nowhere else (127.0.0.1, written here, with no
 setting for it). Tailscale's `serve` sits in front and carries the phone's
@@ -12,15 +12,25 @@ What a request meets, in this order:
 
   1 inside the Mac    only `serve` and this Mac's own programs get this far.
                       /alive answers "yes" to those programs, and nothing more
-  2 whose Tailscale   only the login this Mac itself is signed in with. `serve`
-                      says whose it is, and throws away one a caller made up
+  2 whose Tailscale   the login this Mac itself is signed in with, or the one
+                      the phone it says it is was paired under, when that
+                      phone is another adult's. While the owner is adding
+                      somebody else's phone, any login may ask that one thing
+                      (/pair). Every other gets the same answer, which says
+                      nothing. `serve` says whose it is, and throws away one a
+                      caller made up
   3 never public      nothing that came through Funnel. And while Funnel is on
                       for our address the door is shut, and the owner is told
   4 our own name      asked for by the Mac's own name, and never by a browser
   5 a paired phone    signed with its key (devices.py), in the last five
-                      minutes, with a number that hasn't been used
+                      minutes, with a number that hasn't been used. And with
+                      the login that same phone was paired under: this Mac's
+                      own on the owner's phone, never on anybody else's
   6 its own line      whose line it is comes from the phone's entry and
-                      household.json, read fresh: never from the request
+                      household.json, read fresh: never from the request. A
+                      child's or a guest's isn't let in. And while the wall
+                      check (line_walls_check.py) has somebody else's line
+                      shut, only what's marked `shut` below answers on it
   7 what's listed     ROUTES, each with its size limit and the item on the
                       phone's menu it needs. Anything else, and anything
                       switched off, isn't there: the same answer for both
@@ -62,8 +72,8 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from assistant import (
-    alerts, apns, config, devices, handsfree, heartbeat, household, json_state, packets, phone_pair, private_logs, setup_record,
-    tailnet, wake_word)
+    alerts, apns, config, devices, handsfree, heartbeat, household, json_state, line_walls_check, packets, phone_pair, private_logs,
+    setup_record, tailnet, wake_word)
 from assistant.vlog import log
 
 HERE = "127.0.0.1"
@@ -85,6 +95,7 @@ ADDRESS = "the phone's address"               # in setup_record's list
 LOGIN = "Tailscale-User-Login"
 NOT_PAIRED = {"error": "not paired"}
 NOTHING = {"error": "nothing here"}
+SHUT = 503, {"error": "not right now"}        # as any other time it can't be done (phone_turns.NOT_NOW)
 PORT_TAG, STILL_UP, FUNNEL_TAG, SHUT_TAG = "phone-port", "phone-port-up", "phone-funnel", "phone-shut"
 _ONCE = re.compile(r"[A-Za-z0-9_-]{22}")
 _TIME = re.compile(r"\d{9,11}")
@@ -115,6 +126,8 @@ class Route:
     most: int = SMALL
     last: bool = False                        # it takes the phone off, which still hears how that went
     often: bool = False                       # asked all the time, so only what goes wrong is in the log
+    shut: bool = False                        # still there while the wall check has the line shut: it sees to that itself, or
+                                              # has nothing in it but what the phone brought
 
 
 def _me(asked: Asked) -> dict:
@@ -132,8 +145,8 @@ def _leave(asked: Asked) -> dict:
 
 
 ROUTES = (
-    Route("GET", "/me", "me", _me),
-    Route("POST", "/leave", "leave", _leave, last=True),
+    Route("GET", "/me", "me", _me, shut=True),
+    Route("POST", "/leave", "leave", _leave, last=True, shut=True),
 )
 
 
@@ -217,12 +230,13 @@ class Tries:
 
 # ---- the walls that need nothing but the request ----------------------------------------------------------
 
-def wall(headers, me: tailnet.Me) -> str:
-    """Why this isn't the owner's own network asking for us by name, or ""."""
+def wall(headers, me: tailnet.Me, known: Callable[[str], bool] = lambda login: False) -> str:
+    """Why this isn't somebody of ours asking for us by name, or "". `known`:
+    whether a login that isn't the owner's may go on from here."""
     logins, hosts = headers.get_all(LOGIN) or [], headers.get_all("Host") or []
     if len(logins) != 1 or not logins[0].strip():
         return "no login"
-    if logins[0].strip().lower() != me.login.lower():
+    if logins[0].strip().lower() != me.login.lower() and not known(logins[0].strip()):
         return "another login"
     if headers.get(FUNNEL) is not None:
         return "public"
@@ -405,12 +419,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if where == "/alive" and self.command == "GET" and not any(
                 k.lower().startswith(("tailscale-", "x-forwarded-")) for k in self.headers):
             return "alive", "", 200, "yes"
-        why = wall(self.headers, me)
+        pairing = where == "/pair" and self.command == "POST"
+        why = wall(self.headers, me, lambda login: pairing and phone_pair.for_somebody_else() or self._theirs(login))
         if why:
             if why == "another login":
                 self._another_login()
             return "the door", f"refused, {why}", 403, NOTHING
-        if where == "/pair" and self.command == "POST" and phone_pair.window_open():
+        if pairing and phone_pair.window_open():
             return self._pair(me)
         route = self.server.routes.get((self.command, where))
         phone, theirs = devices.standing(self._one("X-Phone"))
@@ -424,14 +439,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             why = self._unsigned(phone.key, phone.id, body)
             if why:
                 return "the door", f"refused, {why}", 401, NOT_PAIRED
-            if devices.login_mark(phone.id, me.login) != phone.login:
+            login = self._one(LOGIN)
+            owners, macs = phone.tier == household.OWNER, login.lower() == me.login.lower()
+            if devices.login_mark(phone.id, login) != phone.login or owners != macs:
                 self.server.tries.saw("login", 1)
                 return "the door", "refused, paired under another login", 401, NOT_PAIRED
             phone, theirs = devices.standing(phone.id)        # again: the body may have been a while coming
             if phone is None or not theirs:
                 return "the door", "refused, taken off or its line has changed", 401, NOT_PAIRED
+            if phone.tier not in phone_pair.MAY_HAVE_ONE:
+                return "the door", "refused, nobody who may have a phone", 401, NOT_PAIRED
             if route is None or route.needs and not household.may(phone.line, route.needs):
                 return "something else", "not here", 404, NOTHING
+            self._now(None, phone.id)         # the wall check may have to run first
+            if not route.shut and phone.tier != household.OWNER and line_walls_check.closed(phone.line):
+                return route.name, "not now, the wall check has that line shut", *SHUT
             self._now(*((time.monotonic() + BIG_S, "") if route.last else (None, phone.id)))
             devices.saw(phone)
             self.doing, self.often = route.name, route.often
@@ -451,7 +473,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pid = devices.id_of(key)
         if not pid or self._one("X-Phone") != pid or self._unsigned(key, pid, body):
             return "pair", "refused, not signed", 401, NOT_PAIRED
-        got = phone_pair.asked(code, key, name, devices.login_mark(pid, me.login))
+        got = phone_pair.asked(code, key, name, self._one(LOGIN), me.login)
         return "pair", got, 200, {"state": got, **({"assistant": household.assistant_name()} if got == phone_pair.IN else {})}
 
     def _one(self, header: str) -> str:
@@ -469,6 +491,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if abs(now - int(at)) > OLD_S:
             return "too old"
         return "" if self.server.once.take(pid, once, int(at), now) else "seen before"
+
+    def _theirs(self, login: str) -> bool:
+        """Whether it says it's somebody else's phone, and this is the login that phone was paired under. It still has to sign."""
+        phone, _ = devices.standing(self._one("X-Phone"))
+        return phone is not None and phone.tier != household.OWNER and devices.login_mark(phone.id, login) == phone.login
 
     def _another_login(self) -> None:
         """Refused either way. If a phone of ours signed it, the owner hears."""

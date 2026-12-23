@@ -24,7 +24,7 @@ import asyncio
 import concurrent.futures
 import threading
 
-from assistant import app_versions, household, lockdown, screen_queue
+from assistant import app_versions, dashboards, household, lockdown, screen_queue
 
 NOBODY_ASKED = ("Not done: nothing the person said in this turn asked for it. Tell them, and if they want it, they'll "
                 "say so.")
@@ -77,7 +77,8 @@ class OnPhone:
             if what.get("what") not in PLACES:
                 raise NotOnPhone("the app has no screen by that name")
             name, item, can = PLACES[what["what"]]
-        if item and not household.may(self.line, item):
+        followed = control == "show" and what["what"] in dashboards.FOLLOWED
+        if item and not household.may(self.line, item) or followed and not household.sees_followed(self.line):
             raise NotOnPhone(f"{name} isn't on this line")
         if not app_versions.of(phone.id):
             raise NotOnPhone("the app on that phone hasn't said what it can show yet; opening it again fixes that")

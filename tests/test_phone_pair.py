@@ -15,9 +15,11 @@ import unittest
 from unittest import mock
 
 from tests import fence  # noqa: F401 (first: it moves the assistant off its real folder)
-from tests.test_phone_door import APhone, DoorCase, FROM_SERVE, LINE, LOGIN, NAME
+from tests.test_phone_door import ALEXS, APhone, DoorCase, FROM_SERVE, LINE, LOGIN, NAME
 
-from assistant import alerts, config, devices, heartbeat, household as hh, json_state, lockdown, phone_door, phone_pair, private_logs
+from assistant import (
+    alerts, config, devices, heartbeat, household as hh, json_state, line_walls_check, lockdown, phone_door, phone_pair, private_logs,
+    setup_people)
 
 
 class PairCase(DoorCase):
@@ -36,8 +38,8 @@ class PairCase(DoorCase):
             heartbeat.beat(name)
         json_state.write(phone_door._state_path(), {"open": True, "why": "", "name": NAME, "port": 443, **changed})
 
-    def window(self):
-        w = phone_pair.Window()
+    def window(self, who=""):
+        w = phone_pair.Window(who)
         self.addCleanup(w.close)
         return w
 
@@ -188,6 +190,141 @@ class Pairing(PairCase):
             self.assertTrue(private_logs.is_private(f), f)
 
 
+class SomebodyElses(PairCase):
+    """Another adult's phone. The answers about them are in, and the walls hold, unless a test says otherwise."""
+
+    def setUp(self):
+        super().setUp()
+        hh.answer("alex", on=["web_search"])
+        self.walls = {"ok": True}
+        self.patch(line_walls_check, "check", lambda *a: self.walls)
+        self.phone = APhone("Alex's odd phone", ALEXS)
+
+    def pair(self, code, login=ALEXS, **more):
+        return super().pair(code, login=login, **more)
+
+    def test_from_the_code_to_the_first_question(self):
+        self.assertEqual(self.pair("x")[0], 403)                           # before there's a window, nobody else's login gets this far
+        w = self.window("alex")
+        self.assertNotIn("alex", w.says.lower())                           # the code doesn't say who
+        self.assertEqual(self.pair(w.code), (200, {"state": "waiting"}))
+        self.assertEqual((w.login(), w.whose()), (ALEXS, "Alex Example's, an adult here"))
+        self.assertIn("Added", w.answer(True, w.phone()[1]))
+        self.assertEqual(self.pair(w.code)[1]["state"], "in")
+        w.close()
+        one = devices.every()[0]
+        self.assertEqual((one.line, one.person, one.tier), ("alex-phone", "alex", "adult"))
+        self.assertEqual(json.loads(self.ask()[2])["person"], "Alex Example")
+        self.assertEqual(self.ask(extra={"Tailscale-User-Login": LOGIN})[0], 401)
+        (title, text, how), = [t for t in self.told if t[0] == "A phone was added"]
+        self.assertTrue(how["security"])
+        self.assertIn("for Alex Example", text)
+        for private in ("Alex", ALEXS, "odd phone"):
+            self.assertNotIn(private, how["on_screen"])
+        self.assertNotIn(ALEXS, text)
+
+    def test_the_login_is_kept_nowhere(self):
+        w = self.window("alex")
+        self.pair(w.code)
+        w.answer(True, w.phone()[1])
+        w.close()
+        self.ask()
+        self.assertNotIn(ALEXS, "\n".join([*self.logged, *(f"{t}" for t in self.told), lockdown.about("alex-phone")]))
+        for f in private_logs.HOME.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(ALEXS, f.read_text(errors="replace"), f)
+
+    def test_signed_in_as_the_owner_closes_it(self):
+        w = self.window("alex")
+        self.assertEqual(self.pair(w.code, login=LOGIN), (200, {"state": "closed"}))      # the phone isn't told why
+        with self.assertRaisesRegex(phone_pair.CantPair, "signed in to Tailscale as you"):
+            w.phone()
+        with self.assertRaises(phone_pair.CantPair):
+            w.answer(True, phone_pair.digits(w.code, self.phone.key))
+        self.assertEqual(devices.every(), [])
+
+    def test_one_login_for_two_people(self):
+        data = json.loads(json.dumps(hh.raw()))
+        data["people"]["kim"] = {"name": "Kim Example", "tier": "adult"}
+        hh.save(data)
+        hh.answer("kim", on=["web_search"])
+        hh.phone_line("kim")
+        APhone("Kim's phone", ALEXS).paired("kim-phone")
+        w = self.window("alex")
+        self.assertEqual(self.pair(w.code)[1], {"state": "closed"})
+        with self.assertRaisesRegex(phone_pair.CantPair, "same Tailscale login as somebody else"):
+            w.phone()
+        w.close()
+        devices.start_over()
+        w = self.window("alex")                                            # or it came in while this window was open
+        self.pair(w.code)
+        APhone("Kim's phone", ALEXS).paired("kim-phone")
+        with self.assertRaisesRegex(phone_pair.CantPair, "same Tailscale login"):
+            w.answer(True, w.phone()[1])
+        self.assertEqual([p.person for p in devices.every()], ["kim"])
+
+    def test_two_phones_of_one_persons_are_fine(self):
+        for name in ("One", "Two"):
+            self.phone = APhone(name, ALEXS)
+            w = self.window("alex")
+            self.pair(w.code)
+            w.answer(True, w.phone()[1])
+            w.close()
+        self.assertEqual({p.line for p in devices.every()}, {"alex-phone"})
+        self.assertEqual(len(devices.every()), 2)
+
+    def test_the_owners_window_never_takes_another_login(self):
+        w = self.window()
+        self.assertEqual(self.pair(w.code)[0], 403)
+        self.assertIsNone(w.phone())
+        self.assertFalse(phone_pair.for_somebody_else())
+
+    def test_the_walls_are_looked_at_before_the_code_and_at_the_yes(self):
+        self.walls = {"ok": False}
+        self.assertIn("line_walls_check", phone_pair.why_not("alex"))
+        self.assertEqual(phone_pair.why_not(), "")                         # the owner's own doesn't wait for it
+        with self.assertRaises(phone_pair.CantPair):
+            self.window("alex")
+        self.walls = {"ok": True}
+        w = self.window("alex")
+        self.pair(w.code)
+        for self.walls in ({"ok": False}, None):
+            with self.assertRaisesRegex(phone_pair.CantPair, "can reach what"):
+                w.answer(True, w.phone()[1])
+            self.assertEqual(devices.every(), [])
+        self.walls = {"ok": True}
+        self.assertIn("Added", w.answer(True, w.phone()[1]))
+
+    def test_who_cant(self):
+        self.assertIn("a child's phone", phone_pair.why_not("robin"))
+        self.assertIn("a guest's phone", phone_pair.why_not("jo"))
+        self.assertIn("nobody here", phone_pair.why_not("somebody"))
+        for who in ("robin", "jo", "somebody"):
+            with self.assertRaises(phone_pair.CantPair):
+                phone_pair.Window(who)
+        hh.save(json.loads(json.dumps({**hh.raw(), "people": {**hh.raw()["people"], "alex": {"name": "Alex Example", "tier": "adult"}}})))
+        self.assertIn("haven't said yet", phone_pair.why_not("alex"))
+
+    def test_they_changed_while_it_was_open(self):
+        w = self.window("alex")
+        self.pair(w.code)
+        data = json.loads(json.dumps(hh.raw()))
+        data["people"]["alex"]["tier"] = "kid"
+        hh.save(data)
+        with self.assertRaisesRegex(phone_pair.CantPair, "household changed"):
+            w.answer(True, w.phone()[1])
+        self.assertEqual(devices.every(), [])
+
+    def test_taken_off_says_whose_but_not_on_the_screen(self):
+        self.phone.paired("alex-phone")
+        self.assertIn("Alex Example's, added", phone_pair.about(devices.every()[0]))
+        self.assertIn("stop sharing", phone_pair.then(devices.every()[0]))
+        phone_pair.take_off(self.phone.id)
+        (title, text, how), = self.told
+        self.assertIn("It was Alex Example's", text)
+        self.assertNotIn("Alex", f"{title} {how['on_screen']}")
+
+
 class WhyNot(PairCase):
     def test_what_stops_it(self):
         self.assertEqual(phone_pair.why_not(), "")
@@ -251,23 +388,69 @@ class Terminal(PairCase):
         self.draws("print('\\n'.join(['10' * 11 + '1'] * 23))")
         real, self.seen = phone_pair.Window, []
 
-        def window():
-            self.seen.append(real())
+        def window(who=""):
+            self.seen.append(real(who))
             return self.seen[-1]
         self.patch(phone_pair, "Window", window)
         self.patch(phone_pair.time, "sleep", lambda s: self.pair(self.seen[-1].code) if s == 1 else None)
-        with mock.patch.object(phone_pair._add, "__defaults__", (lambda q: print(q) or "yes", phone_pair.time.sleep)):
+        with mock.patch.object(phone_pair._add, "__defaults__", (lambda q: print(q) or ("1" if "number" in q else "yes"), phone_pair.time.sleep)):
             code, said = self.run_it()
         self.assertEqual(code, 0)
+        self.assertIn("1. yours\n  2. Alex Example's", said)
+        self.assertIn("a child or a guest (Robin Example, Jo Example)", said)
         self.assertIn(phone_pair.digits(self.seen[0].code, self.phone.key), said)
         self.assertIn("Added", said)
         self.assertNotIn(self.seen[0].code, said)                          # it's in the picture only
         self.assertFalse(phone_pair.window_open())
         self.assertEqual(self.ask()[0], 200)
 
+    def test_adding_somebody_elses_there(self):
+        self.patch(line_walls_check, "check", lambda *a: {"ok": True})
+        self.phone = APhone("Alex's odd phone", ALEXS)
+        self.draws("print('\\n'.join(['10' * 11 + '1'] * 23))")
+        real, self.seen, asked = phone_pair.Window, [], []
+        self.patch(phone_pair, "Window", lambda who="": self.seen.append(real(who)) or self.seen[-1])
+        self.patch(phone_pair.time, "sleep", lambda s: self.pair(self.seen[-1].code, login=ALEXS) if s == 1 else None)
+        said_yes = (lambda q: print(q) or ("2" if "number" in q else "yes"), phone_pair.time.sleep)
+        with mock.patch.object(phone_pair._add, "__defaults__", said_yes), \
+                mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: asked.append((who, k)) or False):
+            code, said = self.run_it()
+        self.assertEqual((code, self.seen, asked), (1, [], [("alex", {"for_a_phone": True})]))     # not answered, so no code
+        self.assertIn("Nothing was added", said)
+        hh.answer("alex", on=["web_search"])
+        with mock.patch.object(phone_pair._add, "__defaults__", said_yes), \
+                mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: True):
+            code, said = self.run_it()
+        self.assertEqual(code, 0, said)
+        self.assertIn(f"signed in to Tailscale as {ALEXS}", said)
+        self.assertIn("Alex Example's, an adult here", said)
+        self.assertEqual([p.person for p in devices.every()], ["alex"])
+
+    def only_sam(self):
+        was = json.loads(json.dumps(hh.raw()))
+        hh.save({**was, "people": {"sam": was["people"]["sam"]}, "lines": {"mac": was["lines"]["mac"]}})
+
+    def test_the_answers_again(self):
+        asked, typed = [], ["3", "no", "1"]
+        with mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: asked.append(who) or True), \
+                mock.patch.object(phone_pair._answers, "__defaults__", (lambda q: typed.pop(0),)):
+            code, said = self.run_it("answers")
+            self.assertEqual((code, asked), (0, ["alex"]))
+            self.assertNotIn("yours", said)
+            self.assertIn("a number from 1 to 1", said)
+            self.only_sam()
+            self.assertEqual(self.run_it("answers")[0], 1)
+        self.assertEqual(asked, ["alex"])
+
+    def test_alone_nobody_is_asked_whose_it_is(self):
+        self.only_sam()
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(phone_pair._who(lambda q: self.fail(q)), "")
+        self.assertEqual(said.getvalue(), "")
+
     def test_only_typed_by_the_owner(self):
         for how in ({"terminal": False}, {"env": {"CLAUDECODE": "1"}}, {"env": {"CLAUDE_CODE_ENTRYPOINT": "cli"}}):
-            for argv in ((), ("list",), ("off", "1")):
+            for argv in ((), ("list",), ("answers",), ("off", "1")):
                 code, said = self.run_it(*argv, **how)
                 self.assertEqual(code, 1)
                 self.assertIn("never from Claude Code", said)

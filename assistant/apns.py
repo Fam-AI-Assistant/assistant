@@ -382,16 +382,23 @@ def _to(phone: devices.Phone, says: dict, name: str, now: float | None) -> bool:
     return bool(got)
 
 
+def shut(line: str | None) -> bool:
+    """Whether the daily check has stopped somebody else's line. Then nothing goes to their phone but a house alarm."""
+    from assistant import line_walls_check    # here: it tries what nearly every module lets a line do
+    return not line_walls_check.only_items(line) and line_walls_check.closed(line)
+
+
 def tell(line: str | None, title: str, text: str, about: dict | None = None, *, sound: bool | None = None,
-         now: float | None = None) -> bool:
+         now: float | None = None, house_alarm: bool = False) -> bool:
     """Pushes this to every phone on the line. True only if Apple took it for
     all of them. `about` is where a tap goes: {"message": id}, {"job": id} or
     {"answer": id}. In quiet hours it makes no sound, nor while the owner is
     known to be on a call or in a Focus (presence.py), unless `sound` says so.
-    Never raises."""
+    `house_alarm`: smoke, water and the like, which goes even to a line that's
+    shut. Never raises."""
     try:
         phones = _phones(line) if line and ready() else []
-        if not phones:
+        if not phones or not house_alarm and shut(line):
             return False
         aps = {"alert": {"title": _cut(title, TITLE_MAX), "body": _cut(text, TEXT_MAX)}}
         if (not household.is_quiet() and not presence.keep_it_down(line)) if sound is None else sound:

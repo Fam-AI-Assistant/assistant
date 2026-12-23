@@ -113,7 +113,7 @@ def jobs_page(line: str, bound: str, now: float) -> dict:
 def panel(which: str, line: str, bound: str, now: float | None = None) -> dict | None:
     """One of the app's panels, or None if there isn't one by that name on this line."""
     now = time.time() if now is None else now
-    if which in dashboards.TITLES:
+    if which in dashboards.TITLES and (which not in dashboards.FOLLOWED or household.sees_followed(line)):
         return dashboards.page(which, now)
     if which == "plan" and household.may(line, "usage"):
         return plan_page(now) if household.sees_plan(line) else own_page(line, bound, now)
@@ -189,7 +189,7 @@ def home(line: str, person: str, bound: str, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     wanted = (("documents", lambda: _documents(line, bound, now)), (None, lambda: _messages(line, bound, now)),
               ("reminders", lambda: _reminder(person, now)), ("jobs", lambda: _working(line, bound, now)),
-              ("weather", lambda: _first_row("weather", now)), (None, lambda: _first_row("scores", now)),
+              ("weather", lambda: _first_row("weather", now)), (None, lambda: _first_row("scores", now) if household.sees_followed(line) else []),
               ("usage", lambda: _plan(line, bound, now)))
     tiles = []
     for item, make in wanted:

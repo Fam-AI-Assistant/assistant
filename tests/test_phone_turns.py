@@ -26,7 +26,7 @@ from tests.test_walls import HOUSE, MAIL_SEND, OWNER
 import numpy as np
 
 from assistant import (
-    brain, console, deferred, desk, devices, household as hh, json_state, line_quiet, lockdown, main, models, notes_tool,
+    brain, console, deferred, desk, devices, handsfree, household as hh, json_state, line_quiet, line_walls_check, lockdown, main, models, notes_tool,
     phone_door, phone_replies, phone_turns, private_logs, signals, spend_gate, talk_line, transcript,
     web_guard)
 
@@ -701,7 +701,7 @@ class TheLine(PhoneCase):
     async def test_the_next_ones_never_hear_the_last_ones(self):
         await self.say("hello")
         self.hand_on()
-        theirs = APhone("Alex's phone").paired()
+        theirs = APhone("Alex's phone", "alex@example.com").paired()
         got = await self.say("say that again", phone=theirs)
         self.assertEqual(said(got), ["Sure."])                             # asked of their own conversation
         self.assertEqual(self.kept(), [(False, "say that again"), (True, "Sure.")])
@@ -709,7 +709,7 @@ class TheLine(PhoneCase):
     async def test_nor_when_finished_jobs_are_asked_for_first(self):
         await self.say("hello")
         self.hand_on()
-        theirs = APhone("Alex's phone").paired()
+        theirs = APhone("Alex's phone", "alex@example.com").paired()
         phone = next(p for p in devices.every() if p.id == theirs.id)
         await self.line.tell(phone, str(uuid.uuid4()), phone_replies.Reply("x"), False)
         self.assertEqual(self.line._last, [])
@@ -968,6 +968,124 @@ class Kept(PhoneCase):
         for t in threads:
             t.join(5)
         self.assertEqual(order, ["the Mac", "phone"])
+
+
+# ---- somebody else's phone, and room for them all -------------------------------------------------------------------
+
+class Several(PhoneCase):
+    """Four adults, each with a phone and a Tailscale login of their own."""
+    WHO = ("sam", "alex", "kim", "pat")
+
+    def setUp(self):
+        super().setUp()
+        d = copy.deepcopy(HOUSE)
+        for who in ("kim", "pat"):
+            d["people"][who] = {"name": f"{who.title()} Example", "tier": "adult"}
+            d["lines"][f"{who}-phone"] = {"person": who, "device": "their phone", "on": []}
+        hh.save(d)
+        hh.answer("pat", on=["jobs"])
+        self.theirs = {"sam": self.phone, **{who: APhone(f"{who}'s phone", f"{who}@example.com").paired(f"{who}-phone")
+                                             for who in self.WHO[1:]}}
+        self.patch(phone_turns, "ROOM_S", 0.3)
+        self.patch(phone_turns, "ROOM_LOOK_S", 0.02)
+
+    async def says(self, who, text="hello"):
+        return said(await self.say(text, phone=self.theirs[who]))
+
+    async def busy(self, who):
+        """One whose answer has begun and doesn't end."""
+        Claude.script = [[words("It starts. "), "hang"]]
+        message, task = self.later("a long one", phone=self.theirs[who])
+        await self.until(lambda: (at := self.phones.lines.get(f"{who}-phone")) and at.message == message and at.mouth.said)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        return message, task
+
+    def awake(self):
+        return {line for line, at in self.phones.lines.items() if at.awake}
+
+    async def test_each_has_a_conversation_of_their_own(self):
+        await self.says("sam", "a secret of Sam's")
+        await self.says("alex", "a secret of Alex's")
+        self.assertEqual(self.kept(), [(False, "a secret of Sam's"), (True, "Sure.")])
+        self.assertEqual(self.kept("alex-phone"), [(False, "a secret of Alex's"), (True, "Sure.")])
+        got = json.loads((await self.get("/thread", self.theirs["alex"]))[2])
+        self.assertNotIn("Sam", str(got["entries"]))
+        for made, line in zip(Talker.made, (OWNER, "alex-phone")):
+            self.assertEqual("Alex Example" in made.options.system_prompt["append"], line == "alex-phone")
+
+    async def test_the_one_idle_longest_makes_room(self):
+        for who in ("alex", "sam", "kim"):
+            await self.says(who)
+        await self.says("alex")                                            # so Sam's has been idle longest
+        self.assertEqual(self.awake(), {OWNER, "alex-phone", "kim-phone"})
+        self.assertEqual(await self.says("pat"), ["Sure."])
+        self.assertEqual(self.awake(), {"alex-phone", "kim-phone", "pat-phone"})
+        self.assertEqual(await self.says("sam"), ["Sure."])                # and it's opened again when it's asked
+        self.assertEqual(len(self.awake()), 3)
+
+    async def test_with_all_three_in_the_middle_of_something(self):
+        for who in self.WHO[:3]:
+            await self.busy(who)
+        self.assertEqual(await self.says("pat", "is there room?"), [phone_turns.NO_ROOM])
+        self.assertEqual((self.kept("pat-phone"), len(self.awake())), ([], 3))       # nothing of it was in a conversation
+        status, raw = await self.post("/finished", {"id": str(uuid.uuid4())}, self.theirs["pat"])
+        self.assertEqual((status, told(raw)[-1]), (200, {"done": phone_turns.BUSY}))
+        self.patch(phone_turns, "ROOM_S", 5)
+        waiting = asyncio.ensure_future(self.says("pat"))
+        await asyncio.sleep(0.1)
+        self.assertFalse(waiting.done())
+        await self.post("/stop", {"id": self.phones.lines["kim-phone"].message}, self.theirs["kim"])
+        self.assertEqual(await waiting, ["Sure."])                         # one of them ended while it waited
+
+    async def test_with_no_room_stopping_and_muting_still_work(self):
+        hh.answer("pat", on=["jobs", "hands_free"])
+        for who in self.WHO[:3]:
+            await self.busy(who)
+        ended = []
+        self.patch(self.phones.talks, "end", lambda phone: ended.append(phone.id))
+        rows = await self.say("stop listening", phone=self.theirs["pat"])
+        self.assertIn({"hands_free": "off"}, [{k: r[k]} for r in rows for k in r if k == "hands_free"])
+        self.assertEqual(ended, [self.theirs["pat"].id])
+        self.assertEqual(said(rows), [handsfree.SAYS["off"]])
+        self.assertEqual(said(await self.say("mute yourself", phone=self.theirs["pat"])), ["Muted."])
+        self.assertIn(self.theirs["pat"].id, self.phones.lines["pat-phone"]._muted)
+        line = self.phones.lines["pat-phone"]
+        self.assertFalse(line.needs_no_room("say that again", "", None))        # there's nothing to say again
+        self.assertFalse(line.needs_no_room("what's for dinner", "", None))
+        self.assertEqual(len(self.awake()), 3)
+
+    async def test_with_no_room_the_end_of_a_message_still_stops_it(self):
+        hh.answer("pat", on=["hands_free"])
+        line = self.phones.line(devices.of("pat")[0])
+        for source, heard in ((handsfree.WAKE, True), (handsfree.FOLLOW, False)):
+            told_it, ended = [], []
+            line.ended = ended.append
+            reply = mock.Mock(add=lambda **k: told_it.append(k))
+            await line.no_room(devices.of("pat")[0], reply, "Is it raining? Stop listening.", False, "", mock.Mock(source=source))
+            self.assertEqual((told_it[0], len(ended)), ({"hands_free": "off"}, 1), source)
+            self.assertEqual(any("heard" in k for k in told_it), heard, source)
+
+    async def test_two_at_once_dont_both_take_the_last_place(self):
+        for who in ("sam", "alex"):
+            await self.busy(who)
+        Claude.script = []
+        got = await asyncio.gather(self.says("kim"), self.says("pat"))
+        self.assertEqual(got, [["Sure."], ["Sure."]])
+        self.assertLessEqual(len(self.awake()), 3)
+
+    async def test_nobody_elses_message_ends_an_answer(self):
+        message, _ = await self.busy("alex")
+        status, _ = await self.post("/stop", {"id": message}, self.theirs["sam"])
+        self.assertEqual(status, 404)
+        self.assertTrue(self.phones.lines["alex-phone"].busy)
+
+    async def test_while_the_wall_check_has_theirs_shut(self):
+        self.patch(line_walls_check, "closed", lambda line, *items: line != OWNER)
+        got = await self.says("alex", "anything")
+        self.assertTrue(got and "Sure." not in got, got)
+        self.assertEqual([m for m in Talker.made if m.said], [])           # no model heard it
+        self.assertEqual((await self.get("/thread", self.theirs["alex"]))[0], 503)
+        self.assertEqual(await self.says("sam"), ["Sure."])
 
 
 if __name__ == "__main__":

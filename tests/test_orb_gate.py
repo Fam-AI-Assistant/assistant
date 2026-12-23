@@ -183,7 +183,7 @@ class Clicked(InIt):
 
     def test_nor_how_anything_is_now(self):
         """Every one that can be opened, with all of it answered already: who's listed, how it talks, what's open."""
-        self.run_it(self.answering(self.but(the_mac=["yes", "no", *["read"] * 3, *[""] * 6], quiet_hours=["other", "10 pm", "6 am"]),
+        self.run_it(self.answering(self.but(the_mac=["yes", "no", *["read"] * 3, *[""] * 7], quiet_hours=["other", "10 pm", "6 am"]),
                                    ["", "", ""]))
         self.assertEqual(hh.mac_level("mail"), hh.READ)
         config.apply(ptt_key="f19", voice="bf_emma")

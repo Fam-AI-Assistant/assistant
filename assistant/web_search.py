@@ -13,10 +13,11 @@ words only.
 On a line of their own, everybody but the owner has a number of searches a day,
 pictures too, which is the owner's to say (household.Answers.searches_a_day), so
 one afternoon can't use up the house's. The shared Mac, where nobody can tell
-who's asking, has none yet.
+who's asking, has a number of its own for everybody there together. Until the
+owner has answered for it (mac_use.py), it has none, and a log of 90 days.
 
 A search at the shared Mac is written down for the owner, refused ones too. So
-are other people's, for as long as the owner said (log_days; 0 is no log). A
+are other people's. Each for as long as the owner said (log_days; 0 is no log). A
 child's is kept with the child's own things, where their grown-ups can ask
 about it (family_tools.py); the others' only the owner can open. Each of them
 is told (family_tools.about). The owner's own never are.
@@ -101,10 +102,11 @@ def _count(add: int = 0) -> int:
 
 
 def _todays(line: str | None) -> None:
-    """One more of this person's searches for today, or Refused. A count that's
+    """One more of this person's searches for today, or the Mac's, or Refused. A count that's
     damaged, or can't be kept, is used up."""
-    me = household.line(line).person
-    most = None if me is None or me.tier == household.OWNER else me.answers.searches_a_day
+    here = household.line(line)
+    me = here.person
+    most = None if not me and not here.card.given_as or here.tier == household.OWNER else here.answers.searches_a_day
     if most is None:
         return
     if not most:
@@ -113,7 +115,7 @@ def _todays(line: str | None) -> None:
         folder = private_logs.owner_only(private_logs.HOME / "web")
         with open(os.open(folder / "searches.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            f, day = folder / f"today-{me.id}.json", time.strftime("%Y-%m-%d")
+            f, day = folder / (f"today-{me.id}.json" if me else "the-macs-today.json"), time.strftime("%Y-%m-%d")
             try:
                 got = json_state.strict(f.read_text(encoding="utf-8")) if f.exists() else {}
                 n = int(got["count"]) if got.get("day") == day else 0
@@ -235,7 +237,8 @@ def _owners_log(person: str) -> Path:
 def _log_of(line: str | None) -> tuple[Path, int] | None:
     """Where this line's searches are written down and for how many days, or None."""
     if household.shared(line):
-        return private_logs.HOME / "logs" / "shared-searches.jsonl", LOG_DAYS
+        card = household.line(line).card
+        return private_logs.HOME / "logs" / "shared-searches.jsonl", card.log_days if card.given_as else LOG_DAYS
     me = household.line(line).person
     if me is None or me.tier == household.OWNER:
         return None

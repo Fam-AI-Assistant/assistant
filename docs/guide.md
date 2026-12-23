@@ -290,18 +290,23 @@ work each lock and door once while you're standing beside it.
 ## 8. The rest of the household
 
 At the Mac everybody talks to the same assistant, and it can't tell who's talking.
-So what you open there, you open to whoever is in the room. In this version nobody
-but you can have a phone on it.
+So what you open there, you open to whoever is in the room. A phone is different: it's
+one person's own line. Another adult can have the app on theirs, with only what you say
+it may have: [Your iPhone](phone.md), "Somebody else's phone". A child or a guest can't
+yet.
 
 - **You're the owner.** Only you change how it's set up, at the keyboard.
 - **Children can use the Mac.** What the Mac may do is your answer. As it comes,
   its searches are filtered for a child and its language is clean. No filter
-  catches everything.
+  catches everything. The filter, how many searches a day, how long they're
+  written down, scary pictures and the shared lists are asked with the rest about
+  the Mac.
 - **Tell people it's there,** guests too: that it keeps what's said to it, on this
   Mac, for 90 days, and that the words go to Claude.
 
 **Check:** `.venv/bin/python -m assistant.mac_use show` says what's open at the Mac
-to anybody who walks up to it. Read it as if you were a visitor.
+to anybody who walks up to it. Read it as if you were a visitor. If another adult has a
+phone here, `.venv/bin/python -m assistant.phone_pair list` says whose each one is.
 
 ## 9. Changing your mind
 

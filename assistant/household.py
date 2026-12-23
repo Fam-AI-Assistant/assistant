@@ -595,6 +595,13 @@ def sees_plan(line_id: str | None) -> bool:
     return may(line_id, "usage") and tier(line_id) == OWNER
 
 
+def sees_followed(line_id: str | None) -> bool:
+    """Whether the teams, news and stocks the owner follows are shown here: on
+    their own line and the Mac, and with somebody else once the owner has given
+    them the briefing, which is made of the same."""
+    return line_id == MAC or tier(line_id) == OWNER or may(line_id, "briefing")
+
+
 def looks_after(house: Household, who: str, child: str) -> bool:
     """Whether this person is one of that child's grown-ups: the owner, and any
     adult the owner named for them. One who isn't an adult any more isn't one."""
@@ -663,12 +670,13 @@ def suggested(who: str) -> tuple[list[str], dict]:
     return ["shared_lists", "web_search"], alike       # a guest, and the Mac
 
 
-def answer(who: str, on: list[str] | None = None, **given) -> Household:
+def answer(who: str, on: list[str] | None = None, then: str = "", **given) -> Household:
     """Saves the owner's answers for one person, or for the Mac (household.MAC).
     What isn't given stays as it was, or is the least it could mean. `on` is what
     their line has switched on, in place of what it had; the house, and what the
-    Mac opens of the owner's, aren't answered here. An answer that makes no sense
-    is a Problem. Only the owner at the Mac gets here."""
+    Mac opens of the owner's, aren't answered here. `then` is what they were
+    when it was asked: if they're something else by now, nothing is saved. An
+    answer that makes no sense is a Problem. Only the owner at the Mac gets here."""
     for name, value in given.items():
         _need(name in _ANSWERS and (name == "searches_a_day" and value is None or _ANSWERS[name](value) is not None),
               "that isn't an answer we know")
@@ -681,6 +689,7 @@ def answer(who: str, on: list[str] | None = None, **given) -> Household:
         _need(isinstance(entry, dict), "nobody here by that name")
         now = MAC if mac else entry.get("tier")
         _need(now != OWNER, "the owner's own answers are their settings, not these")
+        _need(then in ("", now), "the household was changed somewhere else while you were answering")
         adults = {pid for pid, tier_ in _tiers(data).items() if tier_ == ADULT}
         _need(not given.get("grown_ups") or now == KID and set(given["grown_ups"]) <= adults,
               "only an adult here can look after a child")
@@ -814,9 +823,10 @@ def phone_line_id(person: str) -> str:
 def phone_line(person: str, on: list[str] | None = None) -> str:
     """The line this person's phones use, made the first time: the owner's with
     what we recommend, anybody else's with nothing on until the owner has
-    answered for them (answer). All their phones share it. `on`: what the owner
-    picked, in place of what was on. Only the owner at the Mac gets here:
-    pairing, after their yes (phone_pair.py), and setup's phone step."""
+    answered for them (answer; only an adult's is ever paired, phone_pair.py).
+    All their phones share it. `on`: what the owner picked, in place of what was
+    on. Only the owner at the Mac gets here: pairing, after their yes
+    (phone_pair.py), and setup's phone step."""
     lid = phone_line_id(person)
 
     def with_it(data: dict) -> dict:

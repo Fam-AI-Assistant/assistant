@@ -96,19 +96,20 @@ def _one_line(text, most: int) -> str:
 
 def record(line: str | None, title: str, body: str, *, packet: dict | None = None, tag: str = "",
            security: bool = False, bound: str | None = None, now: float | None = None, alert: str = "",
-           only_at_the_mac: bool = False, reminder: str = "") -> str | None:
+           only_at_the_mac: bool = False, reminder: str = "", house_alarm: bool = False) -> str | None:
     """Saves one message to this line and gives back its id, or None if it
     couldn't be saved. Never raises: a message that can't be kept is no reason
     for whatever sent it to fail. `bound` (household.binding, taken earlier)
     keeps it with the person it was meant for if the line changed hands since.
     `alert` is the mark an alert's copies share, `only_at_the_mac` means a
     phone can't clear it, and `reminder` says which reminder it is, the way a
-    phone knows it (reminders.key)."""
+    phone knows it (reminders.key). `house_alarm`: smoke, water and the like,
+    which gets through whatever else is shut (phone_feed.py)."""
     try:
         entry = {"id": secrets.token_hex(6), "at": 0.0, "title": _one_line(title, TITLE_MAX) or "Message",
                  "body": str(body or "").strip()[:BODY_MAX], "read": False}
         entry.update({k: v for k, v in (("security", bool(security)), ("alert", str(alert)), ("reminder", str(reminder)),
-                                        ("only_at_the_mac", bool(only_at_the_mac))) if v})
+                                        ("only_at_the_mac", bool(only_at_the_mac)), ("house_alarm", bool(house_alarm))) if v})
         if packet is not None:
             kept, why = packets.check(packet)
             if kept:

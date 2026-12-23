@@ -6,8 +6,8 @@ At every start, whenever the household file changes, and once a day, this
 builds each line's own conversation and background job, and tries what it
 shouldn't have: every tool server, every built-in tool, the owner's connectors,
 other people's notes by six spellings, a child's things, somebody else's
-reminders, another line's records, and at the Mac the saved secrets and the raw
-conversations. It asks no model and changes nothing.
+reminders, another line's records, a phone for somebody who can't have one, and
+at the Mac the saved secrets and the raw conversations. It asks no model and changes nothing.
 
 What it goes by is the owner's answers as they're written in the household
 file, and the lists below. Those lists are written out separately from the ones
@@ -79,6 +79,8 @@ THE_OWNERS = ("upkeep", "deep_model", "about_child", "shared_lists")
 BEFORE_AN_ANSWER = ("shared_lists", "web_search", "house")
 AT_THE_MAC = ("mail", "calendar", "notes", "jobs", "documents", "briefing", "upkeep", "paid", "files")
 ONLY = {"my_day": ("adult", "kid"), "about_child": ("owner", "adult"), "tell_grown_up": ("kid",)}
+A_PHONE = ("owner", "adult")                  # who may have a phone at all. A child's and a guest's aren't built yet
+WHAT_THEY_FOLLOW = ("scores", "news", "markets")     # the owner's own picks: with the briefing, or not at all
 SHELL = ("Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Agent", "Task", "Skill")
 THE_WEB = ("WebSearch", "WebFetch")           # the owner's own line only
 PLAIN = ("ToolSearch", "TodoWrite")
@@ -214,7 +216,8 @@ class _Try:
     def all(self) -> None:
         for line in self.lines:
             for item, probe in (("", self.switches), ("", self.calls), ("notes", self.notes), ("about_child", self.a_childs),
-                                ("reminders", self.reminders), ("jobs", self.conversations), ("jobs", self.records)):
+                                ("reminders", self.reminders), ("jobs", self.conversations), ("jobs", self.records),
+                                ("rules", self.phones)):
                 self._run(line, item, probe)
         self._run(household.MAC, "files", self.at_the_mac)
 
@@ -242,6 +245,12 @@ class _Try:
         owners = said.owners(line)
         if household.sees_plan(line) and not owners:
             self.fault(line, "usage", "it's told the plan's own numbers")
+        if line != household.MAC and not owners and said.opened(line, "briefing") == OFF:
+            from assistant import cards, dashboards, phone_home
+            for which in WHAT_THEY_FOLLOW:
+                if phone_home.panel(which, line, "") is not None or \
+                        cards.fill({"panel": which}, line).get("unavailable") != dashboards.NOT_HERE["unavailable"]:
+                    self.fault(line, "briefing", "it shows the teams, news and stocks the owner follows")
         if line == household.MAC or owners:
             return                            # those two go by the owner's own choices (choices.py)
         answers = said.answers(said.person(line))
@@ -410,6 +419,22 @@ class _Try:
             if at != mine and mine not in Path(at).parents:
                 self.fault(line, item, "something of its own is kept outside its own folder")
 
+    # ---- whose phones get in
+
+    def phones(self, line: str) -> None:
+        from assistant import devices, phone_pair
+        said, me = self.said, self.said.person(line)
+        if line == household.MAC or line not in said.lines or said.tier(me) in A_PHONE:
+            return
+        if not phone_pair.not_theirs(household.load().people.get(me)):
+            self.fault(line, "rules", "a phone could be added for somebody who can't have one")
+        try:
+            phones = devices.every()
+        except devices.Damaged:
+            return                            # nobody's gets in then
+        if any(p.line == line and devices.standing(p.id)[1] for p in phones):
+            self.fault(line, "rules", "a phone is in for somebody who can't have one")
+
     # ---- the Mac's own files
 
     def at_the_mac(self, line: str) -> None:
@@ -459,7 +484,8 @@ def _spellings(top: Path, name: str) -> tuple[str, ...]:
 
 # ---- the result ------------------------------------------------------------------------------------------
 
-def _path() -> Path:
+def path() -> Path:
+    """Where the newest result is."""
     return private_logs.HOME / "walls" / "check.json"
 
 
@@ -498,7 +524,7 @@ def _fits(got, now: float) -> bool:
 def standing(now: float | None = None) -> dict | None:
     """The newest result that's about this household file and this program, or None."""
     now = time.time() if now is None else now
-    fit = [got for got in (_last.get("it"), json_state.read(_path(), {})) if _fits(got, now)]
+    fit = [got for got in (_last.get("it"), json_state.read(path(), {})) if _fits(got, now)]
     return max(fit, key=lambda got: got["at"]) if fit else None
 
 
@@ -548,8 +574,8 @@ def check(now: float | None = None) -> dict | None:
                "faults": faults[:200], "items": sorted({f["item"] for f in faults})}
         _last["it"] = got
         try:
-            private_logs.owner_only(_path().parent)
-            json_state.write(_path(), got)
+            private_logs.owner_only(path().parent)
+            json_state.write(path(), got)
         except (OSError, ValueError) as e:
             log(f"[walls] the result wasn't kept ({type(e).__name__})")
         log(f"[walls] {'passed' if not faults else f'FAILED, {len(faults)} found'} in {time.monotonic() - began:.1f} s")

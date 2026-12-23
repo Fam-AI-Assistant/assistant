@@ -23,9 +23,9 @@ enum DoorError: Error, Equatable {
         case .noAnswer:
             return "The Mac isn't answering. Check that Tailscale is on, on this phone and on the Mac, and that the Mac is on and awake."
         case .anotherLogin:
-            return "The Mac turned this phone away. Tailscale here has to be signed in with the same account as on the Mac."
+            return "The Mac turned this phone away. Tailscale here has to be signed in as the person whose phone this is: for the owner's, the same account as on the Mac. If you're adding this phone, start again at the Mac for a new code."
         case .notPaired:
-            return "The Mac doesn't know this phone any more. Add it again: open Phone in setup at the Mac, then scan the new code here."
+            return "The Mac doesn't know this phone any more. Whoever looks after the assistant adds it again at the Mac: their own phone in setup, under Phone, and anybody else's in Terminal, with python -m assistant.phone_pair. Then scan the new code here."
         case .clock:
             return "This phone's clock and the Mac's don't agree. Turn on Set Automatically for the date and time on both."
         case .notHere:

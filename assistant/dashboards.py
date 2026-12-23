@@ -43,7 +43,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from assistant import (
-    cards, config, dash_markets, dash_news, dash_scores, heartbeat, json_state, private_logs, weather_here)
+    cards, config, dash_markets, dash_news, dash_scores, heartbeat, household, json_state, private_logs,
+    weather_here)
 from assistant.vlog import log
 
 PANELS = {"scores": (dash_scores, "teams"), "news": (dash_news, "topics"), "markets": (dash_markets, "tickers")}
@@ -268,7 +269,13 @@ def _stale(v: dict) -> str:
     return "some of its feeds aren't answering, so it may be out of date" if v.get("failing") else ""
 
 
+FOLLOWED = ("scores", "news", "markets")      # what the owner picked. The weather is only home's
+NOT_HERE = {"unavailable": "what's followed isn't shown on this line"}
+
+
 def fill_scores(card: dict, line, now: float) -> dict:
+    if not household.sees_followed(line):
+        return dict(NOT_HERE)
     wanted("scores", now)
     if not follows("scores"):
         return {"unavailable": "no team is followed yet"}
@@ -280,6 +287,8 @@ def fill_scores(card: dict, line, now: float) -> dict:
 
 
 def fill_news(card: dict, line, now: float) -> dict:
+    if not household.sees_followed(line):
+        return dict(NOT_HERE)
     wanted("news", now)
     if not follows("news"):
         return {"unavailable": "no news topic is followed"}
@@ -293,6 +302,8 @@ def fill_news(card: dict, line, now: float) -> dict:
 
 
 def fill_markets(card: dict, line, now: float) -> dict:
+    if not household.sees_followed(line):
+        return dict(NOT_HERE)
     wanted("markets", now)
     v = view("markets", now)
     sym = dash_markets.symbol_for(card.get("key"), v)
@@ -426,7 +437,7 @@ def main(argv: list[str]) -> int:
                 return 2
         return 0
     if argv[:1] == ["show"] and len(argv) in (2, 3) and argv[1] in cards.PANELS:
-        got = cards.fill({"panel": argv[1], "key": argv[2] if len(argv) == 3 else ""}, None)
+        got = cards.fill({"panel": argv[1], "key": argv[2] if len(argv) == 3 else ""}, household.MAC)
         print(got["text"])
         return 0 if not got.get("unavailable") else 1
     if argv[:1] == ["find"] and len(argv) >= 3 and argv[1] in dash_scores.LEAGUES:

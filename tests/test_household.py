@@ -241,5 +241,14 @@ class ABadFile(Case):
         hh.change(lambda data: {**data, "assistant": "Rowan"})
         self.assertEqual(hh.assistant_name(), "Rowan")
 
+    def test_answers_asked_about_an_adult_are_never_saved_for_a_child(self):
+        hh.save(GOOD)
+        before = hh.path().read_text()
+        with self.assertRaisesRegex(hh.Problem, "changed somewhere else"):
+            hh.answer("robin", on=["web_search"], then="adult")
+        self.assertEqual(hh.path().read_text(), before)
+        hh.answer("robin", on=["web_search"], then="kid")
+        self.assertEqual(hh.load().people["robin"].answers.given_as, "kid")
+
     def test_it_sits_in_the_assistants_own_folder(self):
         self.assertEqual(hh.path().parent, config.HOME)

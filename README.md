@@ -71,9 +71,13 @@ above as well.
   menu, and not tried with a real phone or a real voice yet
   (`docs/hands-free.md`).
 
-**Not here yet:** phones for anyone else in the household. At the Mac everyone
-talks to the same assistant, and it can't tell who's talking. Your phone, if you
-add one, is the only line that's yours alone.
+- That app on another adult's iPhone too, as a line of their own, with only what
+  you say it may have (`docs/phone.md`, "Somebody else's phone"). Not tried with
+  a real phone yet either.
+
+**Not here yet:** phones for children and guests. At the Mac everyone talks to
+the same assistant, and it can't tell who's talking. A line that's one person's
+alone is the one on their phone.
 
 ## Before you install: use at your own risk
 

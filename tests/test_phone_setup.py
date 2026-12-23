@@ -369,6 +369,14 @@ class TheParts(PhoneCase):
         self.assertTrue(self.go("off"))
         self.assertIn("No phone has been added.", self.said)
 
+    def test_somebody_elses_has_a_second_step_of_its_own(self):
+        self.go()
+        APhone("Alex's phone", "alex@example.com").paired("alex-phone")
+        self.said.clear()
+        self.assertTrue(self.go("off", **{"phone.off": "Alex's phone", "phone.off sure": "yes"}))
+        self.assertIn(phone_pair.THEN_THEIRS, " ".join(self.said))
+        self.assertNotIn(phone_pair.THEN, " ".join(self.said))
+
     def test_a_program_that_isnt_running_is_waited_for(self):
         self.go()
         heartbeat.forget(heartbeat.PROGRAM)

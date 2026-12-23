@@ -29,7 +29,7 @@ from tests.test_reminders import NOW
 from tests.test_walls import HOUSE, OWNER
 
 from assistant import (
-    alert_outbox, alerts, apns, config, credentials, dashboards, deferred, devices, household as hh, json_state, live_activity, messages,
+    alert_outbox, alerts, apns, config, credentials, dashboards, deferred, devices, household as hh, json_state, line_walls_check, live_activity, messages,
     morning_recap, phone_door, phone_feed, private_logs, reminders, setup_phone, setup_record, system_check)
 
 KEY_ID, TEAM = "TESTKEY001", "TESTTEAM01"
@@ -447,6 +447,16 @@ class AnAlert(PushCase):
             self.assertEqual((went["push"], went["email"]), (False, True), answer)
         self.assertEqual(self.mailed.call_count, 3)
 
+    def test_while_somebody_elses_line_is_shut_only_a_house_alarm(self):
+        self.a_phone("alex-phone", THERE)
+        self.patch(line_walls_check, "closed", lambda line, *items: line != OWNER)
+        self.assertFalse(apns.message("alex-phone", "0" * 12, "Hello", "Something of theirs"))
+        self.assertFalse(alerts.adult("alex", "Hello", "Something of theirs")["push"])
+        self.assertEqual(self.apple.bodies(), [])
+        alerts.owner("Smoke in the house", "The hall's sensor went off.", security=True, loud=True, kind=hh.ALARM)
+        self.assertEqual(sorted(p["path"].rpartition("/")[2] for p in self.apple.got if "Smoke" in json.dumps(p["body"])), sorted([HERE, THERE]))
+        self.assertTrue(apns.message(OWNER, "0" * 12, "Hello", "The owner's own"))
+
     def test_a_security_alert_is_emailed_too(self):
         went = alerts.owner("A phone was added", "Was it you?", security=True)
         self.assertEqual((went["push"], went["email"]), (True, True))
@@ -668,6 +678,13 @@ class Cards(PushCase):
         self.assertEqual((aps["event"], aps["dismissal-date"], aps["content-state"]["ended"]), ("end", int(NOW + 25 + 3600), round(NOW + 20)))
         self.assertNotIn("cheapest", json.dumps(self.apple.got))
         self.assertEqual((self.cards(), live_activity.look(NOW + 30)), ({}, 0))
+
+    def test_a_shut_line_has_none_moved(self):
+        self.up()
+        deferred._set(OWNER, self.job["id"], state=deferred.PAUSED)
+        with mock.patch.object(apns, "shut", lambda line: True):
+            self.assertEqual(live_activity.look(NOW + 10), 0)
+        self.assertEqual(live_activity.look(NOW + 15), 1)
 
     def test_one_still_true_is_said_again_quietly_before_ios_doubts_it(self):
         self.up()

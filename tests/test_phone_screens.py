@@ -189,6 +189,27 @@ class Panels(Phoned):
         self.assertEqual({k for k, v in ui_control.PLACES.items() if v[2] == "panels"}, {*screen_tools.PANELS})
         self.get("/panel?which=secrets", 404)
 
+    def test_what_the_owner_follows_goes_to_another_adult_with_the_briefing(self):
+        hh.answer("alex", on=["documents"])
+        alexs = door_tests.APhone("Alex's phone", door_tests.ALEXS).paired("alex-phone")
+        self.patch(phone_home, "_first_row", lambda which, now: [{"kind": which, "title": which, "text": "x", "open": {"what": which}}])
+        glass = ui_control.OnPhone("alex-phone", self.screens.queue, lambda: next(p for p in devices.every() if p.id == alexs.id),
+                                   lambda: ("", ""), lambda: "")
+        for given in (False, True):
+            if given:
+                hh.answer("alex", on=["documents", "briefing"])
+            for which in ("scores", "news", "markets"):
+                self.get(f"/panel?which={which}", 200 if given else 404, phone=alexs)
+                filled = cards.fill({"panel": which}, "alex-phone").get("unavailable")
+                self.assertEqual(filled == dashboards.NOT_HERE["unavailable"], not given, which)
+                self.assertEqual("isn't on this line" in glass.why_not("show", {"what": which}), not given, which)
+            self.get("/panel?which=weather", phone=alexs)
+            tiles = {t["kind"] for t in self.get("/home", phone=alexs)["tiles"]}
+            self.assertEqual(("weather" in tiles, "scores" in tiles), (True, given))
+            self.get("/panel?which=news")                                  # the owner's own, either way
+            self.assertTrue(all(hh.sees_followed(line) for line in (OWNER, hh.MAC)))
+        self.assertFalse(hh.sees_followed(None))
+
     def test_the_plan_and_jobs_only_with_their_items(self):
         self.off_the_menu("usage")
         self.off_the_menu("jobs")

@@ -681,6 +681,9 @@ def about(line: str | None) -> str:
     if me is not None and me.tier not in (OWNER, KID) and household.may(line, "web_search") and me.answers.log_days:
         said.append(f"What they look up on the web is written down for the owner and kept {me.answers.log_days} days. Tell them so "
                     "the first time they look something up, and whenever they ask.")
+    card = household.line(line).card          # the Mac's own, once the owner has answered for it
+    if card.given_as and card.log_days and household.may(line, "web_search"):
+        said.append(f"What's looked up here is written down for the owner and kept {card.log_days} days. Say so whenever somebody asks.")
     if me is not None and me.tier == KID:
         said.append(_to_a_child(house, me, line))
     return " ".join(said)

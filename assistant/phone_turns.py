@@ -62,7 +62,11 @@ The newest message is the one that's answered: something said that took longer
 to make out than what was sent after it is stopped, not answered over it.
 
 A conversation is opened by the first message and let go once the line has
-been idle a while. Taking a phone off, or its line going to someone else, ends
+been idle a while. Each one that's open takes memory, so at most three phones'
+are at once, all the phones there are counted together (Phones._room): for a
+fourth, the one that has been idle longest is let go. When all three are in the
+middle of something, a message waits a moment for room, and is then told to try
+again. Taking a phone off, or its line going to someone else, ends
 what it was in the middle of. Each turn's words are kept only in the
 conversation of whoever has the line.
 """
@@ -70,6 +74,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import concurrent.futures
 import contextlib
 import queue
@@ -92,9 +97,11 @@ TEXT_MOST = 20_000
 ANSWER_WAIT_S = 300                           # a question on a phone, before no answer counts as no
 PHOTO_MOST = 3_500_000                         # bytes of a photo: in base64, under the 5 MB Claude takes
 PIECE = 48_000                                # bytes of sound in a frame: about a second
-LOOK_S = 2
+LOOK_S, ROOM_LOOK_S = 2, 0.25
 TOUCH_S, TIDY_S = 30, 3600
 IDLE_S = 30 * 60                              # then the conversation is let go; the next message opens it again
+AWAKE_MOST, ROOM_S = 3, 20                    # phones' conversations open at once, and how long a message waits for room
+NO_ROOM = "I'm busy with other people right now. Try me again in a minute."
 PAGE = 100                                    # of the conversation at a time
 CALL_S = 20                                   # for the program's own loop to take something
 NO_SENSE = (400, {"error": "that made no sense"})
@@ -335,9 +342,7 @@ class PhoneLine(talk_line.TalkLine):
             reply.finish(NOTHING)
             return
         await self._whose(phone)
-        stops = ""
-        if not photo and await asyncio.to_thread(household.may, self.line, handsfree.ITEM):
-            left, stops = handsfree.cue(text, closing=how is not None)
+        left, stops = await asyncio.to_thread(self._stops, text, photo, how)
         if stops:
             reply.add(hands_free=stops)
             if stops == handsfree.OFF:
@@ -530,8 +535,43 @@ class PhoneLine(talk_line.TalkLine):
 
     # ---- letting it go -----------------------------------------------------------------------------------------
 
-    async def let_go_if_idle(self) -> bool:
-        most = warmup.PING_FOR_S if warmup.keeps_warm() else IDLE_S
+    def _stops(self, text: str, photo: str, how: handsfree.How | None) -> tuple[str, str]:
+        """(what's left to answer, how they asked it to listen less, or ""). Reads a file."""
+        if photo or not household.may(self.line, handsfree.ITEM):
+            return text, ""
+        return handsfree.cue(text, closing=how is not None)
+
+    def needs_no_room(self, text: str, photo: str, how: handsfree.How | None) -> bool:
+        """Nothing at all, "stop listening", or one of the program's own buttons: none of those opens a conversation."""
+        text = " ".join(text.split())
+        if not text or not self._stops(text, photo, how)[0]:
+            return True
+        verb = None if photo else console.match(text, household.assistant_name(), line=self.line)
+        return verb in console.BUTTONS and (verb != "replay" or bool(self._last))
+
+    async def no_room(self, phone: devices.Phone, reply: phone_replies.Reply, text: str, sound: bool, photo: str = "",
+                      how: handsfree.How | None = None) -> None:
+        """Too many others are being answered. Said, and nothing of it is in the conversation: they'll ask again."""
+        stops = (await asyncio.to_thread(self._stops, text, photo, how))[1]
+        if stops:                             # that much is done, whatever else was said with it
+            reply.add(hands_free=stops)
+            if stops == handsfree.OFF:
+                self.ended(phone)
+        if how is not None and how.source == handsfree.FOLLOW:       # it may not have been meant for the assistant at all
+            reply.finish(BUSY)
+            return
+        reply.add(heard=secret_shapes.said(" ".join(text.split())))
+        voice = Voice(reply, sound and phone.id not in self._muted)
+        voice.say(NO_ROOM)
+        voice.finish()
+
+    @property
+    def awake(self) -> bool:
+        return self.desk.brain is not None or self.busy
+
+    async def let_go_if_idle(self, most: float | None = None) -> bool:
+        """`most`: how many seconds of idling is enough; the usual, if it isn't said."""
+        most = (warmup.PING_FOR_S if warmup.keeps_warm() else IDLE_S) if most is None else most
 
         def used() -> bool:
             return self.desk.brain is None or self.busy or self.now() - self.used < most
@@ -542,7 +582,7 @@ class PhoneLine(talk_line.TalkLine):
                 return False
             brain, self.desk.brain = self.desk.brain, None
             await brain.retire()
-        log(f"[phone] {self.line} was idle, so its conversation is closed for now")
+        log("[phone] a line was idle, so its conversation is closed for now")
         return True
 
 
@@ -601,6 +641,7 @@ class Phones:
         self.lines: dict[str, PhoneLine] = {}
         self.loop: asyncio.AbstractEventLoop | None = None      # while it can take anything
         self._ready: dict[str, asyncio.Task] = {}
+        self._coming: collections.Counter[str] = collections.Counter()      # messages let in whose turn hasn't begun
         self._handling: set[concurrent.futures.Future] = set()
         self._closing = threading.Lock()      # nothing is handed over once it's stopping
         self._stop = asyncio.Event()
@@ -609,15 +650,15 @@ class Phones:
         def route(method, path, name, do, **more):
             return phone_door.Route(method, path, name, safely(name, do), **more)
         return (
-            route("POST", "/say", "say", self._say),
-            route("POST", "/talk", "talk", self._talk, most=CLIP_MOST),
-            route("POST", "/handsfree", "hands-free", self._handsfree, needs=handsfree.ITEM),
-            route("POST", "/held", "what waited for unlocking", self._held, needs=handsfree.ITEM),
-            route("POST", "/wake", "how listening went", self._wake, needs=handsfree.ITEM),
-            route("POST", "/photo", "a photo", self._photo, most=PHOTO_MOST * 4 // 3 + phone_door.SMALL),
-            route("GET", "/reply", "the rest of an answer", self._reply),
-            route("POST", "/answer", "answer", self._answer),
-            route("POST", "/stop", "stop", self._stop_one),
+            route("POST", "/say", "say", self._say, shut=True),
+            route("POST", "/talk", "talk", self._talk, most=CLIP_MOST, shut=True),
+            route("POST", "/handsfree", "hands-free", self._handsfree, needs=handsfree.ITEM, shut=True),
+            route("POST", "/held", "what waited for unlocking", self._held, needs=handsfree.ITEM, shut=True),
+            route("POST", "/wake", "how listening went", self._wake, needs=handsfree.ITEM, shut=True),
+            route("POST", "/photo", "a photo", self._photo, most=PHOTO_MOST * 4 // 3 + phone_door.SMALL, shut=True),
+            route("GET", "/reply", "the rest of an answer", self._reply, shut=True),
+            route("POST", "/answer", "answer", self._answer, shut=True),
+            route("POST", "/stop", "stop", self._stop_one, shut=True),
             route("POST", "/finished", "finished jobs", self._finished, needs="jobs"),
             route("GET", "/thread", "the conversation", self._thread),
         )
@@ -862,8 +903,39 @@ class Phones:
     async def _on_line(self, phone, what):
         return what(self.line(phone))
 
+    @contextlib.asynccontextmanager
+    async def _room(self, line: PhoneLine, reply: phone_replies.Reply, wait_s: float):
+        """Whether there's room for this line's conversation, kept for it until
+        the turn has begun. The one idle longest makes room."""
+        until = time.monotonic() + wait_s
+        while True:
+            others = [x for x in self.lines.values() if x is not line and (x.awake or self._coming[x.line])]
+            room = line.awake or len(others) < AWAKE_MOST
+            if room or reply.unwanted or line.leaving:       # those two are ended by the line itself
+                break
+            idle = sorted((x for x in others if not x.busy and not self._coming[x.line]), key=lambda x: x.used)
+            if any([await x.let_go_if_idle(0) for x in idle[:1]]):
+                continue
+            if time.monotonic() >= until:
+                yield False
+                return
+            await asyncio.sleep(ROOM_LOOK_S)
+        self._coming[line.line] += 1          # nothing is waited for between looking and this
+        try:
+            yield True
+        finally:
+            self._coming[line.line] -= 1
+
     async def _heard(self, phone, message, reply, text, sound, photo="", how=None) -> None:
-        await self.line(phone).heard(phone, message, reply, text, sound, photo, how)
+        line = self.line(phone)
+        if await asyncio.to_thread(line.needs_no_room, text, photo, how):
+            await line.heard(phone, message, reply, text, sound, photo, how)
+            return
+        async with self._room(line, reply, ROOM_S) as room:
+            if room:
+                await line.heard(phone, message, reply, text, sound, photo, how)
+            else:
+                await line.no_room(phone, reply, text, sound, photo, how)
 
     async def _locked(self, phone, reply, text, sound, side) -> None:
         """Something said to a locked phone with no conversation open. Whoever
@@ -898,7 +970,12 @@ class Phones:
             raise
 
     async def _told(self, phone, message, reply, sound) -> None:
-        await self.line(phone).tell(phone, message, reply, sound)
+        line = self.line(phone)
+        async with self._room(line, reply, 0) as room:
+            if room:
+                await line.tell(phone, message, reply, sound)
+            else:
+                reply.finish(BUSY)            # the phone asks again
 
     async def _answered(self, phone, question, words) -> bool:
         return await self.line(phone).answer(phone, question, words)

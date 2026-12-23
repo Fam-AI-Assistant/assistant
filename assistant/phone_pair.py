@@ -1,23 +1,25 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pairing the owner's phone, at the Mac.
+"""Pairing a phone at the Mac: the owner's, or another adult's.
 
-  1 The owner opens "Add a phone" in setup's window, or types the command below.
+  1 The owner opens "Add a phone" in setup's window for their own, or types the
+    command below. They pick whose it is before there's a code.
   2 The Mac shows a square code to scan: the Mac's name on the owner's own
     Tailscale network, the port, and a one-time code. Never a key. It's good
-    for ten minutes and one phone.
+    for ten minutes, one phone, and the person they picked.
   3 The phone makes its key and sends the public half, with the code, signed
     with that key (phone_door.py's /pair).
   4 Both screens show the same four digits, worked out from that key and the
-    code. The owner says yes at the Mac, beside the phone's name.
+    code. The owner says yes at the Mac, beside the phone's name, whose it is
+    and which Tailscale login it came with.
   5 The Mac saves the public half (devices.py). If the answer is lost on the
     way, the phone asks again whether it's in.
 
 A conversation or a job can never do any of this: the hooks refuse these
 commands and close this folder everywhere, the owner's own Claude Code
 included (hooks.py), and this refuses to run under Claude Code. The assistant
-is never told the code, the digits or the phone's name: they aren't logged,
-and no alert has them.
+is never told the code, the digits, the login or the phone's name: they aren't
+logged, and no alert has them.
 
 Setup's window and the assistant are separate programs, so what they tell each
 other goes through pairing.json, in the phone's owner-only folder. While a
@@ -25,11 +27,21 @@ window is open it holds window.lock, and macOS lets go of that however the
 window ends: with nobody holding it there's no /pair at all. Five wrong codes
 close it too.
 
-Until a household has walls for more people, only the owner's own phone can be
-paired. And none can be while alerts couldn't reach the owner away from the
-Mac: today that means the alert email, tested and arrived.
+None can be added while alerts couldn't reach the owner away from the Mac:
+today that means the alert email, tested and arrived.
+
+Somebody else's phone, on top of that:
+  * is an adult's. A child's or a guest's is refused here and at the door
+    (MAY_HAVE_ONE);
+  * is signed in to Tailscale as them, never as the owner: with one login for
+    two people, neither could be told from the other. The owner shares the Mac
+    with that login, and only the phone's door through it (setup_people.SHARING);
+  * waits for the owner's answers about what they may have (setup_people.py);
+  * waits for the wall check, run fresh before the code is shown and again at
+    the yes (line_walls_check.py). If it finds anything, there's no phone.
 
     python -m assistant.phone_pair            add a phone
+    python -m assistant.phone_pair answers    what somebody else may have, asked again
     python -m assistant.phone_pair list       the phones that are in
     python -m assistant.phone_pair off 2      take one off, by its number in that list
     python -m assistant.phone_pair start-over an empty list, for one that's damaged
@@ -48,9 +60,10 @@ import sys
 import threading
 import time
 
-from assistant import alerts, config, devices, heartbeat, household, json_state, packets, private_logs
+from assistant import alerts, config, devices, heartbeat, household, json_state, line_walls_check, packets, private_logs
 from assistant.vlog import log
 
+MAY_HAVE_ONE = (household.OWNER, household.ADULT)      # a change here is a change to the walls: it gets its own review
 GOOD_S = 600
 WRONG_MOST = 5
 WAITING, IN, NO, CLOSED, ANOTHER = "waiting", "in", "no", "closed", "another phone"
@@ -142,9 +155,35 @@ def window_open() -> bool:
         return False
 
 
-def asked(code, key: str, name, login: str) -> str:
+def for_somebody_else() -> bool:
+    """Whether the window that's open is for a phone that isn't the owner's, so
+    one with another Tailscale login may knock."""
+    return window_open() and _kept().get("owners") is False
+
+
+def _wrong_login(kept: dict, login: str, macs: str) -> str:
+    """Why a phone with this login can't be that person's, or ""."""
+    macs_own = login.strip().lower() == macs.strip().lower()
+    if kept.get("owners") and not macs_own:
+        return "that phone isn't signed in to Tailscale the way this Mac is"
+    if macs_own and not kept.get("owners"):
+        return ("that phone is signed in to Tailscale as you. It has to be signed in as the person whose phone it is, or the "
+                "assistant couldn't tell the two of you apart")
+    return _somebody_elses(str(kept.get("person") or ""), login)
+
+
+def _somebody_elses(who: str, login: str) -> str:
+    """One login for two people is refused, whichever of them came first."""
+    return ("that phone has the same Tailscale login as somebody else's phone here. Each person needs a login of their own, or "
+            "the assistant couldn't tell them apart"
+            if any(p.person != who and devices.login_mark(p.id, login) == p.login for p in devices.every()) else "")
+
+
+def asked(code, key: str, name, login: str, macs: str) -> str:
     """A phone asks to be let in, or whether it is yet. The door has checked
-    that the key is one, and that it signed this."""
+    that the key is one, and that it signed this. `login` is the Tailscale
+    login it came with, and `macs` this Mac's own. A phone with the right code
+    and the wrong login closes the window: the owner reads why, the phone doesn't."""
     code = code if isinstance(code, str) and len(code) <= 100 else ""
     with devices.held("pairing"):
         kept = _kept()
@@ -158,7 +197,15 @@ def asked(code, key: str, name, login: str) -> str:
             return CLOSED if kept["state"] == CLOSED else NO
         phone = kept.get("phone")
         if phone is None:
-            kept["phone"] = {"key": key, "name": devices.plain_name(name), "login": login, "digits": digits(code, key)}
+            try:
+                why = _wrong_login(kept, login, macs)
+            except devices.Damaged as e:
+                why = str(e)
+            if why:
+                json_state.write(_path(), {**kept, "state": CLOSED, "why": why})
+                return CLOSED
+            kept["phone"] = {"key": key, "name": devices.plain_name(name), "from": login.strip(), "digits": digits(code, key),
+                             "login": devices.login_mark(devices.id_of(key), login)}
             json_state.write(_path(), kept)
         elif phone.get("key") != key:
             return ANOTHER
@@ -167,12 +214,36 @@ def asked(code, key: str, name, login: str) -> str:
 
 # ---- the Mac's side ---------------------------------------------------------------------------------------
 
-def why_not() -> str:
-    """Why no phone can be added right now, or ""."""
+def not_theirs(person: household.Person | None) -> str:
+    """Why this person can't have a phone here at all, or "". The kind of person and nothing else."""
+    if person is None:
+        return "there's nobody here by that name"
+    if person.tier not in MAY_HAVE_ONE:
+        return (f"a {'child' if person.tier == household.KID else 'guest'}'s phone can't be added yet, only yours and "
+                "another adult's")
+    return ""
+
+
+def _walls() -> str:
+    """Why the walls aren't there for somebody else's phone, or "". Run now, whatever the last one said."""
+    got = line_walls_check.check()
+    return "" if got and got["ok"] else (
+        "the check on who can reach what found a problem, so nobody else's phone can be added until it's mended. To see what, "
+        "type python -m assistant.line_walls_check")
+
+
+def why_not(who: str = "") -> str:
+    """Why no phone can be added right now, or "". `who`: whose, if it isn't the owner's."""
     from assistant import phone_door          # it needs this one
     house, owner = household.load(), household.owner()
     if house.problem or owner is None:
         return f"the household file can't be used ({house.problem})"
+    person = house.people.get(who) if who else owner
+    why = not_theirs(person)
+    if why:
+        return why
+    if person.tier != household.OWNER and not person.answers.given_as:
+        return f"you haven't said yet what {first(person)} may have. python -m assistant.phone_pair asks that first"
     why = alerts.email_problem()
     if why:
         return f"alerts couldn't reach you away from the Mac: {why}"
@@ -187,18 +258,27 @@ def why_not() -> str:
         devices.every()
     except devices.Damaged as e:
         return str(e)
-    return ""
+    return _walls() if person.tier != household.OWNER else ""
+
+
+def first(person: household.Person) -> str:
+    return person.name.split()[0]
 
 
 class Window:
-    """One phone being added: open while the owner looks at it, at the Mac."""
+    """One phone being added, for one person: open while the owner looks at it,
+    at the Mac. `who`: their id, if it isn't the owner's own."""
 
-    def __init__(self):
+    def __init__(self, who: str = ""):
         from assistant import phone_door
-        why = why_not()
+        why = why_not(who)
         if why:
             raise CantPair(why)
         self.owner = household.owner()
+        self.person = household.load().people.get(who) if who else self.owner
+        if self.owner is None or not_theirs(self.person):
+            raise CantPair("the household just changed. Start again")
+        self.owners = self.person.tier == household.OWNER
         self._held = _hold(_lock_path(), IN_ANOTHER)
         door, self.code, self.until = phone_door.state(), secrets.token_urlsafe(16), time.time() + GOOD_S
         # What the phone scans. Its app reads the same three names.
@@ -206,7 +286,7 @@ class Window:
                                separators=(",", ":"))
         with devices.held("pairing"):
             json_state.write(_path(), {"code": _mark(self.code), "until": self.until, "wrong": 0, "state": WAITING,
-                                       "phone": None})
+                                       "phone": None, "person": self.person.id, "owners": self.owners})
 
     def __enter__(self):
         return self
@@ -237,15 +317,40 @@ class Window:
         window has closed itself."""
         kept = _kept()
         if kept.get("state") == CLOSED:
-            raise CantPair("five wrong codes came in, so this was closed. Start again for a new one")
+            raise CantPair(f"{kept['why']}. Nothing was added. Start again for a new code" if kept.get("why") else
+                           "five wrong codes came in, so this was closed. Start again for a new one")
         got = kept.get("phone")
         if got is None and time.time() >= self.until:
             raise CantPair("ten minutes went by with no phone. Start again for a new code")
         return (got["name"], got["digits"]) if got else None
 
+    def login(self) -> str:
+        """The Tailscale login of the phone that's asking. For the owner's own
+        eyes, in this window: it's written down nowhere else, and gone when the
+        window closes."""
+        return str((_kept().get("phone") or {}).get("from") or "")
+
+    def whose(self) -> str:
+        """Whose phone is being added, and what they are here."""
+        return "yours" if self.owners else f"{self.person.name}'s, an adult here"
+
+    def _for(self) -> str:
+        return "" if self.owners else f" for {self.person.name}"
+
+    def _same_people(self) -> None:
+        now = household.load()
+        if household.owner() != self.owner or now.people.get(self.person.id) != self.person:
+            raise CantPair("the household changed while this was open. Start again")
+
     def answer(self, yes: bool, digits_: str) -> str:
         """The owner's click. `digits_` is what they were looking at: a yes is
         for that phone and no other. What to say."""
+        if yes and not self.owners:           # no walls, no phone: looked at with their line as it will be
+            self._same_people()
+            household.phone_line(self.person.id)
+            why = _walls()
+            if why:
+                raise CantPair(why)
         with devices.held("pairing"):
             kept = _kept()
             got = kept.get("phone")
@@ -256,20 +361,23 @@ class Window:
                 return "Not added."
             if time.time() >= self.until:
                 raise CantPair("the ten minutes are up. Start again for a new code")
-            now = household.owner()
-            if now is None or now != self.owner:
-                raise CantPair("the household changed while this was open. Start again")
-            devices.add(got["key"], got["name"], household.phone_line(now.id), got["login"])
+            self._same_people()
+            why = _somebody_elses(self.person.id, got["from"])
+            if why:                           # its login was somebody's already: a phone of theirs came in meanwhile
+                raise CantPair(why)
+            devices.add(got["key"], got["name"], household.phone_line(self.person.id), got["login"])
             with contextlib.suppress(OSError):    # it's in either way; only the phone doesn't hear it from here
                 json_state.write(_path(), {**kept, "state": IN})
         log("[phone] a phone was added at the Mac")
-        _tell("A phone was added", "A phone was paired with the assistant, at the Mac. If that wasn't you, take it off: "
-              "in setup's window, or by typing python -m assistant.phone_pair at the Mac.", "phone-added")
+        after = ("If that wasn't you, take it off: in setup's window, or by typing python -m assistant.phone_pair list at the Mac.")
+        _tell("A phone was added", f"A phone was paired with the assistant{self._for()}, at the Mac. {after}", "phone-added",
+              f"A phone was paired with the assistant, at the Mac. {after}")
         return "Added. The phone says so too in a moment."
 
 
-def _tell(title: str, text: str, tag: str) -> None:
-    alerts.owner(title, text, security=True, tag=tag, only_at_the_mac=True,
+def _tell(title: str, text: str, tag: str, on_screen: str | None = None) -> None:
+    """`on_screen`: what anybody at the Mac may read, when the rest says whose phone it is."""
+    alerts.owner(title, text, security=True, tag=tag, only_at_the_mac=True, on_screen=None if on_screen == text else on_screen,
                  packet=packets.make(text, origin="code", sender="phone pairing", source="pairing a phone"))
 
 
@@ -284,6 +392,21 @@ def start_over() -> None:
 
 THEN = ("If it's lost or going to somebody else, there's a second step: remove it on Tailscale's admin page too, under "
         "Machines.")
+THEN_THEIRS = ("If none of their phones should reach this Mac any more, there's a second step: on Tailscale's admin page, under "
+               "Machines, stop sharing this Mac with them.")
+
+
+def then(phone: devices.Phone | None) -> str:
+    """The second step, once this phone is off here."""
+    return THEN if phone is None or phone.tier == household.OWNER else THEN_THEIRS
+
+
+def _whose(phone: devices.Phone) -> str:
+    """Whose it is, or "" for the owner's own."""
+    if phone.tier == household.OWNER:
+        return ""
+    person = household.load().people.get(phone.person)
+    return f"{person.name}'s" if person else "somebody's who isn't here any more"
 
 
 def take_off(device: str, wait: bool = True) -> bool:
@@ -291,12 +414,15 @@ def take_off(device: str, wait: bool = True) -> bool:
     of. The owner is told, which can take a while (an email): without `wait`,
     that goes on by itself. After the last one the door is switched off too."""
     from assistant import phone_door
+    phone, _ = devices.standing(device)
     gone = devices.remove(device)
     if gone:
         phone_door.nobody_left()
         log("[phone] a phone was taken off")
+        whose, start = _whose(phone) if phone else "", "A phone can't reach the assistant any more"
         telling = threading.Thread(target=_tell, daemon=not wait, args=(
-            "A phone was taken off", f"A phone can't reach the assistant any more. {THEN}", "phone-removed"))
+            "A phone was taken off", f"{start}{f'. It was {whose}' if whose else ''}. {then(phone)}", "phone-removed",
+            f"{start}. {THEN}"))
         telling.start()
         if wait:
             telling.join()
@@ -314,8 +440,42 @@ def drawn(rows: list[str]) -> str:
     return "\n".join("\033[30;107m" + "".join(look[p] for p in zip(a, b)) + "\033[0m" for a, b in zip(rows[::2], rows[1::2]))
 
 
+def _others() -> list[household.Person]:
+    return [p for p in household.load().people.values() if p.tier != household.OWNER]
+
+
+def _who(ask, which: str = "Whose phone is it?", yours: bool = True) -> str | None:
+    """Which person, by a number: their id, "" for the owner, None for nobody. The owner alone here isn't asked."""
+    can = [("", "yours")] * yours + [(p.id, f"{p.name}'s") for p in _others() if not not_theirs(p)]
+    cant = [p.name for p in _others() if not_theirs(p)]
+    if cant:
+        print(f"Not here yet: a phone for a child or a guest ({', '.join(cant)}).")
+    if yours and len(can) == 1:
+        return ""
+    if not can:
+        print("There's no other adult in the household, so there's nobody to answer for.")
+        return None
+    print(which)
+    for n, (_, name) in enumerate(can, 1):
+        print(f"  {n}. {name}")
+    while True:
+        said = ask("Its number: ").strip().rstrip(".")
+        if said.isdecimal() and 0 < int(said) <= len(can):
+            return can[int(said) - 1][0]
+        print(f"Type a number from 1 to {len(can)}, or stop with Control and C.")
+
+
 def _add(ask=input, sleep=time.sleep) -> int:
-    with Window() as window:
+    who = _who(ask)
+    if who:
+        from assistant import setup_people    # it asks with setup's own machinery, which draws the code with this
+        why = why_not()                       # what would stop any phone, before a page of questions for one that can't be added
+        if why:
+            raise CantPair(why)
+        if not setup_people.at_the_keyboard(who, for_a_phone=True):
+            print("Nothing was added. What you answered is kept, and this picks up from there next time.")
+            return 1
+    with Window(who or "") as window:
         print(drawn(window.picture()))
         print("\nOn the phone: open the assistant's app and scan this. It's good for ten minutes and one phone.\n"
               "Control and C stops it.\n")
@@ -323,7 +483,10 @@ def _add(ask=input, sleep=time.sleep) -> int:
             sleep(1)
         name, four = got
         print(f"{name} is asking. Its screen should say {four}.")
-        said = " ".join(ask("Does it say the same four digits? Type yes to add it: ").lower().split())
+        if not window.owners:
+            print(f"It would be {window.whose()}. It's signed in to Tailscale as {window.login()}: that has to be them.")
+        said = " ".join(ask("Does it say the same four digits? Type yes to add it: " if window.owners else
+                            "Is all of that right, and does it say the same four digits? Type yes to add it: ").lower().split())
         print(window.answer(said in ("yes", "y"), four))
         if said in ("yes", "y"):
             with contextlib.suppress(KeyboardInterrupt):      # it's in already
@@ -331,11 +494,18 @@ def _add(ask=input, sleep=time.sleep) -> int:
     return 0
 
 
+def _answers(ask=input) -> int:
+    from assistant import setup_people
+    who = _who(ask, "Whose answers?", yours=False)
+    return 0 if who and setup_people.at_the_keyboard(who) else 1
+
+
 def about(p: devices.Phone) -> str:
     """When it was added and last here, for the owner."""
     from assistant import app_versions        # here: it needs the lines, and they need this
     got = app_versions.words(p.id)
-    return (f"added {time.strftime('%B %-d, %Y', time.localtime(p.paired))}, last here "
+    whose = _whose(p)
+    return (f"{whose}, " if whose else "") + (f"added {time.strftime('%B %-d, %Y', time.localtime(p.paired))}, last here "
             f"{time.strftime('%B %-d', time.localtime(p.seen))}" + (f", {got}" if got else "")
             + ("" if devices.standing(p.id)[1] else " (refused: its line has changed since, so it needs adding again)"))
 
@@ -362,18 +532,20 @@ def _what_changed(before: set[str] | None) -> str:
 
 def main(argv: list[str]) -> int:
     cmd, *rest = argv or ["add"]
-    if (cmd, len(rest)) not in (("add", 0), ("list", 0), ("off", 1), ("start-over", 0)):
-        print("usage: python -m assistant.phone_pair [list | off NUMBER | start-over]")
+    if (cmd, len(rest)) not in (("add", 0), ("answers", 0), ("list", 0), ("off", 1), ("start-over", 0)):
+        print("usage: python -m assistant.phone_pair [answers | list | off NUMBER | start-over]")
         return 2
     if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(
             os.environ.get(k) for k in ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")):
-        print("Phones are the owner's to add and take off, so this only runs in a Terminal window at the Mac, typed by "
-              "them, never from Claude Code.")
+        print("Phones are the owner's to add and take off, and what each person may have is the owner's to say, so this only runs "
+              "in a Terminal window at the Mac, typed by them, never from Claude Code.")
         return 1
     before = _ids()
     try:
         if cmd == "add":
             return _add()
+        if cmd == "answers":
+            return _answers()
         if cmd == "start-over":
             if input("Every phone is taken off, and each one has to be added again. Type yes: ").strip().lower() not in ("yes", "y"):
                 print("Nothing changed.")
@@ -393,9 +565,9 @@ def main(argv: list[str]) -> int:
             print("Nothing changed.")
             return 1
         take_off(phone.id)
-        print(f"Off. {THEN}")
+        print(f"Off. {then(phone)}")
         return 0
-    except (CantPair, devices.Damaged) as e:
+    except (CantPair, devices.Damaged, household.Problem) as e:
         said = str(e)
         print(f"{said[:1].upper()}{said[1:]}.")
     except (EOFError, KeyboardInterrupt):

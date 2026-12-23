@@ -20,7 +20,7 @@ from tests.test_reminders import EMAIL, FRIDAY, NOW, REAL_SEND, RemCase
 from tests.test_walls import HOUSE, OWNER
 
 from assistant import (
-    alert_outbox, alerts, config, credentials, deferred, devices, household as hh, json_state, line_watchdog, mac_use,
+    alert_outbox, alerts, config, credentials, deferred, devices, household as hh, json_state, line_walls_check, line_watchdog, mac_use,
     messages, phone_door, phone_feed, private_logs, reminders, system_check, upkeep)
 
 NO = alerts.NotSent("the mail server couldn't be reached")
@@ -567,6 +567,50 @@ class Feed(DoorFeed):
         self.assertEqual([s for s in self.logged if "200" in s], [])
         self.ask(path="/feed?since=x")
         self.until(lambda: any("what's new: 400" in s for s in self.logged))
+
+
+class SomebodyElses(DoorFeed):
+    """Another adult's phone: their own line and nothing else, and a house alarm whatever's shut."""
+
+    def setUp(self):
+        super().setUp()
+        self.alexs = APhone("Alex's phone", door_tests.ALEXS).paired("alex-phone")
+        self.shut = False
+        self.patch(line_walls_check, "closed", lambda line, *items: self.shut and line != OWNER)
+
+    def test_only_what_is_theirs(self):
+        messages.record(OWNER, "Hello", "Just Sam's")
+        mid = messages.record("alex-phone", "Hi", "Just Alex's")
+        self.assertEqual([m["id"] for m in self.feed(phone=self.alexs)["messages"]], [mid])
+        self.assertEqual([m["title"] for m in self.feed()["messages"]], ["Hello"])
+        self.post("/seen", {"id": messages.all_of(OWNER)[0]["id"]}, phone=self.alexs)
+        self.assertFalse(messages.all_of(OWNER)[0].get("read"))
+
+    def test_while_its_shut_only_a_house_alarm(self):
+        messages.record("alex-phone", "Hi", "Just Alex's")
+        alerts.owner("Smoke in the house", "The hall's smoke sensor went off.", security=True, loud=True, kind=hh.ALARM)
+        whole = self.feed(phone=self.alexs)
+        self.assertEqual({m["title"] for m in whole["messages"]}, {"Hi", "Smoke in the house"})
+        self.assertIn("reminders", whole)
+        self.shut = True
+        got = self.feed(phone=self.alexs)
+        self.assertEqual([m["title"] for m in got["messages"]], ["Smoke in the house"])
+        self.assertNotIn("reminders", got)
+        self.assertIn("reminders", self.feed())                            # the owner's own is as it was
+        self.shut = False
+        self.assertEqual(len(self.feed(phone=self.alexs)["messages"]), 2)
+
+    def test_an_alarm_isnt_lost_behind_the_ones_it_cant_have(self):
+        alerts.owner("Smoke in the house", "The hall's smoke sensor went off.", security=True, loud=True, kind=hh.ALARM)
+        for n in range(3):
+            messages.record("alex-phone", f"Hi {n}", "Just Alex's")
+        self.patch(phone_feed, "MESSAGES_MOST", 2)
+        self.shut = True
+        self.assertEqual([m["title"] for m in self.feed(phone=self.alexs)["messages"]], ["Smoke in the house"])
+
+    def test_the_owners_alerts_arent_theirs(self):
+        alerts.owner("Line stopped", "It stopped.", security=True)
+        self.assertEqual(self.feed(phone=self.alexs)["messages"], [])
 
 
 class Clearing(DoorFeed):

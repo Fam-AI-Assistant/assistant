@@ -205,7 +205,8 @@ set up...".
 ## Your iPhone
 
 - **What you get:** the assistant from anywhere: talk, type, show it a photo, and see its
-  documents, pictures and alerts. Yours is the only phone it can have in this version.
+  documents, pictures and alerts. Another adult can have it on theirs, as a line of their
+  own with only what you say it may have. A child or a guest can't yet.
 - **It needs:** an iPhone on iOS 16.4 or later, a cable, Tailscale on both, Xcode on the
   Mac (free, a big download), alert email, and the Mac on and awake.
 - **It costs:** nothing with a free Apple account, but the app stops after seven days and
@@ -215,7 +216,8 @@ set up...".
   Tailscale. The Mac's Tailscale name becomes public. The address of a page you open in the
   app is checked with Google, and the phone loads the page itself. With the paid account, alerts go
   through Apple.
-- **On and off:** `./setup.sh open phone`. Read [Your iPhone](phone.md) first.
+- **On and off:** `./setup.sh open phone`. Read [Your iPhone](phone.md) first. Somebody
+  else's is added with `.venv/bin/python -m assistant.phone_pair`: that page has the steps.
   *Not tried on a real iPhone yet.*
 
 ## Talking hands-free

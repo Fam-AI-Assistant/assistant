@@ -153,7 +153,7 @@ def look(now: float | None = None) -> int:
     if not any(cards for _, cards in phones) or not apns.ready():
         return 0
     for phone, cards in phones:
-        if not cards or not devices.standing(phone.id)[1]:
+        if not cards or not devices.standing(phone.id)[1] or apns.shut(phone.line):      # it comes right once the line's open again
             continue
         for job_id, card in cards.items():
             try:

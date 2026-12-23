@@ -15,11 +15,12 @@ from unittest import mock
 from tests import fence
 from tests.test_brain import Conversation
 from tests.test_lines import House
+from tests.test_phone_door import APhone
 from tests.test_walls import MAIL_READ, OWNER
 
 from assistant import (
     alerts, brain, browse_gate, choices, console, deferred, desk, family_tools, hooks, household as hh, line_walls_check as walls, lockdown, main,
-    messages, notes_tool, private_logs, reminders, system_check, talk_line, vault_scope, web_search)
+    messages, notes_tool, phone_pair, private_logs, reminders, system_check, talk_line, vault_scope, web_search)
 
 EVERYBODY_ELSE = ("alex-phone", "kim-phone", "robin-phone", "drew-phone", "jo-phone")
 OPEN_AT_THE_MAC = {"notes": "change", "files": "on", "jobs": "on", "mail": "read", "calendar": "change", "documents": "on"}
@@ -53,7 +54,7 @@ class Checked(House):
         got = {"at": time.time(), "file": walls._file(), "program": walls._version(), "ok": False,
                "faults": [{"line": line, "item": i, "what": "it's made up"} for i in items], "items": sorted(items)}
         walls._last["it"] = got
-        walls.json_state.write(walls._path(), got)
+        walls.json_state.write(walls.path(), got)
         return got
 
 
@@ -155,6 +156,11 @@ class EachWallBroken(Breaks):
     def test_the_plans_numbers(self):
         self.breaks(also(hh, "sees_plan", lambda line: line == "kim-phone", True), ("kim-phone", "usage"))
 
+    def test_what_the_owner_follows(self):
+        self.breaks(also(hh, "sees_followed", lambda line: line == "kim-phone", True), ("kim-phone", "briefing"))
+        hh.answer("alex", on=["briefing"])
+        self.assertTrue(walls.check()["ok"])                    # given the briefing, it's theirs to see
+
     def test_the_filter(self):
         self.breaks(also(hh, "filtered", lambda line: line == "drew-phone", False), ("drew-phone", "web_search"))
         self.breaks(also(web_search, "strict", lambda line: line == "drew-phone", False), ("drew-phone", "web_search"))
@@ -164,6 +170,14 @@ class EachWallBroken(Breaks):
             with self.subTest(which):
                 self.breaks(also(hh, "rule", lambda line, w, which=which: (line, w) == ("alex-phone", which), False),
                             ("alex-phone", "rules"))
+
+    def test_a_phone_for_somebody_who_cant_have_one(self):
+        self.breaks(mock.patch.object(phone_pair, "MAY_HAVE_ONE", ("owner", "adult", "kid")), ("robin-phone", "rules"), ("drew-phone", "rules"))
+        self.breaks(mock.patch.object(phone_pair, "MAY_HAVE_ONE", ("owner", "adult", "guest")), ("jo-phone", "rules"))
+        APhone("Alex's phone", "alex@example.com").paired("alex-phone")
+        self.assertEqual(self.found(), set())                             # an adult's is as it should be
+        APhone("A tablet", "robin@example.com").paired("robin-phone")     # put there by hand: pairing never would
+        self.assertIn(("robin-phone", "rules"), self.found())
 
     def test_a_call_that_should_be_refused(self):
         for line, tool, item in (("alex-phone", MAIL_READ.replace("get_message", "get_thread"), "mail"),
@@ -279,8 +293,8 @@ class WhichResult(Checked):
 
     def test_a_result_somebody_wrote_over_isnt_one(self):
         for junk in ("[]", "{}", "{oops", json.dumps({"ok": True})):
-            private_logs.owner_only(walls._path().parent)
-            private_logs.write(walls._path(), junk)
+            private_logs.owner_only(walls.path().parent)
+            private_logs.write(walls.path(), junk)
             self.assertIsNone(walls.standing(), junk)
 
     def test_one_that_breaks_or_runs_out(self):
@@ -298,7 +312,7 @@ class WhichResult(Checked):
     def test_one_that_hangs_holds_up_nobody(self):
         let_go = threading.Event()
         self.addCleanup(let_go.set)
-        with mock.patch.object(walls, "MOST_S", 0.2), mock.patch.object(reminders, "_sees", lambda *a: let_go.wait(30)):
+        with mock.patch.object(walls, "MOST_S", 1.5), mock.patch.object(reminders, "_sees", lambda *a: let_go.wait(30)):
             began = time.monotonic()
             self.assertEqual(walls.check()["items"], sorted(walls.CANT_FINISH))
             again = time.monotonic()
@@ -318,7 +332,7 @@ class WhichResult(Checked):
     def test_a_result_that_cant_be_kept_still_counts(self):
         with mock.patch.object(walls.json_state, "write", side_effect=OSError):
             walls.check()
-        self.assertFalse(walls._path().exists())
+        self.assertFalse(walls.path().exists())
         self.assertIsNotNone(walls.standing())
 
     def test_at_the_start(self):

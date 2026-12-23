@@ -153,6 +153,10 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
             "answered by the owner (python -m assistant.mac_use show says what's open)." if household.mac_answered()
             else "not answered yet, so nothing private to the owner is open at the Mac (the owner answers with "
                  "python -m assistant.mac_use, typed at the Mac)."))
+        from assistant import setup_people    # here, so that nothing else has the owner's questions through this file
+        fine.append("What can be looked up at the Mac: " + (
+            "answered by the owner, and shown with the rest." if setup_people.answered(household.MAC) else
+            "not answered yet, so it's filtered, with no daily number, and logged for 90 days (python -m assistant.mac_use)."))
     at = home_assistant.state()               # it isn't asked anything: only whether the owner has something to do
     if at == home_assistant.NEEDS_SIGN_IN:
         probs.append("Home Assistant turned down the assistant's sign-in, so the house can't be worked until the owner signs in "

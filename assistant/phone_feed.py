@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""How the owner's phone hears about alerts and reminders, with Apple's push or without.
+"""How a phone hears about alerts and reminders, with Apple's push or without.
 
 An app made with a free Apple account can't be pushed to, so it asks. While
 it's open it keeps one request waiting here, answered the moment there's
@@ -52,6 +52,10 @@ What the app asks for, each through every wall of the door (phone_door.py):
   POST /card      {"job", "address"}: the same for a job's card on the lock
                   screen (live_activity.py)
 
+While the wall check (line_walls_check.py) has somebody else's line shut, all
+that's in the feed is a house alarm: smoke, gas, water, the alarm. What the
+phone already holds to ring by itself, it keeps.
+
 Whose line it is, is who had it when the phone was let in, all through a
 request that waits: if the line changes hands meanwhile, nothing of the next
 person's is in the answer.
@@ -66,8 +70,8 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alert_outbox, alerts, apns, deferred, devices, household, job_names, live_activity, messages, packets, phone_door,
-    phone_turns, private_logs, reminders)
+    alert_outbox, alerts, apns, deferred, devices, household, job_names, line_walls_check, live_activity, messages, packets,
+    phone_door, phone_turns, private_logs, reminders)
 from assistant.vlog import log
 
 HOLD_S = 25                                   # Tailscale's serve carried one of 28 seconds (its proof, 2026-12-22)
@@ -92,8 +96,9 @@ def _bound(phone: devices.Phone) -> str:
 def now_for(phone: devices.Phone) -> dict:
     """The line as this phone may see it. OSError if its Messages can't be read."""
     bound, shown = _bound(phone), set(devices.notes(phone.id).get("shown") or ())
-    rows = []
-    for m in messages.all_of(phone.line, bound, strict=True)[:MESSAGES_MOST]:
+    shut, rows = phone.tier != household.OWNER and line_walls_check.closed(phone.line), []
+    kept = messages.all_of(phone.line, bound, strict=True)
+    for m in [m for m in kept if not shut or m.get("house_alarm")][:MESSAGES_MOST]:
         row = {"id": m["id"], "at": m["at"], "title": m.get("title") or "", "body": str(m.get("body") or "")[:BODY_MOST],
                "read": bool(m.get("read"))}
         row.update({k: m[k] for k in ("security", "only_at_the_mac", "reminder") if m.get(k)})
@@ -103,6 +108,8 @@ def now_for(phone: devices.Phone) -> dict:
             row["new"] = True
         rows.append(row)
     out = {"messages": rows}
+    if shut:
+        return _marked(out)
     try:
         out["reminders"] = reminders.coming(phone.person)
     except OSError:
@@ -113,6 +120,10 @@ def now_for(phone: devices.Phone) -> dict:
         going = live_activity.working(phone.line, bound) if apns.ready() else None
         if going:
             out["working"] = going
+    return _marked(out)
+
+
+def _marked(out: dict) -> dict:
     return {"mark": hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:24], **out}
 
 
@@ -120,7 +131,7 @@ def _stamps(phone: devices.Phone) -> tuple:
     """Changes whenever anything a phone sees may have. Only looks at when files were saved."""
     bound = _bound(phone)
     out = []
-    for path in (messages.path(phone.line, bound), reminders.path(), household.path(),
+    for path in (messages.path(phone.line, bound), reminders.path(), household.path(), line_walls_check.path(),
                  household.folder(phone.line, bound) / "jobs", devices.folder() / "notes" / f"{phone.id}.json"):
         try:
             st = path.stat()
@@ -264,11 +275,11 @@ def routes() -> tuple[phone_door.Route, ...]:
     def route(method, path, name, do, **more):
         return phone_door.Route(method, path, name, phone_turns.safely(name, do), **more)
     return (
-        route("GET", "/feed", "what's new", lambda asked: _feed(asked, waiting), often=True),
-        route("POST", "/holding", "the reminders it holds", _holding, often=True),
-        route("POST", "/shown", "shown", _shown),
-        route("POST", "/seen", "seen", _seen),
-        route("POST", "/push", "where to push", _push),
+        route("GET", "/feed", "what's new", lambda asked: _feed(asked, waiting), often=True, shut=True),
+        route("POST", "/holding", "the reminders it holds", _holding, often=True, shut=True),
+        route("POST", "/shown", "shown", _shown, shut=True),
+        route("POST", "/seen", "seen", _seen, shut=True),
+        route("POST", "/push", "where to push", _push, shut=True),
         route("POST", "/card", "a job's card", _card, needs="jobs"),
     )
 

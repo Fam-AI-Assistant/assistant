@@ -569,14 +569,14 @@ def _take_off(s: Session) -> Asking:
                *setup_extras.as_picks(((p.id, p.name, phone_pair.about(p)) for p in phones), but=("none of them", "no", "none"))))
     if got == "none":
         return True
-    name = next(p.name for p in phones if p.id == got)
+    gone = next(p for p in phones if p.id == got)
     if not (yield yes_no("phone.off sure", "Take it off?", False, about=(
-            Now(f"{name} can't reach the assistant any more after this, from its next try on."),))):
+            Now(f"{gone.name} can't reach the assistant any more after this, from its next try on."),))):
         return True
     was = _on()
     phone_pair.take_off(got)
     s.kept += 1
-    s.say("It's off. " + phone_pair.THEN)
+    s.say("It's off. " + phone_pair.then(gone))
     if was and not _on():
         s.say("That was the last one, so the phone's way in is switched off too. Adding a phone switches it on again.")
     return True

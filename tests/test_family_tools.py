@@ -502,6 +502,14 @@ class WhatTheyreTold(Family):
         for line in ("mac", "sam-phone", "alex-phone", "jo-phone"):
             self.assertNotIn("a child. Use", ft.about(line))
 
+    def test_the_mac_says_a_log_is_kept_once_the_owner_has_answered(self):
+        self.assertNotIn("written down for the owner", ft.about("mac"))
+        hh.answer(hh.MAC, on=["web_search"], log_days=30)
+        self.assertIn("written down for the owner and kept 30 days", ft.about("mac"))
+        for given in ({"log_days": 0}, {"log_days": 30, "on": []}):
+            hh.answer(hh.MAC, **given)
+            self.assertNotIn("written down for the owner", ft.about("mac"))
+
     def test_the_desk_says_it_and_carries_on_when_it_changes(self):
         self.assertIn("You're talking with a child", desk.instruction("robin-phone"))
         self.assertNotIn("You're talking with a child", desk.instruction("alex-phone"))
