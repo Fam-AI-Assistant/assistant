@@ -20,7 +20,7 @@ each package says about itself, read from the versions that were tested.
 
 | What | Version | License |
 |---|---|---|
-| uv, which brings Python and the packages (github.com/astral-sh/uv) | 0.12.10 | MIT OR Apache-2.0 |
+| uv, which brings Python and the packages (github.com/astral-sh/uv) | 0.13.4 | MIT OR Apache-2.0 |
 | Python, in the ready-made form uv brings (github.com/astral-sh/python-build-standalone) | 3.12 | Python Software Foundation License Version 2; the libraries built into it have their own |
 
 ## Speech models

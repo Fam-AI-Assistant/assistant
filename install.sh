@@ -43,9 +43,9 @@ cd "$(dirname "$0")"
 for name in $(compgen -e UV_ || true); do unset "$name"; done      # the owner's own uv may be set to work otherwise
 export PYTHONUNBUFFERED=1                     # so the log says what's happening while it happens
 
-UV_VERSION="0.12.10"
+UV_VERSION="0.13.4"
 # From uv's own release page. The two move together, and so does the Python it brings.
-UV_SHA256="51c6170e8e3a01cef9f33b94f582b7b81ac65046f55d40afb35f9cff5a68c179"
+UV_SHA256="e0b1d4743ce64c55d9f0f4a444afa6b81125680070ee04e853fcd0f6c1ebf8f1"
 UV_URL="https://github.com/astral-sh/uv/releases/download/$UV_VERSION/uv-aarch64-apple-darwin.tar.gz"
 PYTHON_VERSION="3.12"
 

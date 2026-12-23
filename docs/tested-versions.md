@@ -66,11 +66,14 @@ does and kept a list of what it was told to do:
 ## What the install brings
 
 It always brings these exact versions, and checks each one, so they're the ones that
-were tested.
+were tested. The one difference: both drills had uv 0.12.10. It was changed the same day,
+because that one trusts a certificate authority whose keys were stolen (CVE-2026-119327).
+With the new one, Python and every package were installed again from nothing, on a Mac with
+Apple's developer tools, but not the orb or the speech models.
 
 | What | Version |
 |---|---|
-| uv | 0.12.10 |
+| uv | 0.13.4 |
 | Python | 3.12 |
 | Electron, which the orb is made from | 45.8.2 |
 | claude-agent-sdk, which talks to Claude Code | 0.2.200 |
