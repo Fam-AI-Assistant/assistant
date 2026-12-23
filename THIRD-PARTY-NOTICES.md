@@ -60,6 +60,25 @@ under the MIT license, which comes with it. It's brought from its own releases
 at the version and checksum in `tools/build_app.py`. Xcode is Apple's, under
 Apple's own terms, and the owner gets it from Apple.
 
+## What makes a wake name
+
+Only for an owner who has one made (`tools/wake_name`). LiveKit WakeWord 2.1.4
+and livekit-wakeword-bench 0.1.3, by LiveKit, Inc.
+(github.com/livekit/livekit-wakeword, github.com/livekit/wakeword-bench), are
+under the Apache License 2.0, and so are the ready-trained parts it starts from
+and the models made with it; its NOTICE says so. They're brought from PyPI, with
+every package they need, at the versions and checksums in
+`tools/wake_name/requirements.txt`, and deleted when the name is made. Each one's
+own license comes with it.
+
+The listener that's made is the owner's own, and isn't in this project. It
+learns from voices LiveKit's service makes, under the owner's own account and
+LiveKit's terms, and against noise and room sound that the tool downloads from
+Hugging Face: MUSAN and part of the DNS Challenge's noise (both CC BY 4.0), MIT's
+room recordings, and LibriSpeech (CC BY 4.0). The sound it's tried on has some for
+non-commercial use only (WHAM!, ESC-50, Treble10). None of that sound is in the
+listener or in this project.
+
 ## An app setup can bring
 
 Obsidian isn't part of this project or packed with it. When the owner says yes,

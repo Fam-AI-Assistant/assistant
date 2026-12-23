@@ -179,13 +179,14 @@ class Sealed(unittest.TestCase):
             self.assertNotIn(".send(", one)
 
     def test_it_can_start_two_programs_and_nothing_else(self):
-        """What it starts is fixed when it's built; a page only says which of three words."""
+        """What it starts is fixed when it's built; a page only says which of four words."""
         main = (ORB / "main.js").read_text()
         self.assertEqual((main.count("child_process"), main.count("spawn(")), (1, 1))
         self.assertIn('spawn(path.join(BUILT.folder, ".venv", "bin", "python"), ["-m", ...MAY_START[what]],', main)
         table = main[main.index("const MAY_START = {"):].split("};")[0]
         self.assertEqual(re.findall(r"^  (\w+): (\[.*\]),$", table, re.M), [
             ("again", '["assistant.install_steps", "again"]'), ("rename", '["assistant.install_steps", "rename"]'),
+            ("wake", '["assistant.install_steps", "wake"]'),
             ("setup", '["assistant.setup_window"]')])
         self.assertIn("if (!Object.hasOwn(MAY_START, what) ||", main)
         self.assertEqual(re.findall(r"\brun\((\S+)", main), ["what,", "what,", '"setup",'])     # itself, the card's, setup's

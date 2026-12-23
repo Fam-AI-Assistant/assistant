@@ -214,6 +214,7 @@ beside the orb.
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
+| Wake name | Waking the iPhone app by saying "Hey" and its name. The app can't listen for one in this version yet, so this asks nothing for now. `tools/wake_name/README.md` says how one is made |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
 In setup's window you can also **say** your answer for the name, how it talks,

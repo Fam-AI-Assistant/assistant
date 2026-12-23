@@ -1,0 +1,24 @@
+# Copyright (C) 2026 Project Maintainers
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# How the listener for a wake name is made: LiveKit WakeWord's own settings
+# file. train.py puts the phrase in and saves the filled-in one where it works.
+#
+# These are its makers' usual numbers, and the ones "Hey Myrtle" was made with
+# (README.md, "What it can be expected to do"). More clips might make a better
+# listener, and use more of LiveKit's free allowance, which holds about one
+# name a month as it is.
+wakeword: ""
+language: en
+output_dir: .
+# How many voices it asks LiveKit for at once: "build" is what a free account may.
+plan: build
+# Clips made to learn from: the phrase itself, phrases that sound like it, and everyday sentences.
+n_positive: 500
+n_confusable: 500
+n_sentence: 150
+steps: 5000
+micro_steps: 5000
+# How often it may fire for nothing at a score of 0.5: once in two hours of
+# talk. The phone runs it looser than that, with Apple's check behind it.
+target_fpph: 0.5

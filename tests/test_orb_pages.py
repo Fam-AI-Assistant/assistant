@@ -1603,6 +1603,15 @@ class TheInstall(Orb):
                    menus.at(-1).find((m) => m.label === "It's called Robin now...").click(); pass(300);""")
         self.assertIsNotNone(self.there())
 
+    def test_a_wake_name_thats_closed_makes_way_for_it_too(self):
+        self.do("beat();")
+        self.set_up()
+        for state, close in (("working", "Hide"), ("stopped", "Close")):
+            self.leave(state, what="wake", go=f"w {state}", trouble="" if state == "working" else "It was stopped.")
+            self.assertIn(close, self.there())
+            self.do(f'clickInstall("{close}"); pass(300);')
+            self.assertEqual(self.there()[-1], "Change it")
+
     def test_it_never_covers_an_alert(self):
         self.leave()
         self.do('put("orb/alerts/aaaaaaaaaaaa.json", {go: "g1", at: T0, title: "x", text: "y"}); pass(900);')
@@ -1641,7 +1650,7 @@ class TheInstall(Orb):
         self.do(f"alive.add({got['pid']}); clock.now = {time.time() * 1000}; put('orb/install.json', {json.dumps(got)}); pass(300);")
         self.assertEqual(self.there(), ["Installing the assistant", *install_steps.CARD, "0.4 of about 1.7 GB so far.", "Hide"])
         self.assertLess(install_steps.BEAT_S * 3, int(re.search(r"RECORD_STALE_S = (\d+)", FILES["state.js"])[1]))
-        for word in ("again", "rename"):
+        for word in ("again", "rename", "wake"):
             self.assertIn(f'  {word}: ["assistant.install_steps", "{word}"],', FILES["main.js"])
         self.assertIn("start", [s.name for s in setup.STEPS])
         self.assertEqual(json_state.read(install_steps._path(), {})["what"], "install")

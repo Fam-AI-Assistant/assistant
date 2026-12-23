@@ -26,8 +26,9 @@
 //     there while there is one. The assistant leaves them in orb/alerts; the
 //     orb says which are on the screen and which were closed. If it doesn't,
 //     the assistant uses macOS's own notifications instead.
-//   - While the assistant is being installed, or the orb is getting its new
-//     name, a card says how far it is, in a third window of the same kind.
+//   - While the assistant is being installed, the orb is getting its new name
+//     or a wake name is being made, a card says how far it is, in a third
+//     window of the same kind.
 //   - The document that's up and the conversation each have a panel beside the
 //     orb that can be typed in. The assistant leaves the document ready to draw
 //     (document.json) and the orb says when it's drawn or closed. What's typed
@@ -47,7 +48,7 @@
 //     questions and checks the answers; the orb only shows the one and passes
 //     on the other, and keeps neither.
 //   - Those two are the only programs it starts, install_steps.py with one of
-//     two words and setup_window.py, and only for a click. Where they are was
+//     three words and setup_window.py, and only for a click. Where they are was
 //     written into the sealed archive when it was built, and nothing a page
 //     says goes into which one it is.
 //   - It beats every ten seconds (beat.json), so the assistant knows whether
@@ -125,6 +126,7 @@ const TOLD_FRESH_S = 5;                       // a panel asked for out loud long
 const MAY_START = {                           // the only programs, and the words each is given
   again: ["assistant.install_steps", "again"],
   rename: ["assistant.install_steps", "rename"],
+  wake: ["assistant.install_steps", "wake"],
   setup: ["assistant.setup_window"],
 };
 const SETUP_SAYS = ["answer", "later", "open", "go", "list", "again", "say", "play", "stop"];      // what may be clicked there

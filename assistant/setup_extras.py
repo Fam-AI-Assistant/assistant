@@ -32,7 +32,7 @@ import time
 
 from assistant import (
     alerts, backups, briefing_status, closing_check, config, credentials, dash_markets, dash_news, dash_scores, dashboards,
-    downloads, household, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, setup_record,
+    downloads, household, install_steps, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, setup_record,
     voice_samples, weather_here, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
@@ -856,6 +856,9 @@ def last_check(s: Session, part: str) -> Asking:
         if wrong:
             about.append(Now("Needs doing: " + "; ".join(w.rstrip(".") for w in wrong) + "."))
         done = closing_check.armed() or bool(closing_check.came_back()) or not starts
+        if starts and install_steps.waking():
+            about.append(Now("The wake name is still being made. A restart stops that, and what it learned so far is lost, so wait with "
+                             "the restart until the card beside the orb says it's done."))
         if starts:
             about.append("The last thing to try is a restart: only that shows it all comes back without you. You do it yourself "
                          "from the Apple menu, and a card beside the orb says how it went.")

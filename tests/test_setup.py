@@ -121,7 +121,7 @@ class Typed(unittest.TestCase):
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
         "looks": ["", ""], "backups": ["", ""], "start": ["yes"],
-        "phone": ["no"],
+        "phone": ["no"], "wake name": [],               # with no app that listens, it asks nothing
         "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())
 

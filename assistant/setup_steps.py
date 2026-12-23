@@ -46,6 +46,11 @@
   start         whether it starts with the Mac; no takes out a start set before
   phone         the owner's own iPhone, after the start, since a phone is added
                 only while the assistant runs (setup_phone.py)
+  wake name     waking the phone's app by saying "Hey" and the assistant's name:
+                what's worth knowing about the name, the owner's own LiveKit key,
+                then the making of what listens for it, which goes on by itself
+                (wake_name.py, tools/wake_name). It asks nothing until the app
+                can listen
   last check    what's been seen to work here and what hasn't, and a restart
                 the owner makes to see it all come back (setup_extras.py)
 
@@ -66,9 +71,9 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_phone, setup_record, signin_expiry, voice_samples, what_they_have)
+    orb_build, permissions, private_logs, setup_extras, setup_phone, setup_record, signin_expiry, voice_samples, wake_name, what_they_have)
 from assistant.setup_engine import (
-    DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, plain_words, yes_no)
+    DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, card, plain_words, yes_no)
 from assistant.setup_extras import a_time as _a_time, clock_words as _clock_words, saved as _saved
 
 # The plain-words notice. A plain-words summary only: the LICENSE file governs,
@@ -682,6 +687,127 @@ def _start(s: Session, part: str) -> Asking:
     return True
 
 
+# ---- the wake name
+
+WAKE_NOT_YET, WAKE_NO_PHONE = "not yet", "no phone"               # setup's own answers, besides "on" and "no"
+WAKE_CARD = card(
+    "Say \u201cHey\u201d and its name, and the app on your iPhone listens, with no button to press.",
+    "The app on your phone. A free LiveKit account, no card needed: its voices say the name a few thousand times, and your Mac "
+    "learns it from them. The free allowance is about one name a month. Then an hour and a half of this Mac's time, "
+    "about 16 GB of room while it works, and 16 GB of memory.",
+    "up to you",
+    "It isn't perfect. It can miss you, most of all with a TV on, and wake now and then when nobody meant it. LiveKit gets the name "
+    "and nothing else: what the phone hears stays on the phone until it wakes.")
+LIVEKIT = "cloud.livekit.io"
+LIVEKIT_KEYS = (
+    ("livekit-url", "the project's address (it begins with wss://)", re.compile(r"wss://[\w.-]+\.livekit\.cloud/?"),
+     "That isn't it. It looks like wss://something.livekit.cloud."),
+    ("livekit-key", "the API key", re.compile(r"API\w{6,60}"), "That isn't it. It begins with API, and there are no spaces in it."),
+    ("livekit-secret", "the API secret", re.compile(r"[\x21-\x7e]{20,300}"), "That doesn't look like it. It's one long word."))
+
+
+def _wake_stands(answers: dict) -> bool:
+    """Whether the answer still counts: "not yet" doesn't once the app can listen, nor "no phone" once there is one."""
+    return not (answers.get("wake name") == WAKE_NOT_YET and wake_name.app_here()
+                or answers.get("wake name") == WAKE_NO_PHONE and answers.get("phone") == setup_phone.ON)
+
+
+def _others() -> list[str]:
+    """What everybody at home is called."""
+    return [called for p in household.load().people.values() for called in (*p.called, p.name.split()[0])]
+
+
+def _wake_name(s: Session, part: str) -> Asking:
+    if not wake_name.app_here():
+        s.say("The app can't be woken by its name in this version yet, so there's nothing to set up. Setup asks about it once it can.")
+        s.answers["wake name"] = WAKE_NOT_YET
+        return True
+    if s.answers.get("phone") != setup_phone.ON:
+        s.say("Waking it by its name is for the app on your iPhone, and there isn't one yet. Setup asks about it once there is.")
+        s.answers["wake name"] = WAKE_NO_PHONE
+        return True
+    name = household.assistant_name()
+    if install_steps.waking():
+        if (yield Question("wake name.working", "Leave it at work?", ONE_OF, keep="leave", about=(
+                "It's being made now. The card beside the orb says how far it is.",), picks=(
+                Pick("leave", "leave it", also=("yes", "leave")), Pick("stop", "stop it", "The voices are kept, but the learning starts over.", also=("stop",))))) == "stop":
+            s.say("It's stopped." if install_steps.stop_wake() else "It didn't stop. Restarting the Mac ends it.")
+        s.answers["wake name"] = "on"
+        return True
+    made = not wake_name.why_not()
+    if made:
+        s.say(f"\u201cHey {name}\u201d has been made. {wake_name.how_it_did()}")
+        got = yield Question("wake name.made", "What now?", ONE_OF, keep="on" if wake_name.on() else "off", about=(
+            "Made again, it would come out about the same. The voices are kept, so that costs none of your allowance unless they were "
+            "deleted.",), picks=(
+                Pick("on", "keep it", "It goes with the app the next time you put that on your phone.", also=("yes", "keep", "leave it")),
+                Pick("off", "turn it off", "The app gets none the next time you put it on your phone. It's kept here.", also=("no", "off")),
+                Pick("again", "make it again", also=("again",))))
+        if got != "again":
+            wake_name.turn(got == "on")
+            s.answers["wake name"] = "on" if got == "on" else "no"
+            return True
+    elif not (yield yes_no("wake name", f"Wake it by saying \u201cHey {name}\u201d?", s.answers.get("wake name") == "on",
+                           card=WAKE_CARD, title="Its wake name")):
+        s.answers["wake name"] = "no"
+        return True
+    against = wake_name.advice(name, _others())
+    if wake_name.unsure(name):
+        against.append(f"One was made for it already. {wake_name.how_it_did()} That's too few, and another would come out about the same.")
+    if against and not made:
+        if not wake_name.words(name) or any(c.isdigit() for c in name):
+            s.say(f"{against[0]} Give it another name first (./setup.sh open name), then come back to this.")
+            return False
+        if (yield Question("wake name.name", "Go on with this name?", ONE_OF, keep="another", about=(
+                f"{name} may not do well for this:", *against), picks=(
+                Pick("another", "pick another", "Change its name first, then come back to this.", also=("another", "no")),
+                Pick("go on", "go on with it", "You can try it, and change the name later. Another name is made from the start.",
+                     also=("yes",))))) == "another":
+            s.say("Its name is a step of its own: ./setup.sh open name, or its line in the list. Then open this one again.")
+            return False
+    if not (yield from _livekit(s)):
+        return False
+    install_steps.start_wake()
+    s.answers["wake name"] = "on"
+    s.say("It's being made. That takes an hour and a half or so, and goes on by itself: the card beside the orb says how far it is, and "
+          "the Mac stays awake for it. When it's done, put the app on your phone again so it has it (./setup.sh open put the app on a phone).")
+    return True
+
+
+def _livekit(s: Session) -> Asking:
+    """The owner's own LiveKit key. False if they leave it for later."""
+    if all(_saved(k) for k, *_ in LIVEKIT_KEYS) and (yield yes_no(
+            "wake name.same key", "Use the LiveKit key that's saved?", True)):
+        return True
+    about = (f"In a browser, go to {LIVEKIT} and make a free account. It makes a project for you. Open the project's Settings, then API "
+             "keys, and create one. It shows three things to copy: the address, the key and the secret.",
+             "They're saved where only this Mac account can open them, and used only to have the name said.")
+    got = {}
+    for saved_as, what, fits, no in LIVEKIT_KEYS:
+        got[saved_as] = yield Question(
+            f"wake name.{saved_as}", f"Paste {what}:", HIDDEN, keep="", keep_says="leaves this for later", about=about, no=no,
+            fits=lambda typed, fits=fits: typed if fits.fullmatch(typed) else None)
+        if not got[saved_as]:
+            return False
+        about = ()
+    for saved_as, value in got.items():       # all three or none: they belong together
+        credentials.put(saved_as, value)
+    s.kept += 1
+    setup_record.note("key", "LiveKit's", "your LiveKit project's address, key and secret, in files of their own")
+    return True
+
+
+def _wake_now(_: dict) -> str:
+    if not wake_name.app_here():
+        return "not in this version yet"
+    name = household.assistant_name()
+    if install_steps.waking():
+        return "being made"
+    if wake_name.why_not():
+        return "off" if not wake_name.record() else "made, but not heard surely enough" if wake_name.unsure(name) else "needs making again"
+    return f"made for {name}" if wake_name.on() else "made, and turned off"
+
+
 # ---- how each is set now, in a few words -------------------------------------------------------
 
 def _who_now(_: dict) -> str:
@@ -751,6 +877,7 @@ STEPS = (
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step("start", _start, _start_now),
     Step("phone", setup_phone.phone, setup_phone.phone_now, parts=setup_phone.PARTS, stands=setup_phone.stands),
+    Step("wake name", _wake_name, _wake_now, stands=_wake_stands),
     Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),
          stands=lambda _: not closing_check.not_back()),
 )

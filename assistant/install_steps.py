@@ -6,12 +6,13 @@ install.sh does the work and can be run again wherever it stopped. This runs
 it for start.sh, and keeps one small record of how far it is, which the orb
 draws on a card (orb/installer.html). As soon as the orb is built, it's
 opened. The same card says what went wrong and has a button to go on, and
-another gives the orb the assistant's new name.
+another gives the orb the assistant's new name. The making of a wake name
+(tools/wake_name), which takes over an hour, is watched and shown the same way.
 
   orb/install.json   the record, written only by way of Shown: {"go", "what",
                      "state", "at", "pid", "title", "steps", "words", "ask",
-                     "trouble", "next", "amount"}. "what" is "install" or
-                     "rename" (or "setup": setup_window.py, when its window
+                     "trouble", "next", "amount"}. "what" is "install",
+                     "rename" or "wake" (or "setup": setup_window.py, when its window
                      is gone before it could say how it went, and
                      closing_check.py); "state" is "working", "stopped" or
                      "done". One that's "working" with nobody behind it was
@@ -30,6 +31,7 @@ package is here.
     python -m assistant.install_steps          what's here, and what isn't
     python -m assistant.install_steps again    go on with the install (the orb's button does this)
     python -m assistant.install_steps rename   build the orb again under the assistant's name, and open it
+    python -m assistant.install_steps wake     make what listens for "Hey" and its name, or go on with it
 """
 from __future__ import annotations
 
@@ -40,6 +42,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import threading
@@ -69,12 +72,15 @@ STEPS = (
 )
 CARD = tuple(dict.fromkeys(shown for _, shown, _ in STEPS))
 RENAMING = ("Putting the orb together", "Your Mac's login password, twice", "Opening it under its new name")
+WAKE_STEPS = ("Its tools", "LiveKit's voices say it", "Learning the name", "Trying it out")
+WAKE_STOPPED = "It was stopped. The voices made so far are kept, but the learning starts over."
 HELP = {
     PACKAGES: "Not everything came down. Check the internet and the space left on this Mac.",
     SPEECH: "The speech models didn't all come down. Check the internet and the space left on this Mac.",
     THE_ORB: "The orb couldn't be built.",
 }
 GO_ON = "Go on picks up from where it stopped."
+STALE_S, READ_S = 60, 600                     # a record this old that says it's working isn't, and one that's over has been read
 LATER = "The new orb starts being used the next time you log in to this Mac."
 
 
@@ -127,6 +133,9 @@ class Shown:
                 print(f"(How far it is couldn't be saved for the orb: {type(e).__name__}.)", flush=True)
             self._failed = True
 
+    def _mine(self) -> bool:
+        return record().get("go") in (self.now["go"], None)
+
     @contextlib.contextmanager
     def kept_fresh(self):
         """Says it's still at it through anything that takes a while, like
@@ -137,7 +146,7 @@ class Shown:
         def beat() -> None:
             while not over.wait(BEAT_S):
                 with self._one:
-                    if self.now["state"] == "working" and record().get("go") in (self.now["go"], None):
+                    if self.now["state"] == "working" and self._mine():
                         self._write()
         going = threading.Thread(target=beat, daemon=True)
         going.start()
@@ -154,6 +163,36 @@ class Shown:
 
     def stopped(self, trouble: str) -> None:
         self.tell(state="stopped", words="", ask="", amount=None, trouble=trouble)
+
+
+class Aside(Shown):
+    """What goes on by itself for an hour. There's one card, so anything else
+    that's at work has it first, and a while for its last words to be read.
+    This one is back after that, and so is how it ended (tell_the_end). It was
+    only just asked for the first time it says something, so last words don't
+    hold that up."""
+    _first = True
+
+    def _mine(self) -> bool:
+        now = record()
+        if now.get("go") in (self.now["go"], None) or now.get("what") == self.now["what"]:
+            return True
+        at = now.get("at")
+        ago = abs(time.time() - at) if isinstance(at, (int, float)) else READ_S
+        return ago > STALE_S if now.get("state") == "working" else self._first or ago > READ_S
+
+    def _write(self) -> None:
+        mine, self._first = self._mine(), False
+        if mine:
+            super()._write()
+
+    def tell_the_end(self, sleep=time.sleep) -> None:
+        """Waits for its turn, if it hasn't been shown yet. Another one that began meanwhile takes its place."""
+        end = time.monotonic() + 6 * 3600
+        while record().get("go") != self.now["go"] and record().get("what") != self.now["what"] and time.monotonic() < end:
+            sleep(BEAT_S)
+            with self._one:
+                self._write()
 
 
 @contextlib.contextmanager
@@ -445,6 +484,92 @@ def rename(sleep=time.sleep) -> int:
         return 0
 
 
+# ---- a wake name ---------------------------------------------------------------------------------------------
+
+def _wake_pid() -> Path:
+    return private_logs.HOME / "orb" / "wake.pid"
+
+
+def waking() -> bool:
+    """Whether a wake name is being made now."""
+    with _alone("wake") as nobody:
+        return not nobody
+
+
+def start_wake() -> None:
+    """Begins it, or goes on with it, by itself: it outlives setup and the orb."""
+    subprocess.Popen([sys.executable, "-m", "assistant.install_steps", "wake"], cwd=REPO, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def stop_wake(sleep=time.sleep) -> bool:
+    """Stops the one being made, with everything it runs. Whether it's over."""
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        for n in range(60):
+            if not waking():
+                return True
+            if n == 0:                        # it's written down only by whoever holds the lock, so it's that one's
+                with contextlib.suppress(OSError, ValueError):
+                    pid = int(_wake_pid().read_text())
+                    (os.killpg if os.getpgid(pid) == pid else os.kill)(pid, how)
+            sleep(0.25)
+    return not waking()
+
+
+def wake(sleep=time.sleep) -> int:
+    """Makes it, or goes on with it. Nothing, if one is being made already."""
+    for _ in range(20):                       # whoever only asks (waking) has the lock for a moment
+        with _alone("wake") as mine:
+            if mine:
+                shown, code = _make_wake()
+                break
+        sleep(0.1)
+    else:
+        return 0
+    shown.tell_the_end(sleep)
+    return code
+
+
+def _make_wake() -> tuple[Aside, int]:
+    """Runs tools/wake_name/train.py and keeps the card right until it ends.
+    What it says is a line at a time: "== " and a step, or what it's doing."""
+    private_logs.write(_wake_pid(), str(os.getpid()))
+    name = household.assistant_name()
+    shown, said = Aside("wake", f"Making it wake to \u201cHey {name}\u201d", WAKE_STEPS), ""
+    shown.tell(step=WAKE_STEPS[0])
+
+    def stop(*_) -> None:
+        raise KeyboardInterrupt
+    before = signal.signal(signal.SIGTERM, stop)
+    child = subprocess.Popen([sys.executable, str(REPO / "tools/wake_name/train.py")], cwd=REPO, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    try:
+        with shown.kept_fresh():
+            for line in child.stdout:
+                line = line.strip()
+                if line.startswith("== ") and line[3:] in WAKE_STEPS:
+                    shown.tell(step=line[3:], words="")
+                elif line:
+                    said = line
+                    shown.tell(words=line)
+            code = child.wait()
+    except KeyboardInterrupt:
+        code, said = 1, WAKE_STOPPED
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                child.wait(15)
+            child.kill()
+        child.stdout.close()
+        signal.signal(signal.SIGTERM, before)
+    if code:
+        shown.stopped(said or "It stopped before it was finished.")
+    else:
+        shown.done(said, next="read")
+    return shown, code
+
+
 # ---- what's here and what isn't ---------------------------------------------------------------------------------
 
 def _packages_wrong() -> int:
@@ -484,7 +609,7 @@ def problems() -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    ways = {("run",): run, ("again",): again, ("rename",): rename}       # start.sh runs the first
+    ways = {("run",): run, ("again",): again, ("rename",): rename, ("wake",): wake}       # start.sh runs the first
     if tuple(argv) in ways:
         return ways[tuple(argv)]()
     if argv == ["set-up"]:                    # start.sh

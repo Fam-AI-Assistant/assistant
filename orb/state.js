@@ -93,7 +93,7 @@ function controls(state) {
 const RECORD_STALE_S = 60;                    // install_steps.py writes it every ten seconds at least
 const MARKS = ["done", "now", "left"];
 const AGAIN = { install: { do: "again", label: "Go on" }, rename: { do: "rename", label: "Try again" },
-  setup: { do: "setup", label: "Try again" } };
+  setup: { do: "setup", label: "Try again" }, wake: { do: "wake", label: "Go on" } };
 const SET_UP = { do: "setup", label: "Set it up" };
 const CHECK = { do: "setup", label: "Go on" };        // to the last of setup, which comes after the start
 const FRESH_S = 600;                          // how long the card says a repair is done
@@ -148,7 +148,8 @@ function setupLine(folder) {
 // The card beside the orb, or null for none. `key` changes when there's
 // something new to say, so a card that was closed comes back then. `button`
 // is the only thing on it main.js would do. `closed`: the keys of those that
-// were. One that only said it's done makes way for the next then.
+// were. One that only said it's done makes way for the next then, and so does
+// a wake name, which goes on by itself for an hour.
 function card({ home, name }, now = Date.now() / 1000, woke = false, closed = []) {
   const it = install(home, now, woke);
   const other = newName(home, name);
@@ -161,7 +162,7 @@ function card({ home, name }, now = Date.now() / 1000, woke = false, closed = []
   }[it.state]();
   if (said) {
     const key = `${it.go} ${it.state}`;
-    if (it.state !== "done" || !other || !closed.includes(key)) return { ...it, key,
+    if (!(it.state === "done" || it.what === "wake") || !other || !closed.includes(key)) return { ...it, key,
       close: it.state === "working" ? "Hide" : "Close",
       button: it.state === "stopped" ? AGAIN[it.what] : it.state !== "done" ? null
         : { setup: SET_UP, check: CHECK }[it.next] || null };

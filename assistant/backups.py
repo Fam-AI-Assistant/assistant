@@ -82,8 +82,9 @@ TEXT_MOST, CHANGE_MOST = 2_000_000, 50_000_000
 # The assistant's own folder: these are secrets, or can be made or downloaded again.
 # So does what was only ever seen on this Mac (upkeep): on another one it wouldn't be true. And the paired phones: an
 # older list put back would let in one that was taken off since, so after that each phone is paired again. And what the
-# iPhone app is made from and with: it's made again. Its id is in app.json, which is kept.
-NOT_KEPT = {"secrets", "models", "orb", "backups", "obsidian", "hearing", "upkeep", "phone", "app"}
+# iPhone app is made from and with: it's made again. Its id is in app.json, which is kept. And what a wake name is made
+# from; the one that was made is in "wake", which is kept.
+NOT_KEPT = {"secrets", "models", "orb", "backups", "obsidian", "hearing", "upkeep", "phone", "app", "wake-making"}
 CLUTTER = {".DS_Store", ".Trash", ".Spotlight-V100", ".fseventsd", "__pycache__"}
 TO_GITHUB = ("settings.json", "household.json", "choices.json", "setup.json", "added.json", "app.json")
 NOTES, OWN, CHANGES = "Notes", "Settings and records", "Changes to the program"
