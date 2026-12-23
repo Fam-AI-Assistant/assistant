@@ -183,8 +183,7 @@ final class SettingsStore: ObservableObject {
             var next = held
             if !got.assistant.isEmpty { next.pairing?.assistant = got.assistant }      // renamed at the Mac
             if next != held { _ = keep(next) }
-            // What it can draw is said here as each screen is built; none is yet.
-            _ = try? await client.opened(can: [])
+            _ = try? await client.opened(can: Surface.can)
         } catch let e as DoorError {
             guard mine == round else { return }
             saw(e)

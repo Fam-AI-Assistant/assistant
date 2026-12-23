@@ -44,6 +44,8 @@ struct Pending: Codable, Equatable, Identifiable {
     var inEars = false
     /// Not a message: it asks what background jobs have finished.
     var tells = false
+    /// It has a photo with it (KeptSpeech).
+    var photo: Bool?
     var why: Why?
 }
 

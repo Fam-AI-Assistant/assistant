@@ -29,26 +29,29 @@ enum OwnFolder {
 }
 
 /// What was said, kept on this phone from the moment the talking stops until the
-/// Mac has the words, so nothing said is lost on the way. Named by its message.
+/// Mac has the words, so nothing said is lost on the way; and a photo, until its
+/// answer is here. Named by its message.
 struct KeptSpeech {
     let folder: URL?
 
     static let live = KeptSpeech(folder: OwnFolder.make("speech"))
 
-    private func file(_ id: String) -> URL? { folder?.appendingPathComponent("\(id).pcm") }
+    enum Kind: String, CaseIterable { case speech = "pcm", photo = "jpg" }
+
+    private func file(_ id: String, _ kind: Kind) -> URL? { folder?.appendingPathComponent("\(id).\(kind.rawValue)") }
 
     @discardableResult
-    func save(_ pcm: Data, _ id: String) -> Bool { file(id).map { OwnFolder.write(pcm, to: $0) } ?? false }
+    func save(_ data: Data, _ id: String, _ kind: Kind = .speech) -> Bool { file(id, kind).map { OwnFolder.write(data, to: $0) } ?? false }
 
-    func read(_ id: String) -> Data? { file(id).flatMap { try? Data(contentsOf: $0) } }
+    func read(_ id: String, _ kind: Kind = .speech) -> Data? { file(id, kind).flatMap { try? Data(contentsOf: $0) } }
 
     func drop(_ id: String) {
-        if let f = file(id) { try? FileManager.default.removeItem(at: f) }
+        for kind in Kind.allCases { file(id, kind).map { try? FileManager.default.removeItem(at: $0) } }
     }
 
     /// Only these are still wanted.
     func tidy(keeping ids: Set<String>) {
         guard let folder, let all = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return }
-        for f in all where f.pathExtension == "pcm" && !ids.contains(f.deletingPathExtension().lastPathComponent) { try? FileManager.default.removeItem(at: f) }
+        for f in all where Kind(rawValue: f.pathExtension) != nil && !ids.contains(f.deletingPathExtension().lastPathComponent) { try? FileManager.default.removeItem(at: f) }
     }
 }

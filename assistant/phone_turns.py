@@ -15,6 +15,10 @@ What a phone asks for, each through every wall of the door (phone_door.py):
                   something said: plain sound, 16,000 whole numbers of two
                   bytes a second, the small end first, one channel. Up to
                   about five minutes, the same as holding the Mac's talk key
+  POST /photo     {"id", "text", "sound", "photo"}: a photo they took or
+                  picked, a JPEG in base64, and what they ask about it. Any
+                  words in it are to read, never to do. Nothing here keeps
+                  it; Claude Code's own record of the conversation has it
   GET /reply?id=&from=
                   the rest of an answer, from that frame on
   POST /answer    {"question", "words"}: the answer to a question it was asked
@@ -26,7 +30,7 @@ What a phone asks for, each through every wall of the door (phone_door.py):
   GET /thread?before=
                   the line's conversation, a page at a time, newest page first
 
-/say, /talk and /finished give back the answer itself, piece by piece as it's
+/say, /talk, /photo and /finished give back the answer itself, piece by piece as it's
 made (phone_replies.py has its shape): the words of each stretch, then its
 sound, so it's heard from the first sentence on. The phone going away doesn't
 stop it. A new message does, as talking over the assistant at the Mac does.
@@ -48,6 +52,7 @@ conversation of whoever has the line.
 from __future__ import annotations
 
 import asyncio
+import base64
 import concurrent.futures
 import contextlib
 import queue
@@ -67,6 +72,7 @@ CLIP_MOST = 10 * 1024 * 1024                  # a little over five minutes of it
 CLIP_LEAST = RATE // 2                        # bytes: a quarter second. Shorter wasn't meant
 TEXT_MOST = 20_000
 ANSWER_WAIT_S = 300                           # a question on a phone, before no answer counts as no
+PHOTO_MOST = 3_500_000                         # bytes of a photo: in base64, under the 5 MB Claude takes
 PIECE = 48_000                                # bytes of sound in a frame: about a second
 LOOK_S = 2
 TOUCH_S, TIDY_S = 30, 3600
@@ -252,12 +258,14 @@ class PhoneLine(talk_line.TalkLine):
 
     # ---- a message -------------------------------------------------------------------------------------
 
-    async def heard(self, phone: devices.Phone, message: str, reply: phone_replies.Reply, text: str, sound: bool) -> None:
-        """Something typed or said on a phone. It ends whatever was being
-        answered, and a question left waiting counts as no."""
+    async def heard(self, phone: devices.Phone, message: str, reply: phone_replies.Reply, text: str, sound: bool,
+                    photo: str = "") -> None:
+        """Something typed or said on a phone, or a photo (its base64) with what
+        they ask about it. It ends whatever was being answered, and a question
+        left waiting counts as no."""
         try:
             async with self._taking:
-                await self._heard(phone, message, reply, text, sound)
+                await self._heard(phone, message, reply, text, sound, photo)
         except Exception as e:
             log(f"[phone] a message wasn't handled ({type(e).__name__})")
             reply.finish(TROUBLE)
@@ -265,7 +273,7 @@ class PhoneLine(talk_line.TalkLine):
             reply.finish(LOST)
             raise
 
-    async def _heard(self, phone, message, reply, text, sound) -> None:
+    async def _heard(self, phone, message, reply, text, sound, photo) -> None:
         # Blanked before anything keeps it or passes it on, as at the Mac (main.MacLine.heard).
         text = secret_shapes.said(" ".join(str(text or "").split()))
         if reply.unwanted or self.leaving:
@@ -278,7 +286,7 @@ class PhoneLine(talk_line.TalkLine):
             reply.finish(NOTHING)
             return
         await self._whose(phone)
-        verb = console.match(text, household.assistant_name(), line=self.line)
+        verb = None if photo else console.match(text, household.assistant_name(), line=self.line)
         if verb == "replay" and not self._last:
             verb = None                       # the conversation can say it again
         self.used = self.last_ask = self.now()
@@ -299,7 +307,7 @@ class PhoneLine(talk_line.TalkLine):
             await asyncio.to_thread(self.keep, False, text, phone.name, kind="command")
             voice.finish()
             return
-        self._begin(self._command(verb, text, phone.name) if verb else self._turn(text, phone.name))
+        self._begin(self._command(verb, text, phone.name) if verb else self._turn(text, phone.name, photo=photo))
 
     @staticmethod
     async def _theirs(phone: devices.Phone, reply: phone_replies.Reply | None = None) -> bool:
@@ -470,6 +478,16 @@ def _said(body: bytes) -> dict:
     return said
 
 
+def _jpeg(said) -> str:
+    """A photo's base64, if that's what it is, or ValueError."""
+    if not isinstance(said, str):
+        raise ValueError
+    raw = base64.b64decode(said, validate=True)      # its error is a ValueError
+    if not raw.startswith(b"\xff\xd8\xff") or not raw.endswith(b"\xff\xd9") or len(raw) > PHOTO_MOST:
+        raise ValueError
+    return said
+
+
 def _asked(query: str) -> dict:
     pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True) if query else []
     if len(dict(pairs)) != len(pairs):
@@ -510,6 +528,7 @@ class Phones:
         return (
             route("POST", "/say", "say", self._say),
             route("POST", "/talk", "talk", self._talk, most=CLIP_MOST),
+            route("POST", "/photo", "a photo", self._photo, most=PHOTO_MOST * 4 // 3 + phone_door.SMALL),
             route("GET", "/reply", "the rest of an answer", self._reply),
             route("POST", "/answer", "answer", self._answer),
             route("POST", "/stop", "stop", self._stop_one),
@@ -560,17 +579,21 @@ class Phones:
         if self._hand_over(doing) is None:
             reply.finish(LOST)
 
-    def _say(self, asked):
+    def _say(self, asked, photo=False):
         try:
             said = _said(asked.body)
             text, sound = said["text"], said.get("sound", False)
+            photo = _jpeg(said["photo"]) if photo else ""
             if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MOST or not isinstance(sound, bool):
                 raise ValueError
         except (ValueError, KeyError):
             return NO_SENSE
         message = phone_replies.message_id(said.get("id"))
         return self._message(asked, message, lambda reply: self._do(
-            reply, self._heard(asked.phone, message, reply, text, sound)))
+            reply, self._heard(asked.phone, message, reply, text, sound, photo)))
+
+    def _photo(self, asked):
+        return self._say(asked, photo=True)
 
     def _talk(self, asked):
         try:
@@ -678,8 +701,8 @@ class Phones:
     async def _on_line(self, phone, what):
         return what(self.line(phone))
 
-    async def _heard(self, phone, message, reply, text, sound) -> None:
-        await self.line(phone).heard(phone, message, reply, text, sound)
+    async def _heard(self, phone, message, reply, text, sound, photo="") -> None:
+        await self.line(phone).heard(phone, message, reply, text, sound, photo)
 
     async def _told(self, phone, message, reply, sound) -> None:
         await self.line(phone).tell(phone, message, reply, sound)

@@ -38,6 +38,7 @@ struct Turn: Equatable, Identifiable {
     var spoken: Bool
     /// Asking what's finished, which shows nothing until there's something to tell.
     var tells = false
+    var photo = false
     var state = State.sending
 
     var isOn: Bool { state == .sending || state == .working }

@@ -119,6 +119,12 @@ struct BridgeClient {
         try await frames("POST", "/talk", query: [("id", id), ("sound", sound ? "1" : "0")], body: pcm, kind: BridgeClient.bytes, each: each)
     }
 
+    /// POST /photo: a photo, and what they ask about it.
+    func photo(_ id: String, _ text: String, _ jpeg: Data, sound: Bool, each: @escaping SafeSend.Each) async throws {
+        struct Said: Encodable { let id, text: String, sound: Bool, photo: Data }
+        try await frames("POST", "/photo", body: try JSONEncoder().encode(Said(id: id, text: text, sound: sound, photo: jpeg)), each: each)
+    }
+
     /// GET /reply: an answer from this frame on.
     func rest(_ id: String, from: Int, each: @escaping SafeSend.Each) async throws {
         try await frames("GET", "/reply", query: [("id", id), ("from", String(from))], each: each)
@@ -279,7 +285,7 @@ struct BridgeClient {
         return f
     }()
 
-    private func read<T: Decodable>(_ data: Data) throws -> T {
+    func read<T: Decodable>(_ data: Data) throws -> T {
         do { return try JSONDecoder().decode(T.self, from: data) } catch { throw DoorError.trouble }
     }
 }

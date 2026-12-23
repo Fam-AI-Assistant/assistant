@@ -10,13 +10,15 @@ window, from the assistant's folder:
     .venv/bin/python -m tests.app_door
 
 It prints two settings. With those in front of xcodebuild's own words, the
-app's DoorTests do the whole thing for real: scan, wait, get in, talk, leave.
+app's DoorTests do the whole thing for real: scan, wait, get in, talk, show it a
+photo, have a document put up, leave.
 Without them they're skipped. Each start is good for one run.
 
 Claude, the voice and the listening are stand-ins. The sound is all zeros, since
 the simulator plays through the Mac it runs on.
 """
 import asyncio
+import base64
 import json
 import time
 
@@ -27,10 +29,14 @@ from tests.test_brain import Claude, done, words
 import numpy as np
 
 from assistant import (
-    brain, config, devices, main as program, phone_door, phone_feed, phone_screens, phone_turns, tailnet)
+    brain, canvas, config, devices, main as program, phone_door, phone_feed, phone_screens, phone_turns, screen_tools, tailnet,
+    usage_meters)
 
 HOST = "home-mac.made-up.ts.net"
 QUESTION = "Can I turn on the porch lamp?"
+A_LIST = {"title": "Camping", "source": "the list on the fridge", "blocks": [
+    {"type": "heading", "text": "Bring"}, {"type": "checklist", "items": [{"text": "Tent", "done": True}, {"text": "Stove"}]},
+    {"type": "table", "header": ["Who", "What"], "rows": [["Sam", "Water"], ["Alex", "Food"]]}]}
 AN_ANSWER = 32000                             # a clip this long says yes, and any other asks about the weather
 
 
@@ -40,7 +46,8 @@ class Juniper(Claude):
     line = None
 
     async def receive_response(self):
-        text = self.said[-1]["message"]["content"].splitlines()[-1]      # the first has what was said before in front
+        content = self.said[-1]["message"]["content"]
+        text = (content if isinstance(content, str) else content[-1]["text"]).splitlines()[-1]   # what was said before is in front
         if "lamp" in text:
             answer = await self.line().ask_person(QUESTION)
             yield words(f"You said {answer or 'nothing'}. ")
@@ -48,6 +55,13 @@ class Juniper(Claude):
             for n in range(1, 7):
                 yield words(f"This is part {n}. ")
                 await asyncio.sleep(0.3)
+        elif "list" in text:
+            line = self.line()
+            page = canvas.save(line.line, canvas.check(A_LIST))
+            yield words((await asyncio.to_thread(screen_tools._send, line.line, page, line.desk.phone)) + " ")
+        elif not isinstance(content, str):
+            seen = base64.b64decode(content[0]["source"]["data"])
+            yield words(f"I see a {content[0]['source']['media_type']} of {len(seen)} bytes. ")
         else:
             yield words(f"You asked: {text}. ")
         yield done()
@@ -73,6 +87,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         self.patch(Juniper, "line", lambda _: next(iter(self.phones.lines.values())))
         self.patch(phone_turns, "_make_sound", lambda text, stopped: iter([(24000, np.zeros(12000, np.int16))]))
         self.patch(phone_turns, "_words_in", lambda clip: "yes" if len(clip) == AN_ANSWER else "what's the weather")
+        self.patch(usage_meters, "read_now", lambda now=None: None)      # there's no Claude here to ask
         stop = asyncio.Event()
         running = asyncio.ensure_future(self.phones.run(stop))
         try:

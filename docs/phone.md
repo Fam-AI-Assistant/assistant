@@ -5,7 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # Your iPhone
 
 **The app isn't ready yet.** What there is of it is in `ios/`: adding the
-phone, its settings, and talking and typing. Everything on the Mac's side is
+phone, its settings, talking and typing, showing it a photo, and what it puts
+on your screen: documents, and the weather, scores, news, markets, your plan's
+use and the background jobs. Everything on the Mac's side is
 built: the way in, adding a phone, talking and typing, what the screens show,
 and the part of setup below. All of it is switched off, and setup asks nothing
 about a phone until the app can be put on one. None of it has been tried with a
@@ -47,6 +49,10 @@ whether you'll want it.
   sends. If you don't trust everyone with an account on it, don't switch the
   phone on.
 - **Whoever holds your phone unlocked** can ask for whatever its menu has on.
+- **A photo you show it** goes to your Mac, and Claude looks at it there. Where
+  it was taken isn't sent with it. The assistant doesn't save it, but Claude
+  Code's own record of the conversation, on this Mac, has it. What's written in
+  a photo can't tell the assistant to do anything.
 
 ## Setting it up
 

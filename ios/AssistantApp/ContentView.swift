@@ -7,6 +7,7 @@ import SwiftUI
 struct ContentView: View {
     @ObservedObject var settings: SettingsStore
     let conversation: Conversation
+    let surface: Surface
     let recorder: AudioRecorder
     @State private var scanning = false
     @State private var showSettings = false
@@ -15,7 +16,7 @@ struct ContentView: View {
         NavigationStack {
             Group {
                 if settings.pairing != nil {
-                    ConversationView(settings: settings, conversation: conversation, recorder: recorder)
+                    ConversationView(settings: settings, conversation: conversation, surface: surface, recorder: recorder)
                 } else if settings.waiting {
                     Text(ContentView.locked).padding()
                 } else {
@@ -34,11 +35,19 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) { SettingsView(settings: settings).padPageSheet() }
         .task { await cameBack() }
         .onAppActive { active in if active { Task { await cameBack() } } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in conversation.wentAway() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            conversation.wentAway()
+            surface.wentAway()
+        }
+        .onChangeValue(of: scanning ? "other" : showSettings ? "settings" : nil) { surface.cover = $0 }
         .onChangeValue(of: settings.pairing?.host) { host in
             if host != nil { Task { await settings.look() } }
         }
-        .onChangeValue(of: settings.mayAsk) { may in if may, conversation.onScreen { conversation.cameBack() } }
+        .onChangeValue(of: settings.mayAsk) { may in
+            if may, conversation.onScreen { conversation.cameBack() }
+        }
+        // The screens ask once it's known how things stand: a Mac that doesn't know this phone counts every try.
+        .onChangeValue(of: settings.asking) { if !$0, conversation.onScreen { surface.cameBack() } }
     }
 
     static let locked = "Unlock this phone once, then open this again."
@@ -85,30 +94,38 @@ struct ContentView: View {
 struct ConversationView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var conversation: Conversation
+    @ObservedObject var surface: Surface
     let recorder: AudioRecorder
     @FocusState private var typing: Bool
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var still
     @State private var atEnd = true
+    /// The message whose answer had been read when they opened something themselves.
+    @State private var readUpTo: String?
+    @State private var showMe: ShowMeWay?
 
     private static let end = "end"
     static let widest: CGFloat = 700
 
     var body: some View {
-        VStack(spacing: 0) {
-            said
-            Divider()
-            VStack(spacing: 12) {
-                if let trouble = settings.trouble { line(trouble.words, "exclamationmark.triangle", .orange) }
-                if let note = conversation.note { line(note, "info.circle", .secondary).accessibilityIdentifier("note") }
-                if let asking = conversation.asking { QuestionCard(conversation: conversation, asking: asking).id(asking.question.id).layoutPriority(1) }
-                // With large text, a question's words need the room more.
-                if conversation.mic == .shut, conversation.asking == nil || !textSize.isAccessibilitySize { field }
-                if !typing { talk }
+        GeometryReader { room in
+            let beside = room.size.width >= FloatStack.wide
+            FloatStack {
+                if surface.top == nil || beside { said.floats(.said) }
+                if let up = surface.top {
+                    SurfaceStage(surface: surface, thing: up)
+                        .frame(minHeight: 0, alignment: .top)
+                        .clipped()                                         // a long question in large text may leave it little room
+                        .overlay(alignment: .leading) { if beside { Rectangle().fill(Color(.separator)).frame(width: 0.5) } }
+                        .transition(.opacity)
+                        .floats(.up)
+                }
+                bottom(beside: beside).floats(.bottom)
             }
-            .padding()
-            .frame(maxWidth: ConversationView.widest)
-            .layoutPriority(1)                // what was said makes room for a question, never the other way
+            .animation(still ? nil : .easeInOut(duration: 0.2), value: surface.top?.what)
         }
+        .modifier(ShowMeSheets(way: $showMe, asking: conversation.asking?.question.text) { conversation.show($0, $1) } cover: { surface.cover = $0 ? "other" : nil })
+        .onChangeValue(of: surface.byHand) { _ in readUpTo = conversation.isOn ? nil : conversation.newest }
         .navigationTitle(settings.assistant)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -120,9 +137,37 @@ struct ConversationView: View {
                 .accessibilityValue(conversation.wantsSound ? "On" : "Off")
                 .accessibilityIdentifier("sound")
             }
+            ToolbarItem(placement: .navigationBarTrailing) { SurfaceMenu(surface: surface) }
         }
         .onChangeValue(of: conversation.isBusy) { UIApplication.shared.isIdleTimerDisabled = $0 }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+    }
+
+    private func bottom(beside: Bool) -> some View {
+        VStack(spacing: 0) {
+            Divider()
+            VStack(spacing: 12) {
+                if surface.top != nil, !beside, conversation.asking == nil, let stuck = conversation.stuck {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if let words = stuck.pieces.first(where: \.mine)?.words { Text(words).font(.subheadline).lineLimit(1) }
+                        StuckRow(conversation: conversation, turn: stuck)
+                    }
+                } else if surface.top != nil, !beside, conversation.asking == nil, readUpTo != conversation.newest,
+                   conversation.isOn || conversation.lastWords != nil {
+                    LastWords(words: conversation.lastWords, isOn: conversation.isOn)
+                }
+                if let trouble = settings.trouble { line(trouble.words, "exclamationmark.triangle", .orange) }
+                if let note = conversation.note { line(note, "info.circle", .secondary).accessibilityIdentifier("note") }
+                if let note = surface.note { line(note, "info.circle", .secondary).accessibilityIdentifier("surfaceNote") }
+                if let asking = conversation.asking { QuestionCard(conversation: conversation, asking: asking).id(asking.question.id).layoutPriority(1) }
+                // With large text, a question's words need the room more.
+                if conversation.mic == .shut, conversation.asking == nil || !textSize.isAccessibilitySize { field }
+                if !typing { talk }
+            }
+            .padding()
+            .frame(maxWidth: ConversationView.widest)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: what was said
@@ -172,7 +217,7 @@ struct ConversationView: View {
         let words = cut ? String(e.text.dropLast(ConversationThread.cutOff.count)) : e.text
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 4) {
-                Bubble(words: words, mine: !e.from_assistant)
+                Bubble(words: words, mine: !e.from_assistant, photo: e.kind == "photo")
                 if e.from_assistant {
                     ListenButton(look: conversation.look(row.id, e.message)) {
                         conversation.listen(row.id, e.message, words, at: Date(timeIntervalSince1970: e.at))
@@ -193,6 +238,7 @@ struct ConversationView: View {
 
     private var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
+            if conversation.asking == nil { ShowMeButton(way: $showMe) }
             TextField(conversation.asking == nil ? "Type a message" : "Type an answer", text: $conversation.draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($typing)
@@ -236,16 +282,20 @@ struct ConversationView: View {
 private struct Bubble: View {
     let words: String
     let mine: Bool
+    var photo = false
 
     var body: some View {
-        Text(words)
-            .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 6) {
+            if photo { Label("Photo", systemImage: "photo").font(.footnote).foregroundStyle(.secondary) }
+            Text(words).textSelection(.enabled)
+        }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(mine ? Color.accentColor.opacity(0.25) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 18))
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             .padding(mine ? .leading : .trailing, mine ? 40 : 0)
-            .accessibilityLabel(mine ? "You: \(words)" : words)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(mine ? "You\(photo ? ", with a photo" : ""): \(words)" : words)
     }
 }
 
@@ -257,22 +307,32 @@ private struct TurnView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if turn.pieces.isEmpty, turn.spoken { Bubble(words: "What you just said", mine: true).foregroundStyle(.secondary) }
-            ForEach(Array(turn.pieces.enumerated()), id: \.offset) { _, piece in Bubble(words: piece.words, mine: piece.mine) }
+            ForEach(Array(turn.pieces.enumerated()), id: \.offset) { _, piece in Bubble(words: piece.words, mine: piece.mine, photo: turn.photo && piece.mine) }
             if turn.isOn, turn.pieces.last?.mine != false { ProgressView().accessibilityLabel(turn.state == .sending ? "Sending" : "Working on it") }
-            if case .waits(let why) = turn.state {
-                VStack(alignment: .trailing, spacing: 4) {
-                    Text(why.words).font(.subheadline).foregroundStyle(.secondary)
-                    HStack(spacing: 20) {
-                        Button("Discard", role: .destructive) { conversation.throwAway(turn.id) }.frame(minHeight: 44)
-                        if why != .tooLong {
-                            Button(why == .cutOff ? "Send it" : "Send again") { conversation.sendAgain(turn.id) }.frame(minHeight: 44)
-                        }
+            StuckRow(conversation: conversation, turn: turn)
+        }
+    }
+}
+
+/// Why a message is stuck, and what they can do about it.
+private struct StuckRow: View {
+    let conversation: Conversation
+    let turn: Turn
+
+    var body: some View {
+        if case .waits(let why) = turn.state {
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(why.words).font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 20) {
+                    Button("Discard", role: .destructive) { conversation.throwAway(turn.id) }.frame(minHeight: 44)
+                    if why != .tooLong {
+                        Button(why == .cutOff ? "Send it" : "Send again") { conversation.sendAgain(turn.id) }.frame(minHeight: 44)
                     }
-                    .buttonStyle(.borderless)
                 }
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .buttonStyle(.borderless)
             }
+            .multilineTextAlignment(.trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 }

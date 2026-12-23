@@ -5,6 +5,7 @@ picked: turns, their sound, one answer sent twice, questions and spending, and
 the line ending or changing hands in the middle. The phone, Claude, the voice
 and the listening are stand-ins, and nothing is ever played."""
 import asyncio
+import base64
 import copy
 import http.client
 import itertools
@@ -26,7 +27,8 @@ import numpy as np
 
 from assistant import (
     brain, console, deferred, desk, devices, household as hh, json_state, line_quiet, lockdown, main, models, notes_tool,
-    phone_door, phone_replies, phone_turns, private_logs, signals, spend_gate, talk_line, transcript)
+    phone_door, phone_replies, phone_turns, private_logs, signals, spend_gate, talk_line, transcript,
+    web_guard)
 
 FAKE_KEY = "sk-" + "a" * 40
 A_SECOND = b"\1\0" * 16000
@@ -263,6 +265,67 @@ class Turns(PhoneCase):
         self.assertEqual(self.kept("mac"), [(False, "hello"), (True, "At the Mac.")])
         self.assertTrue(self.line.busy)
         self.assertEqual(self.kept(), [(False, "a long one")])
+
+
+# ---- a photo ------------------------------------------------------------------------------------------------
+
+class APhoto(PhoneCase):
+    PHOTO = base64.b64encode(b"\xff\xd8\xff\xe0 made up \xff\xd9").decode()
+
+    async def show(self, text="what's this", photo=PHOTO, message=None, to="/photo"):
+        status, raw = await self.post(to, {"id": message or str(uuid.uuid4()), "text": text, "sound": False, "photo": photo})
+        return status, told(raw) if status == 200 else raw
+
+    async def test_claude_sees_it_and_the_mac_keeps_none_of_it(self):
+        Claude.script = [[words("A pear. "), done()]]
+        m, began, begin = str(uuid.uuid4()), [], web_guard.TurnGuard.begin
+        with mock.patch.object(web_guard.TurnGuard, "begin", lambda g, w, o="": began.append((w, o)) or begin(g, w, o)):
+            status, got = await self.show(message=m)
+        self.assertEqual((status, got), (200, [{"heard": "what's this"}, {"said": "A pear.", "n": 1}, {"done": "answered"}]))
+        picture, asked = Talker.made[-1].said[-1]["message"]["content"]
+        self.assertEqual(picture, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": self.PHOTO}})
+        self.assertTrue(asked["text"].endswith(talk_line.A_PHOTO + "what's this"))
+        self.assertEqual(began, [("what's this", "a photo")])
+        self.assertEqual([(r["text"], r.get("kind"), r["message"]) for r in transcript.recent(OWNER)],
+                         [("what's this", "photo", m), ("A pear.", None, m)])
+        for f in private_logs.HOME.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(self.PHOTO.encode(), f.read_bytes(), f.name)
+
+    async def test_sent_twice_its_one_turn(self):
+        Claude.script = [[words("A pear. "), done()]]
+        m = str(uuid.uuid4())
+        first = await self.show(message=m)
+        self.assertEqual(await self.show(message=m), first)
+        self.assertEqual(len(Talker.made[-1].said), 1)
+
+    async def test_the_words_with_one_are_never_a_command(self):
+        Claude.script = [[words("That's a sign. "), done()]]
+        _, got = await self.show("mute yourself")
+        self.assertEqual(said(got), ["That's a sign."])
+
+    async def test_one_is_never_the_yes_to_a_question(self):
+        answers = []
+
+        async def asks():
+            answers.append(await self.line.ask_person("Send it?"))
+        Claude.script = [[words("Let me ask. "), asks, done()], [words("A pear. "), done()]]
+        _, first = self.later("send it to Pat")
+        await self.until(lambda: OWNER in self.phones.lines and self.line.waiting_answer)
+        _, got = await self.show("yes")
+        self.assertEqual(said(got), ["A pear."])
+        await first
+        self.assertNotIn("yes", answers)
+
+    async def test_what_isnt_a_photo_is_turned_away(self):
+        gif = base64.b64encode(b"GIF89a made up \xff\xd9").decode()
+        for photo in ("", None, 7, "!!!!", gif, self.PHOTO[:-4], self.PHOTO + "\n"):
+            self.assertEqual((await self.show(photo=photo))[0], 400, photo)
+        self.assertEqual((await self.show(text="  "))[0], 400)
+        with mock.patch.object(phone_turns, "PHOTO_MOST", 10):
+            self.assertEqual((await self.show())[0], 400)
+        self.assertEqual((await self.show(to="/say"))[0], 200)             # typed words are typed words
+        self.assertIsInstance(Talker.made[-1].said[-1]["message"]["content"], str)
 
 
 # ---- one message, one turn -------------------------------------------------------------------------------

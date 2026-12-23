@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Project Maintainers
 // SPDX-License-Identifier: AGPL-3.0-or-later
+import Combine
 import XCTest
 @testable import AssistantApp
 
@@ -98,7 +99,7 @@ final class DoorTests: XCTestCase {
         let me = try XCTUnwrap(settings.me), there = try XCTUnwrap(settings.makeClient())
         XCTAssertEqual(me.name, digits)
         XCTAssertEqual(Set(me.menu.keys), Set(SettingsView.menu.map(\.item)))
-        let blocks = try await there.opened(can: [])
+        let blocks = try await there.opened(can: Surface.can)
         XCTAssertFalse(blocks.isEmpty)
 
         try await talk(settings)
@@ -197,6 +198,55 @@ final class DoorTests: XCTestCase {
         XCTAssertTrue(talk.wantsSound)
         XCTAssertEqual(said().last, "I'm back.")
         XCTAssertNil(talk.note)
+
+        try await screens(settings, talk) { await until($0, $1, line: $2) }
         talk.wentAway()
+    }
+
+    /// A photo they show it, a document the assistant puts up, and the app's own screens.
+    private func screens(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
+        let surface = Surface(settings: settings)
+        let watch = surface.$layers.receive(on: DispatchQueue.main).sink { layers in       // no view here: it's there once it's up
+            MainActor.assumeIsolated { if let mark = layers.last?.mark { surface.drew(mark) } }
+        }
+        defer {
+            surface.wentAway()
+            watch.cancel()
+        }
+        let paper = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 40)).image { $0.fill(CGRect(x: 0, y: 0, width: 60, height: 40)) }
+        let photo = try XCTUnwrap(ShowMePhoto.jpeg(paper))
+        talk.show(photo, "what's this")
+        await until("the photo is answered", { talk.turns.isEmpty }, #line)
+        XCTAssertEqual(talk.rows.suffix(2).map(\.entry.text), ["what's this", "I see a image/jpeg of \(photo.count) bytes."])
+
+        surface.cameBack()
+        talk.draft = "the list, please"
+        talk.send()
+        await until("it says where that got to", { talk.turns.isEmpty }, #line)
+        XCTAssertEqual(talk.rows.last?.entry.text, "sent to their phone. The document: up on their phone.")
+        guard case .document(let page)? = surface.top else { return XCTFail("nothing's up") }
+        XCTAssertEqual(page.title, "Camping")
+        XCTAssertEqual(page.blocks.count, 3)
+        XCTAssertTrue(page.isWhole)
+
+        surface.openDocuments()
+        await until("the list of them", { surface.top?.what == "documents" }, #line)
+        guard case .documents(let saved)? = surface.top else { return XCTFail("no list") }
+        XCTAssertEqual(saved.map(\.title), ["Camping"])
+        XCTAssertEqual(saved.map(\.up), [true])
+        XCTAssertEqual(surface.panels, SurfacePanel.allCases)
+        for panel in surface.panels {
+            surface.open(panel)
+            await until("the \(panel.name)", { surface.top?.what == panel.rawValue || surface.note != nil }, #line)
+            XCTAssertNil(surface.note)
+        }
+        while surface.top != nil { surface.putAway() }
+        let there = try XCTUnwrap(settings.makeClient())
+        for _ in 0..<200 {
+            if case .nothing = try await there.document() { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard case .nothing = try await there.document() else { return XCTFail("the Mac thinks it's still up") }
+        XCTAssertNil(settings.trouble)
     }
 }

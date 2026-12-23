@@ -113,6 +113,8 @@ final class Conversation: ObservableObject {
     }
 
     var isOn: Bool { turns.contains(where: \.isOn) }
+    /// The last thing they said, if it got stuck and is theirs to send again.
+    var stuck: Turn? { turns.last.flatMap { if case .waits = $0.state { return $0 } else { return nil } } }
     var rows: [ConversationThread.Row] { thread.rows(besides: turns) }
     /// The phone shouldn't go dark on this.
     var isBusy: Bool { mic != .shut || !going.isEmpty || player.state != .idle }
@@ -149,7 +151,7 @@ final class Conversation: ObservableObject {
         let here = Set(turns.map(\.id))
         turns = store.all.filter { !here.contains($0.id) }.sorted { $0.at < $1.at }.map { p in
             Turn(id: p.id, at: p.at, pieces: p.words.map { [.init(mine: true, words: $0)] } ?? [], spoken: p.seconds > 0,
-                 state: p.why.map { .waits($0) } ?? .sending)
+                 photo: p.photo == true, state: p.why.map { .waits($0) } ?? .sending)
         } + turns
         newest = turns.last?.id ?? ""
     }
@@ -238,6 +240,19 @@ final class Conversation: ObservableObject {
         }
     }
 
+    /// Shows it a photo, with what they ask about it.
+    func show(_ jpeg: Data, _ words: String) {
+        note = nil
+        let words = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        var p = Pending(id: Conversation.newId(), at: now(), words: words.isEmpty ? "What's this?" : words)
+        p.photo = true
+        guard words.unicodeScalars.count <= Conversation.textMost, kept.save(jpeg, p.id, .photo) else {
+            note = "This phone couldn't keep the photo, so it wasn't sent. Its storage may be full."
+            return
+        }
+        begin(p)
+    }
+
     static func newId() -> String { UUID().uuidString.lowercased() }
 
     private func begin(_ p: Pending, posted: Bool = false, said: Date? = nil) {
@@ -249,7 +264,7 @@ final class Conversation: ObservableObject {
         store.put(p)
         turns.removeAll { $0.id == p.id }
         turns.append(Turn(id: p.id, at: p.at, pieces: p.words.map { [.init(mine: true, words: $0)] } ?? [], spoken: p.seconds > 0,
-                          tells: p.tells))
+                          tells: p.tells, photo: p.photo == true))
         run(p, posted: posted, said: said ?? p.at)
     }
 
@@ -261,6 +276,10 @@ final class Conversation: ObservableObject {
         let safe = SafeSend(
             post: { [kept] each in
                 if p.tells { return try await client.finished(id, sound: p.sound, each: each) }
+                if p.photo == true {
+                    guard let jpeg = kept.read(id, .photo) else { throw DoorError.trouble }
+                    return try await client.photo(id, p.words ?? "", jpeg, sound: p.sound, each: each)
+                }
                 if let words = p.words { return try await client.say(id, words, sound: p.sound, each: each) }
                 guard let pcm = kept.read(id) else { throw DoorError.trouble }
                 try await client.talk(id, pcm, sound: p.sound, each: each)
@@ -298,7 +317,7 @@ final class Conversation: ObservableObject {
             guard !words.isEmpty else { break }
             p.words = words
             store.put(p)
-            kept.drop(id)
+            if p.photo != true { kept.drop(id) }        // the Mac keeps no photo, so sending it again takes this one
             change(id) { t in
                 if t.pieces.first?.mine == true { t.pieces[0] = .init(mine: true, words: words) } else {
                     t.pieces.insert(.init(mine: true, words: words), at: 0)
@@ -390,10 +409,12 @@ final class Conversation: ObservableObject {
         note = nil
         p.why = nil
         guard why.isNew || now().timeIntervalSince(p.at) > PendingStore.sameId else { return begin(p, said: now()) }
-        let pcm = p.words == nil ? kept.read(id) : nil
+        let pcm = p.words == nil ? kept.read(id) : nil, photo = p.photo == true ? kept.read(id, .photo) : nil
         forget(id)
-        p = Pending(id: Conversation.newId(), at: now(), words: p.words, seconds: p.seconds, spoken: p.spoken, sound: p.sound, inEars: p.inEars)
+        p = Pending(id: Conversation.newId(), at: now(), words: p.words, seconds: p.seconds, spoken: p.spoken, sound: p.sound, inEars: p.inEars,
+                    photo: p.photo)
         if let pcm { kept.save(pcm, p.id) }
+        if let photo { kept.save(photo, p.id, .photo) }
         begin(p)
     }
 
@@ -498,6 +519,12 @@ final class Conversation: ObservableObject {
         guard kept.save(clip.pcm, p.id) else { return }
         store.put(p)
         turns.append(Turn(id: p.id, at: p.at, pieces: [], spoken: true, state: .waits(.cutOff)))
+    }
+
+    /// What the newest message has been told so far.
+    var lastWords: String? {
+        if let on = turns.last(where: { $0.id == newest }) { return on.pieces.last { !$0.mine }?.words }
+        return newest.isEmpty ? nil : thread.entries.last { $0.message == newest && $0.from_assistant }?.text
     }
 
     // MARK: a question

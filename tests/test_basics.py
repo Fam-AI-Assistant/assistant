@@ -20,8 +20,8 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from assistant import (config, credentials as cr, devices, household, keychain_guard as kg, phone_door, phone_pair, private_logs,
-                       secret_shapes as ss, vlog, yes_words as yw)
+from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, phone_door,
+                       phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -383,3 +383,13 @@ class TheApp(unittest.TestCase):
     def test_its_times_are_the_doors(self):
         self.assertLess(self.number("clockMost", "BridgeClient.swift"), phone_door.OLD_S)
         self.assertEqual(self.number("most", "SetupScanner.swift"), phone_pair.GOOD_S)
+
+    def names(self, what, file):
+        return set(re.findall(r"\w+", re.search(what, self.swift(f"AssistantApp/{file}"), re.M)[1]))
+
+    def test_its_screens_are_the_macs(self):
+        self.assertEqual(self.names(r"static let kinds = \[(.+)\]", "Canvas.swift"), {*canvas.BLOCK_TYPES, canvas.SECTION})
+        self.assertEqual(self.names(r"^    case (weather, .+)$", "Surface.swift"),
+                         {p for p, (_, _, can) in ui_control.PLACES.items() if can == "panels"})
+        self.assertLessEqual(self.names(r"static let can = \[(.+)\]", "Surface.swift"), set(app_versions.CAN))
+        self.assertIn(f"static let most = {phone_turns.PHOTO_MOST:_}", self.swift("AssistantApp/ShowMe.swift"))

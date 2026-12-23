@@ -30,7 +30,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>$(ASSISTANT_NAME) uses the camera to scan the code your Mac shows when you add this phone. The picture isn't kept or sent.</string>
+	<string>$(ASSISTANT_NAME) uses the camera to scan the code your Mac shows when you add this phone, and to take a photo you want to show it. A photo you send goes to your own Mac, which has Claude look at it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(ASSISTANT_NAME) listens while you hold the talk button, or between two taps of it. What you say goes to your own Mac, and nowhere else.</string>
 	<!-- So an answer that has begun, or is coming into headphones, goes on with the phone locked. -->
