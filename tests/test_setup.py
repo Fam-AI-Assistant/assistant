@@ -121,7 +121,7 @@ class Typed(unittest.TestCase):
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", "", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
-        "looks": ["", ""], "backups": ["", ""],
+        "traffic": [""], "looks": ["", ""], "backups": ["", ""],
         "each person": ["", "", "suggestions", "no"],   # the numbers for a child, then what Robin may have: no phone
         "start": ["yes"],
         "phone": ["no"], "Home Assistant": [],          # with none here, it asks nothing
@@ -213,7 +213,7 @@ class Setup(Typed):
         before = hh.raw()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
         code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", "", ""],
-                                      [""] * len(choices.CHOICES), [""] * 10, ["no", "", ""]),
+                                      [""] * len(choices.CHOICES), [""] * 11, ["no", "", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual({**hh.raw(), "mac_use": 0}, {**before, "mac_use": 0})

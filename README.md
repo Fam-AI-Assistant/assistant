@@ -109,6 +109,9 @@ above as well.
   phone instead, through Apple.
 - A morning recap: a few sentences at the time you pick, on the Mac if you
   opened the briefing there, by email if that's on, or both.
+- How long a drive takes with the traffic, and a reminder of when to leave, on a
+  free TomTom key of your own. It can watch your calendar for that too. Nobody
+  has lived with it yet (`docs/traffic.md`).
 - A premium voice from ElevenLabs, on your own account with them. What it says
   goes to them to be spoken.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
@@ -277,6 +280,7 @@ beside the orb.
 | What to follow | Teams, news topics and stocks |
 | Alert email | Your email address and an app password made just for this, then a test email that you say arrived |
 | Morning recap | Whether you want one, when, and how. It's asked only when there's a way for one to reach you: the morning briefing opened at the Mac, or alert email that works |
+| Traffic | Whether you want drive times and reminders to leave: your TomTom key, your home's address, how early you like to be, and whether your calendar is watched for it. `docs/traffic.md` says what each does |
 | Looks | The orb's color and size, which it shows right away |
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Each person | Only if there are others: what each one may have, as we suggest or one thing at a time. Before the first child, the emergency number and a helpline. `docs/household.md` says what each answer means |
@@ -309,6 +313,7 @@ with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 | Mend it | [Troubleshooting](TROUBLESHOOTING.md). Start with `.venv/bin/python -m assistant.system_check` |
 | See every rule it keeps to, and why | [Our recommendations](RECOMMENDATIONS.md) |
 | Put it on your iPhone | [Your iPhone](docs/phone.md) and [the app](docs/iphone-app.md) |
+| Know when to leave, with the traffic | [Traffic](docs/traffic.md) |
 | Connect your house | [Home Assistant](docs/home-assistant.md) |
 | See what else you can add, and what each thing costs | [What you can add](docs/features.md) |
 | Make a picture of your own floors, with its lights | [Build your own floor plan](docs/floor-plan.md) |
@@ -326,7 +331,8 @@ under your own account.
 
 The weather services are told only where the middle of your town is. The scores,
 news and stock prices come from public sites, which see which teams and
-stocks are asked for, and are told nothing about you. Alert emails go through your own mail
+stocks are asked for, and are told nothing about you. If you turned traffic on, TomTom is
+told the places asked about and where your home is, never who asked. Alert emails go through your own mail
 service, and nothing here reads your mail for them. If alerts come up on your
 phone while the app is closed, their words go through Apple. If you turned on the
 GitHub backup, its notes and settings are kept by GitHub too.

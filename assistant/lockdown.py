@@ -96,6 +96,8 @@ SERVERS = {
     # panel_tools.py. The forecast is numbers and the weather service's own short words, cleaned; building the
     # briefing saves a document of the program's own, whose outside parts are marked when it's read.
     "weather": Server("weather", outside=False),
+    # traffic.py. A drive time is a number, and a place's name is cut to plain letters. A reminder to leave is a reminder.
+    "traffic": Server("reminders", outside=False, acts="plans", looks=re.compile(r"drive_time")),
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),

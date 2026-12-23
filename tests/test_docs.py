@@ -166,7 +166,7 @@ class TheGuide(unittest.TestCase):
         steps = flat(part(GUIDE, "Taking it off the Mac"))
         for what in ("assistant.setup_record", "agents remove", "./setup.sh open phone", "home assistant", "Applications folder",
                      orb_build.CERTIFICATE, "~/.assistant", "`assistant-app` folder", "`.claude/settings.json`", "`CLAUDE.md`",
-                     "Assistant Backups", "github.com", "Obsidian", "Tailscale", "ElevenLabs", "LiveKit", "claude.ai"):
+                     "Assistant Backups", "github.com", "Obsidian", "Tailscale", "ElevenLabs", "LiveKit", "TomTom", "claude.ai"):
             self.assertIn(what, steps, what)
         # A new kind of thing in setup's record needs its own line in those steps, and then here.
         self.assertEqual(set(setup_record.KINDS), {"folder", "app", "tool", "service", "keychain", "key", "elsewhere"})

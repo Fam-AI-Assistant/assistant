@@ -31,6 +31,8 @@ answered. We recommend all three on for everybody.
 | Premium voice: what it says out loud goes to ElevenLabs to be spoken | `./setup.sh open premium voice` | Off: the voice made on the Mac |
 | Alert email: how it reaches you away from the Mac | `./setup.sh open alert email` | On, with an app password made just for it |
 | Morning recap | `./setup.sh open morning recap` | Your pick |
+| Traffic, and when to leave: TomTom is told where your home is | `./setup.sh open traffic` | Off, unless traffic decides when you leave |
+| Your calendar watched for when to leave | the same | Your pick, if your appointments have their places |
 | Backup to a drive of yours, locked with your own password | `./setup.sh open backup drive` | On: it's how you get its memory back if this Mac breaks |
 | Backup to a private GitHub repository of yours | `./setup.sh open github backup` | On, if you're fine with GitHub keeping its notes; if not, the drive is enough |
 
@@ -463,6 +465,21 @@ another's screen, or you'd be told you're looking at something that never came.
 `weather_here.py`). Setup turns a street address down, and what's kept and sent
 is rounded to about half a mile. Without it, outside services learn where you
 live.
+
+**Traffic knows where home is, and nothing about who's asking** (`traffic.py`,
+`tomtom_key.py`). A drive time needs your address, so this is the one place it's
+asked for. Only the spot is kept, with the saved keys, in no setting, note, log or
+backup. TomTom gets places and times, never a name or a reason, and no phone is
+asked where it is. No more is asked in a day than keeps a month inside the free
+amount. Without it, an outside company could learn who goes where, or you could get
+a bill.
+
+**A calendar is read by the program, not by Claude** (`trip_leave.py`). Anybody can
+send an invitation, and its words could try to steer what reads them. So Claude
+only passes on one question that's already written, the program reads the answer, and
+an invitation you haven't answered doesn't count. A reminder from there goes to
+the owner alone. Without it, a stranger's invitation could give orders, or your
+appointments could show on the family's screen.
 
 **An alert email goes only to an address that's proved** (`alerts.py`). It goes
 from your own account to the same address, over an encrypted connection or not

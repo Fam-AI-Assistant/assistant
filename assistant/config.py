@@ -212,6 +212,12 @@ DEFAULTS = {
     # so changing a setting can't send the sign-in anywhere else. Setup's Home
     # Assistant step fills these in.
     "home_assistant": {"on": False, "light": ""},
+    # Traffic (traffic.py): how long a drive takes, and reminders to leave on
+    # time. "calendar" is whether the owner's own calendar is watched for them,
+    # and "over_min" how long a drive in it has to be to get one. "early_min" is
+    # how many minutes there are to spare. The TomTom key and where home is are
+    # saved secrets, never here. Off until setup turns it on.
+    "traffic": {"on": False, "calendar": False, "over_min": 20, "early_min": 10},
     # Backups, once a day (backups.py): to a drive, known by the id in a small
     # file on it, and to a private GitHub repository, known by GitHub's own
     # number for it. Setup fills these in once the first one has worked. The
@@ -229,7 +235,8 @@ LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "phone.port": (1
           "phone.address_port": (0, 65535), "phone.address_to": (0, 65535), "free_searches": (0, 1_000_000),
           "usage_gate.hold_at": (10, 100), "usage_gate.stop_at": (10, 100), "compaction.at": (20_000, 1_000_000),
           "transcript_days": (1, 3650), "alert_email.port": (1, 65535), "weather.lat": (-90, 90),
-          "weather.lon": (-180, 180), "hands_free.minutes": (0, 120), "hands_free.follow_up_s": (0, 300)}
+          "weather.lon": (-180, 180), "hands_free.minutes": (0, 120), "hands_free.follow_up_s": (0, 300),
+          "traffic.over_min": (0, 120), "traffic.early_min": (0, 60)}
 
 # How to talk. The medium only, never the character.
 DISCIPLINE = (

@@ -17,7 +17,7 @@
                 might say, or their own words
   voice         one of three, each of which can be heard first (voice_samples.py)
   premium voice, and after the choices: weather, what to follow, alert email,
-  morning recap, looks, backups
+  morning recap, traffic, looks, backups
                 the extras, each off until it's asked for (setup_extras.py)
   household     one person, or a household, and who's in it: the owner
                 first, then anyone else with what they are (an adult, a
@@ -124,7 +124,7 @@ conversation can find things.)
 """
 # The settings the program reads only when it starts, so changing one of these
 # by itself takes a restart (take_hold).
-AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice", "elevenlabs")
+AT_START = ("agent_dir", "ptt_key", "mic_mode", "show_usage", "picture_check", "voice", "elevenlabs", "traffic")
 
 
 # ---- the steps -----------------------------------------------------------------------------
@@ -913,6 +913,7 @@ STEPS = (
     Step("what to follow", setup_extras.follow, setup_extras.follow_now, parts=setup_extras.FOLLOWED),
     Step("alert email", setup_extras.email, setup_extras.email_now),
     Step("morning recap", setup_extras.recap, setup_extras.recap_now),
+    Step("traffic", setup_extras.traffic, setup_extras.traffic_now),
     Step("looks", setup_extras.orb_looks, lambda _: looks.words(), owner_only=False),
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step(setup_people.STEP, setup_people.each_person, setup_people.now_words, parts=setup_people.PARTS,

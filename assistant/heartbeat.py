@@ -16,8 +16,9 @@ A loop whose rounds can take a while (fetching, building the briefing, a
 background job) beats on its own while it runs (keep_beating), so a slow
 round isn't taken for a stopped one. main starts every loop named in RUNNERS;
 one that isn't started counts as stopped once the program is running. The
-phone's door is judged only while it's switched on, and the watch on the house
-only while Home Assistant is connected (expected).
+phone's door is judged only while it's switched on, the watch on the house
+only while Home Assistant is connected, and the watch on traffic only while
+traffic is on (expected).
 
 Never raises: a beat that can't be written is logged once and the loop goes
 on.
@@ -34,7 +35,7 @@ import time
 from assistant import config, json_state, private_logs
 from assistant.vlog import log
 
-PROGRAM, WATCHDOG, PHONE, HOUSE = "program", "watchdog", "phone", "house"
+PROGRAM, WATCHDOG, PHONE, HOUSE, TRAFFIC = "program", "watchdog", "phone", "house", "traffic"
 # name: (what to call it, how often it beats, in seconds)
 RUNNERS = {
     PROGRAM: ("the assistant itself", 30),
@@ -46,6 +47,7 @@ RUNNERS = {
     "upkeep": ("the upkeep check", 60),
     PHONE: ("the phone's door", 30),
     HOUSE: ("the watch on the house", 30),
+    TRAFFIC: ("the watch on traffic", 60),
     WATCHDOG: ("the watch for dead lines", 60),
 }
 SLACK_S = 60
@@ -111,8 +113,8 @@ def program_running(now: float | None = None) -> bool:
 
 def expected() -> list[str]:
     """The runners that should be going round on this Mac: all of them, less
-    the phone's door and the watch on the house while those are off."""
-    on = {PHONE: "phone", HOUSE: "home_assistant"}
+    the phone's door and the watches on the house and on traffic while those are off."""
+    on = {PHONE: "phone", HOUSE: "home_assistant", TRAFFIC: "traffic"}
     return [n for n in RUNNERS if n not in on or config.load()[on[n]]["on"]]
 
 

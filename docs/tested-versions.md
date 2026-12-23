@@ -112,6 +112,8 @@ real thing, so watch the first time:
 - A release from GitHub itself, downloaded and updated from there.
 - A real alert email, a real ElevenLabs voice, and web search and pictures with real keys.
 - Mail and calendar, connected to a real account.
+- Traffic, as a whole: a key pasted in setup, a reminder to leave that went off on the road, and a calendar watched for one. Its
+  questions to TomTom and to Google Calendar were each tried once with the real thing, on public places, on 2026-12-23.
 - A backup to a real drive, or to a real GitHub account, and getting one back from GitHub.
 - A phone, a real house, or hands-free with a real voice in a real room. The second person in
   the drill had no phone, so `docs/household.md` was tried only as far as the Mac goes.

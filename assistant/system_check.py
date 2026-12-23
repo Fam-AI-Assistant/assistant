@@ -25,9 +25,9 @@ import sys
 import time
 
 from assistant import (
-    alerts, backups, choices, config, credentials, ha_events, heartbeat, home_assistant, home_basics,
+    alerts, backups, choices, config, credentials, drive_watch, ha_events, heartbeat, home_assistant, home_basics,
     house_rules, household, install_steps, line_walls_check, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry,
-    tailscale_watch, vendor_status)
+    tailscale_watch, traffic, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
          "backups", "privacy", "walls")
@@ -180,6 +180,9 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
     elif at != home_assistant.OFF and (left := home_basics.unanswered()):
         fine.append(f"The owner hasn't answered everything about who may do what in the house on {len(left)} of the places it can be asked "
                     "for, so what's not answered is closed there (./setup.sh open Home Assistant).")
+    probs += drive_watch.problems()
+    if traffic.on():
+        fine.append("Traffic: on" + (", and your calendar is watched for when to leave." if traffic.settings()["calendar"] else "."))
     return probs, fine
 
 

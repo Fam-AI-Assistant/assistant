@@ -26,6 +26,7 @@ for a business: Google's page check, Tailscale and Open-Meteo say so.
 | [Background jobs](#background-jobs) | Nothing, but they use the most of your plan | Your yes |
 | [Documents and the morning briefing](#documents-and-the-morning-briefing) | Nothing | Your yes |
 | [The morning recap](#the-morning-recap) | Nothing | The briefing, or alert email |
+| [Traffic, and when to leave](#traffic-and-when-to-leave) | Nothing | A TomTom key, and your home's address |
 | [The weather](#the-weather) | Nothing | Your town's name |
 | [Teams, news and stocks](#teams-news-and-stocks) | Nothing | Your picks |
 | [Alerts by email](#alerts-by-email) | Nothing | A mail account of yours |
@@ -138,6 +139,21 @@ set up...".
 - **It costs:** nothing. No model writes it, so it doesn't use your plan either.
 - **What leaves the Mac:** the recap itself, if you have it emailed.
 - **On and off:** `./setup.sh open morning recap`.
+
+## Traffic, and when to leave
+
+- **What you get:** "How long to the airport?", with the traffic there is. "Tell me when
+  to leave for the dentist, I have to be there at three": a reminder that comes sooner
+  when the traffic gets worse. If you like, the same for appointments in your own
+  calendar. Nobody has lived with it yet. [More about it](traffic.md).
+- **It needs:** a free key from TomTom, a map company, and your home's address. For your
+  calendar, that connected, and alert email or your phone.
+- **It costs:** nothing, up to 20,000 drives and 2,500 place look-ups a month, with no
+  payment card. TomTom doesn't say what happens past that, so the assistant stops well
+  before. Watching your calendar uses a little of your Claude plan.
+- **What leaves the Mac:** the places asked about, where your home is and when the drive
+  would be go to TomTom. Never who asked. No phone is asked where it is.
+- **On and off:** `./setup.sh open traffic`.
 
 ## The weather
 

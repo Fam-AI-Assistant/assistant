@@ -11,6 +11,8 @@
   alert email     from the owner's own mail account to itself, on once a test
                   email has gone and they've said it arrived (alerts.py)
   morning recap   whether one comes each morning, when, and how
+  traffic         the owner's own TomTom key, where home is, and whether their
+                  calendar is watched for when to leave (traffic.py)
   looks           the orb's color and size, seen on the orb itself right away.
                   The rest of how it looks has sliders beside the orb (looks.py)
   backups         once a day to a drive of theirs, to a private GitHub
@@ -31,9 +33,9 @@ import re
 import time
 
 from assistant import (
-    alerts, backups, briefing_status, closing_check, config, credentials, dash_markets, dash_news, dash_scores, dashboards,
-    downloads, household, install_steps, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, setup_record,
-    voice_samples, weather_here, what_they_have)
+    alerts, backups, briefing_status, closing_check, config, connections, credentials, dash_markets, dash_news, dash_scores, dashboards,
+    downloads, household, install_steps, looks, models, morning_briefing, morning_recap, orb_controls, place_lookup, premium_voice, reminders, setup_record,
+    tomtom_key, traffic as traffic_mod, trip_leave, voice_samples, weather_here, what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Question, Session, card, plain_words, yes_no)
 
@@ -585,6 +587,133 @@ def recap_now(_: dict) -> str:
     now = morning_recap.settings()
     at = a_time(str(now["at"]))
     return f"at {clock_words(at)}" if now["on"] and at else "off"
+
+
+# ---- traffic -------------------------------------------------------------------------------------------
+
+THE_MALL = ((38.889, -77.050), (38.889, -77.009))      # one end of it to the other, to try a key with: nothing of theirs
+
+
+def _minutes_up_to(most: int) -> dict:
+    return {"fits": lambda typed: str(int(typed)) if re.fullmatch(r"[0-9]{1,3}", typed) and int(typed) <= most else None,
+            "no": f"A number of minutes, {most} at most."}
+
+
+def _traffic_key(s: Session):
+    """A key TomTom has just answered with, and whether it's a new one. "" to leave it for later."""
+    there = saved(tomtom_key.SECRET)
+    about = ("Sign up free at my.tomtom.com. It asks for no payment card, and makes your first key for you, under API & SDK Keys: copy that one.",)
+    while True:
+        typed = yield Question(
+            "traffic.key", "Paste it, or press Return:", HIDDEN, keep="", about=about, **A_KEY,
+            keep_says="uses the one that's saved" if there else "leaves this for later")
+        key = typed or (credentials.get(tomtom_key.SECRET) if there else "")
+        if not key:
+            return "", False
+        s.say("Trying it...")
+        try:
+            traffic_mod.drive(*THE_MALL, key=key)
+            return key, bool(typed)
+        except traffic_mod.NoAnswer as e:
+            about = (f"{e} Try again, or press Return" + ("." if there else " to leave it."),)
+            if not typed:                     # the saved one doesn't work: another, or it's left as it was
+                s.say(str(e))
+                if not (yield yes_no("traffic.another", "Paste another key?", True)):
+                    return "", False
+
+
+def _traffic_home(key: str):
+    """Where home is, None to keep the one there is, or "" to leave it for later."""
+    known = traffic_mod.home() is not None
+    about = ("Where do drives start? Your home's street and town, please. What you type goes to TomTom to look up where it is. "
+             "Only that spot is kept, beside your keys, and never in a setting, a note or a backup.",)
+    while True:
+        typed = yield Question("traffic.home", "Home's address:", keep="the same" if known else "later", about=about,
+                               keep_says="keeps the one there is" if known else "leaves this for later", **plain_words(traffic_mod.PLACE_MOST))
+        if typed == ("the same" if known else "later"):
+            return None if known else ""
+        try:
+            found = traffic_mod.find(typed, most=5, key=key)
+        except traffic_mod.NoAnswer as e:
+            about = (str(e),)
+            continue
+        if not found:
+            about = ("TomTom doesn't know that one. Try it another way: the number, the street and the town, or the next house along.",)
+            continue
+        got = yield Question("traffic.which", "Which one is it?", ONE_OF, no=FROM_THE_LIST, picks=(
+            *as_picks(((str(n), p.called, "" if p.one else "A whole street or town, so drives start in the middle of it.")
+                       for n, p in enumerate(found)), ("none of these",)),
+            Pick("none", "none of these", "Type it another way.")))
+        if got != "none":
+            return found[int(got)]
+        about = ("Try it another way: the number, the street, and the town.",)
+
+
+def _traffic_calendar(s: Session, now: dict):
+    """Whether the owner's calendar is watched, and how long a drive has to be."""
+    off, me = (False, now["over_min"]), household.owner()
+    if me is None or not reminders.private_way(me.id):
+        s.say("Reminders to leave can also come from your calendar, once there's somewhere only you would see them: alert email, or your "
+              "phone. ./setup.sh open traffic asks about that then.")
+        return off
+    if not (yield yes_no("traffic.calendar", "Watch your calendar for when to leave?", bool(now["calendar"]), title="Your calendar", card=card(
+            "Looks at your own Google Calendar about once an hour in the daytime. For an appointment with a place, further than the drive "
+            "you say next, you alone get a reminder to leave.",
+            "Your calendar connected to your Claude account, and a little of your Claude plan each time.",
+            "yes, if you keep appointments there with their places.",
+            "The place of each appointment goes to TomTom. It thinks you're leaving from home, and it leaves flights out."))):
+        return off
+    s.say("Looking whether your calendar is connected...")
+    at = connections.check()["calendar"]
+    if at != connections.CONNECTED:
+        s.say(connections.describe({"calendar": at}, ("calendar",))[0] + " So it isn't watched for now. " + (
+            connections.HOW if at == connections.NOT_CONNECTED else "") + " Then: ./setup.sh open traffic")
+        return off
+    over = yield Question("traffic.over", "Only for drives longer than how many minutes?", keep=str(now["over_min"]), **_minutes_up_to(120))
+    return True, int(over)
+
+
+def traffic(s: Session, part: str) -> Asking:
+    now = traffic_mod.settings()
+    if not (yield yes_no("traffic", "Turn it on?", bool(now["on"]), title="Traffic, and when to leave", card=card(
+            "\"How long to the airport?\", with the traffic there is. And \"tell me when to leave for the dentist, I have to be there at "
+            "three\": a reminder that comes sooner when the traffic gets worse.",
+            "A free key from TomTom, a map company, and your home's address.",
+            "no, unless traffic decides when you leave.",
+            "TomTom is sent the places asked about, where your home is, and when the drive would be. Never who asked."))):
+        kept = saved(tomtom_key.SECRET) or traffic_mod.home() is not None
+        forget = kept and (yield yes_no("traffic.forget", "Take the TomTom key and where home is off this Mac too?", False))
+        config.apply(traffic={"on": False, "calendar": False})
+        if forget:
+            for name in (tomtom_key.SECRET, traffic_mod.HOME):
+                credentials.forget(name)
+            setup_record.gone("key", "TomTom key")
+            tomtom_key.fresh()
+        if now["on"]:
+            s.say("It's off. A reminder to leave that's already set still goes, at the last time it had.")
+        return True
+    key, new = yield from _traffic_key(s)
+    if not key:
+        return bool(now["on"])
+    home = yield from _traffic_home(key)
+    if home == "":
+        s.say("There are no drive times until it knows where home is, so nothing is changed.")
+        return bool(now["on"])
+    early = yield Question("traffic.early", "How many minutes early do you like to be?", keep=str(now["early_min"]), **_minutes_up_to(60))
+    watched, over = yield from _traffic_calendar(s, now)
+    if new:
+        credentials.put(tomtom_key.SECRET, key)
+        setup_record.note("key", "TomTom key", "your TomTom API key, in a file of its own")
+    tomtom_key.fresh()                        # it answered just now
+    if home:
+        traffic_mod.keep_home(home)
+    config.apply(traffic={"on": True, "calendar": watched, "early_min": int(early), "over_min": over})
+    s.say("Saved. Ask how long a drive takes, or to be told when to leave.")
+    return True
+
+
+def traffic_now(_: dict) -> str:
+    return "off" if not traffic_mod.on() else "on, with your calendar" if trip_leave.on() else "on"
 
 
 # ---- how the orb looks ---------------------------------------------------------------------------------

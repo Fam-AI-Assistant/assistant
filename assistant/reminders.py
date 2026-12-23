@@ -54,6 +54,12 @@ What goes wrong is never silent: a reminder that couldn't go out, went out
 late, was missed while the assistant wasn't running, or that nobody opened,
 is an alert to the owner (alerts.py).
 
+A reminder to leave has a drive beside it ("drive"): from where to where, and
+when they have to be there. Until it goes, the watch on traffic moves it as the
+traffic changes (drive_watch.py), and that's the only thing that moves one. The
+owner's own calendar can set one for the owner (trip_leave.py). Either goes
+once: by the next day, it's no use to anybody.
+
 Who may set what: the owner's own line, either kind, for anyone in the
 household. Every other line, the Mac's included: family reminders, and a
 person's own line a personal one for them, or for a child they look after,
@@ -352,6 +358,12 @@ def _private_way(r: dict, person: str, going: bool = False) -> str:
     return _by_email(person, going) or (IN_APP if lines and not _is_owner(person) else "")
 
 
+def private_way(person: str) -> str:
+    """How one they set for themselves would reach this person privately, or ""."""
+    tier = household.load().people[person].tier if person in household.load().people else ""
+    return _private_way({"scope": PERSONAL, "set_by": f"{person}.{tier}"}, person)
+
+
 def _is_owner(person: str) -> bool:
     owner = household.owner()
     return owner is not None and owner.id == person
@@ -423,8 +435,8 @@ def runner_problem(now: float | None = None) -> str:
         at = float(got.get("at") or 0) if isinstance(got, dict) else 0.0
     except (TypeError, ValueError):
         at = 0.0
-    # the beat is kept to a tenth of a second, so one just written can read a moment ahead of now
-    return "" if -1 <= now - at <= HEARTBEAT_S else "the reminder runner isn't running"
+    # either way: `now` can be from before a look at the traffic or the calendar, and the runner went on meanwhile
+    return "" if abs(now - at) <= HEARTBEAT_S else "the reminder runner isn't running"
 
 
 def problems(r: dict, now: float | None = None) -> list[str]:
@@ -441,9 +453,10 @@ def problems(r: dict, now: float | None = None) -> list[str]:
 # ---- setting one --------------------------------------------------------------------------------
 
 def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool = False, every: str | None = None,
-        title: str = "", now: float | None = None) -> dict:
+        title: str = "", now: float | None = None, due: float | None = None, drive: dict | None = None) -> dict:
     """Sets one reminder from `line`. {"ok", "id", "said"}: `said` is the plain
-    sentence to tell them. Nothing is set unless every check passes."""
+    sentence to tell them. Nothing is set unless every check passes. `due` and
+    `drive` are for a reminder to leave: when, worked out from the drive."""
     now = time.time() if now is None else now
 
     def no(why: str) -> dict:
@@ -477,7 +490,7 @@ def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool =
     text = secret_shapes.redact(" ".join(str(text or "").split()))[:TEXT_MAX]
     if not text:
         return no("Say what the reminder should say.")
-    due = parse_time(at, now)
+    due = parse_time(at, now) if due is None else due
     if due is None:
         return no("I couldn't tell when. Say a time like 6:45 PM, tomorrow at 8 AM, or in 20 minutes.")
     if due < now + 30:
@@ -492,30 +505,72 @@ def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool =
     r = {"id": secrets.token_hex(4), "created": round(now, 1), "set_on": line, "set_by": household.binding(line),
          "by_owner": owners_line, "scope": scope, "who": people, "text": text, "due": due, "every": every,
          "title": " ".join(secret_shapes.redact(str(title or "")).split())[:TITLE_MAX] or "Reminder",
-         "urgent": bool(urgent), "status": SCHEDULED, "history": []}
-    trouble = problems(r, now)
-    if trouble:
-        return no("It isn't set: " + "; ".join(trouble) + ".")
-    _note(r, f"set for {_clock(due)} from {line}")
-    try:
-        with _held() as f:
-            items = json_state.load_list(f)
-            if sum(x.get("status") in OPEN for x in items) >= MOST_OPEN:
-                return no("There are already too many reminders waiting. Cancel some first.")
-            items.append(r)
-            _save(f, items, now)
-    except OSError:
-        return no("I can't read the reminder list right now, so nothing was set. Nothing was erased.")
+         "urgent": bool(urgent), "status": SCHEDULED, "history": [], **({"drive": drive} if drive else {})}
+    why = _put(r, now)
+    if why:
+        return no(why)
     way = describe_way(r)
     if urgent and _opens_seen(r):
         how = "urgent: it comes back every five minutes until someone opens it"
-    elif not _opens_seen(r):
+    elif drive or not _opens_seen(r):
         how = "it goes once"
     else:
         how = "gentle: it goes once" + ("" if every else ", and once more tomorrow if nobody opens it")
     repeat = f", every {every}" if every else ""
     return {"ok": True, "id": r["id"],
             "said": f"Reminder set for {_names(people)}, {_clock(due)}{repeat}, {way}: \"{text}\" ({how})."}
+
+
+def _put(r: dict, now: float) -> str:
+    """Puts a new one on the list, if everything it needs to go out is ready. Why not, or ""."""
+    trouble = problems(r, now)
+    if trouble:
+        return "It isn't set: " + "; ".join(trouble) + "."
+    _note(r, f"set for {_clock(r['due'])} from {r['set_on'] or 'the calendar'}")
+    try:
+        with _held() as f:
+            items = json_state.load_list(f)
+            if sum(x.get("status") in OPEN for x in items) >= MOST_OPEN:
+                return "There are already too many reminders waiting. Cancel some first."
+            items.append(r)
+            _save(f, items, now)
+    except OSError:
+        return "I can't read the reminder list right now, so nothing was set. Nothing was erased."
+    return ""
+
+
+# ---- a reminder to leave ----------------------------------------------------------------------------
+
+def add_from_calendar(which: str, text: str, due: float, title: str, drive: dict, now: float | None = None) -> tuple[str, str]:
+    """A personal one for the owner, for something in their own calendar (`which`). Its id, or "" and why not."""
+    now, me = time.time() if now is None else now, household.owner()
+    if me is None:
+        return "", "There's no owner yet."
+    r = {"id": secrets.token_hex(4), "created": round(now, 1), "set_on": None, "set_by": f"{me.id}.{household.OWNER}",
+         "by_owner": True, "from_calendar": which, "scope": PERSONAL, "who": [me.id],
+         "text": secret_shapes.redact(" ".join(text.split()))[:TEXT_MAX], "due": due, "every": None, "title": title[:TITLE_MAX],
+         "urgent": False, "status": SCHEDULED, "history": [], "drive": drive}
+    why = _put(r, now)
+    return ("", why) if why else (r["id"], "")
+
+
+def from_calendar(which: str = "") -> list[dict]:
+    """Those the calendar set that haven't gone yet: all of them, or the one for this appointment."""
+    return [r for r in everything() if r.get("status") == SCHEDULED and r.get("from_calendar") and which in ("", r["from_calendar"])]
+
+
+def change_drive(rid: str, was_due: float, due: float, text: str, drive: dict) -> bool:
+    """The drive was looked at again: what it says now, and when it goes. Only
+    if it hasn't gone, and nothing else has moved it."""
+    moved = abs(due - was_due) >= 1
+    return _move(rid, (SCHEDULED,), when=lambda x: x["due"] == was_due and bool(x.get("drive")), due=due,
+                 text=secret_shapes.redact(" ".join(text.split()))[:TEXT_MAX], drive=drive,
+                 note=f"moved to {_clock(due)} by the traffic" if moved else "") is not None
+
+
+def withdraw(rid: str, what: str, now: float | None = None) -> bool:
+    """One the calendar set isn't needed any more, and hasn't gone."""
+    return _end(rid, (SCHEDULED,), "cancelled", what, when=lambda x: bool(x.get("from_calendar")), now=now) is not None
 
 
 def describe_way(r: dict) -> str:
@@ -684,6 +739,9 @@ def done(line: str | None, ref: str) -> str:
 def _packet(r: dict) -> dict:
     who = ("the owner" if r.get("by_owner") else "someone at the Mac" if r.get("set_on") == household.MAC
            else "a person on their own line")
+    if r.get("from_calendar"):                # an invitation's words are whoever sent it's
+        return packets.make(f"A reminder for {_names(r['who'])} to leave, due {_clock(r['due'])}.", origin="outside", sender="reminders",
+                            why="It's for something in the owner's own calendar, and names it as it is there.", source="the owner's calendar")
     return packets.make(f"A {r['scope']} reminder for {_names(r['who'])}, due {_clock(r['due'])}.", origin="person",
                         sender="reminders", why=f"Its words are what {who} asked for when setting it.",
                         source="a reminder")
@@ -845,8 +903,9 @@ def _tell(r: dict, title: str, says) -> None:
             "Trouble with a personal reminder.", origin="person", sender="reminders", source="a reminder"))
         return
     alerts.owner(title, says(f"\"{r['text']}\""), on_screen=shared,
-                 packet=packets.make(f"Trouble with a {r['scope']} reminder.", origin="person", sender="reminders",
-                                     why="It quotes the reminder's own words, which a person gave it.",
+                 packet=packets.make(f"Trouble with a {r['scope']} reminder.", origin="outside" if r.get("from_calendar") else "person",
+                                     sender="reminders", why="It quotes the reminder's own words, which " + (
+                                         "name something in the owner's calendar." if r.get("from_calendar") else "a person gave it."),
                                      source="a reminder"))
 
 
@@ -877,7 +936,7 @@ def _settle(rid: str, now: float) -> None:
               f"{int((now - at) // 60)} minutes late, because the assistant wasn't running at its time.")
     if r.get("urgent") and _opens_seen(r):
         _move(rid, (FIRING,), sending=None)
-    elif _opens_seen(r) and not r.get("every"):
+    elif _opens_seen(r) and not r.get("every") and not r.get("drive"):
         again = _next_time(at, "day", now)
         _move(rid, (FIRING,), status=WAITING, again_at=again, sending=None,
               note=f"sent; once more at {_clock(again)} if nobody opens it")

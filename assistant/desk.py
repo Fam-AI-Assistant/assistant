@@ -44,7 +44,7 @@ import time
 from assistant import brain as brain_mod
 from assistant import (
     compaction, console, deferred, desk_tools, family_tools, handsfree, home_basics, household, job_names, json_state,
-    line_walls_check, messages, notes_tool, notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, ui_control, vault_scope)
+    line_walls_check, messages, notes_tool, notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, traffic, ui_control, vault_scope)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -265,7 +265,7 @@ class Desk:
         self.line, self.aloud, self.wake, self.phone = line, aloud, wake, phone
         self._servers, self._ask = dict(servers or {}), ask
         for own in ("desk", "reminders", "messages", "screen", "documents", "drafts", "weather", "briefing", "upkeep",
-                    "notes", "house", "lists", "day", "grown_ups", "child"):
+                    "traffic", "notes", "house", "lists", "day", "grown_ups", "child"):
             # only the desk's own, below
             self._servers.pop(own, None)
         self.brain: brain_mod.Brain | None = None
@@ -295,6 +295,7 @@ class Desk:
             servers["desk"] = desk_tools.server(self.line, self._turn, self.wake)
         if household.may(self.line, "reminders"):
             servers.update(reminder_tools.servers(self.line, self._turn))
+            servers.update(traffic.server(self.line, self._turn))
         if household.may(self.line, "screen"):
             servers.update(screen_tools.servers(self.line, self._turn, screen_tools.took_in_guard(lambda: self.brain),
                                                 phone=self.phone))

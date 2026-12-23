@@ -268,6 +268,8 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
         not_yet.append("the premium voice in a conversation: you'll hear it the next time it talks")
     if cfg["morning"]["on"]:
         not_yet.append("the morning recap: the first one comes in the morning")
+    if cfg["traffic"]["on"]:
+        not_yet.append("traffic: ask how long it takes to drive somewhere")
     back = came_back()
     if back:
         tested.append(f"A restart: on {backups.day(back)} everything came back by itself.")
