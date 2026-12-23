@@ -299,7 +299,7 @@ def _quiet_note(title: str, text: str, tag: str) -> bool:
     alert_outbox.withdraw(tag)
     pkt = packets.make(text, origin="code", sender="status check", source="the services' own status pages")
     ok = bool(messages.record(household.MAC, title, text, tag=tag, packet=pkt))
-    for line in alerts.owners_phone_lines():
+    for line in (*alerts.owners_phone_lines(), *alerts.also_told(tag)):
         ok = bool(messages.record(line, title, text, tag=tag, packet=pkt)) and ok
     return ok
 
@@ -332,7 +332,7 @@ def run(now: float | None = None, *, fetch=None) -> dict:
             if quiet:
                 continue                      # it waits for the morning, and goes only if it's still on
             title, text = outage_words(key, inc)
-            went = alerts.owner(title, text, tag=_tag(ikey), packet=packets.make(
+            went = alerts.owner(title, text, tag=_tag(ikey), kind=household.TROUBLE, packet=packets.make(
                 text, origin="code", sender="status check", source="the services' own status pages"))
             said = alerts.in_hand(went)
             if said:

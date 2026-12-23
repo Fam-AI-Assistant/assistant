@@ -5,9 +5,10 @@
 One connection is kept open to it, and only listened to. It's for:
 
   alarms      A smoke, carbon monoxide, gas or water sensor going off, or the
-              house's own alarm. The owner is told every way they have, with a
-              sound whatever the hour, and it's said on the speaker they picked
-              (home_speaker.py). Nobody else is told, and it's no replacement
+              house's own alarm. The owner and every other adult here are told every
+              way they have, with a sound whatever the hour, and it's said on the
+              speaker the owner picked (home_speaker.py). Never on a child's
+              phone. Nobody outside the house is told, and it's no replacement
               for a smoke alarm or a monitoring service: a Mac that's off or a
               dead network says nothing. It begins once the owner has answered
               in setup, where they may leave some out. If their answers can't
@@ -400,10 +401,10 @@ class Watch:
             said = "Listen, please. " + " ".join(_sentence(going[eid]) for eid in aloud)
             threading.Thread(target=home_speaker.alarm, args=(said,), daemon=True, name="house-speaker").start()
         text = " ".join(_sentence(going[eid], now) for eid in due)
-        text += " Nobody else has been told."
+        text += _who_hears()
         whats = {going[eid]["what"] for eid in due}
         title = TITLES[whats.pop()] if len(whats) == 1 else "Alarms in the house"
-        if alerts.in_hand(alerts.owner(title, text, security=True, loud=True, packet=_packet(text))):
+        if alerts.in_hand(alerts.owner(title, text, security=True, loud=True, kind=household.ALARM, packet=_packet(text))):
             for eid in due:
                 going[eid]["told"] = now
 
@@ -449,7 +450,7 @@ class Watch:
             text = (f"{_and(sorted(out))} {'has' if len(out) == 1 else 'have'} stopped answering Home Assistant, so "
                     f"{'it' if len(out) == 1 else 'they'} can't say if something is wrong. A battery is the usual reason.")
             if alerts.in_hand(alerts.owner("A sensor isn't answering" if len(out) == 1 else "Some sensors aren't answering", text, tag=SENSORS_TAG,
-                                           packet=_packet(text))):
+                                           kind=household.TROUBLE, packet=_packet(text))):
                 for eid in due:
                     silent[eid]["told"] = now
         for eid in [e for e, had in silent.items() if had.get("told") and e not in watching]:
@@ -486,9 +487,20 @@ class Watch:
             text += " Nothing going off there can be told either." if alarms else ""
         kept["tried"] = now
         if alerts.in_hand(alerts.owner("Home Assistant needs you" if why else "Home Assistant isn't answering", text, tag=AWAY_TAG,
-                                       packet=_packet(text))):
+                                       kind=household.TROUBLE, packet=_packet(text))):
             kept["told"] = why or "away"
         _keep("away", kept)
+
+
+def _who_hears() -> str:
+    """Who an alarm goes to, said to all of them: nobody should think somebody else, or anybody outside, was told when they weren't."""
+    adults, boss = household.hears(household.load(), household.ALARM), household.owner()
+    told, left = [], []
+    for p in adults:
+        (told if alerts.reachable(p.id) else left).append(p.name.split()[0])
+    said = f" It's going to {_and([boss.name.split()[0], *told])}, and nobody else has been told." if told and boss else " Nobody else has been told."
+    return said + (f" {_and(left)} may not hear it: they've no phone or email here that this can reach by itself. Please tell them."
+                   if left else "")
 
 
 def _sentence(had: dict, now: float | None = None) -> str:

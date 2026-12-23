@@ -125,7 +125,8 @@ words, so one can still slip through.
 words, to say it's a computer program, never to ask for private things, and to
 tell the truth about who can see what, which the program writes out from your
 answers. If a child may be hurt or in danger, it's told to send them to a
-grown-up or the emergency number first. That's the model's judgment: it can miss it or get it
+grown-up or the emergency number first, and to call their grown-ups for them
+(below). That's the model's judgment: it can miss it or get it
 wrong, and it isn't a safety service. The bigger model, the effort and the
 plan aren't a child's to choose. Without these, a child gets an adult's assistant.
 
@@ -133,6 +134,17 @@ plan aren't a child's to choose. Without these, a child gets an adult's assistan
 grown-ups" sends you, and any adult you named for that child, a message, up to
 six an hour and six more that can't wait, and the child hears who it really reached. No answer turns this off. What shows on a
 locked phone says who it's from, never what it says.
+
+**A child in danger reaches them every way there is** (`family_tools.py`). You
+and the adults you named for that child get "Robin needs a grown-up now" on the
+phone, by email and on the Mac, with a sound whatever the hour, as often as it's
+asked. It says nothing else, so the child's own words are never on a screen. If
+the child says one of their grown-ups is who they're afraid of, that one isn't
+told, you included. Then nothing shows on the Mac, and for a day nothing the
+child says goes to that person, or into a note, a list or a reminder. If it's
+you, nothing about it goes by email, since that leaves from your account. When it can't tell who the child
+means, nobody is told, and the child hears that and the number to call. No answer
+turns this off. Without it, a call for help could go to the person it's about.
 
 **Asking about a child** (`family_tools.py`). You, and an adult you named for
 that child, can ask about their day's notes, what they looked up, their reminders and how
@@ -276,7 +288,8 @@ And beside those:
   only once you've picked what says where you are, and a no for it never says
   you're out.
 - **Smoke, gas, water, and the house's own alarm going off:** tell me, all of them
-  (`ha_events.py`). It's one more way to hear, and no replacement for a real smoke
+  (`ha_events.py`). Every other adult here is told too, whatever else you answered
+  for them, and never a child. It's one more way to hear, and no replacement for a real smoke
   alarm or a monitoring service: with the Mac or the network down it says nothing.
 - **A speaker in the house** (`home_speaker.py`): your call. Everybody in earshot
   hears it, so it only says family reminders, outside quiet hours, and those alarms.
@@ -405,10 +418,18 @@ another's screen, or you'd be told you're looking at something that never came.
 is rounded to about half a mile. Without it, outside services learn where you
 live.
 
-**An alert email is only ever from you to you** (`alerts.py`). It goes from your
-own account to the same address, over an encrypted connection or not at all, and
-it's on only after a test you said arrived. Without it, an alert could go to
-somebody else, or nowhere, and nobody would know.
+**An alert email goes only to an address that's proved** (`alerts.py`). It goes
+from your own account to the same address, over an encrypted connection or not
+at all, and it's on only after a test you said arrived. Another adult's own
+address counts only once they've read back a code that was sent there. Without
+it, an alert could go to a stranger, or nowhere, and nobody would know.
+
+**Who else hears an alert is your pick** (`household.py`, `alerts.py`). For each
+other adult: security alerts, how the house was used, and the assistant itself
+in trouble. We suggest none until you want it. You always hear all of them, and
+only you clear a security alert: closing theirs closes only theirs. What's
+personal is never in anybody's email but yours: theirs says to look in the app.
+Without it, either nobody hears when you can't, or everybody hears everything.
 
 **An alert is kept at until it has really reached you** (`alert_outbox.py`).
 Each email is written down first and tried again until your mail service takes
@@ -419,7 +440,8 @@ Without it, one bad minute on your internet could lose the alert that mattered.
 `reminders.py`). An app made with a free Apple account can't be sent alerts
 while it's closed, and it stops opening after seven days. So email carries
 every alert, and any reminder of yours your phone hasn't said it's holding,
-and you're told the day before the app runs out. With a paid one, Apple can
+and you're told the day before the app runs out, on anybody's phone. An adult
+hears about their own too, and a child's grown-ups about the child's. With a paid one, Apple can
 carry them (`apns.py`), and email is still the backup: an alert is written down
 as an email first, and that's called off only once Apple has taken the push for
 every phone of yours. One about your safety is always emailed too, since a
@@ -433,7 +455,10 @@ one runner that checks it went out. Gentle unless asked: once, and once more
 the next day if nobody opened it. A personal one is seen by the person it's for
 and whoever set it, and a child's by their grown-ups if you said so. Another
 adult's isn't yours to read: if it doesn't go out, you hear whose it was and
-never what it said.
+never what it said. Whether any reach a child's phone, and set by whom, is your
+answer. We suggest you, their grown-ups and the child, for family ones; the rest
+show on the Mac. If somebody's phone hasn't picked up a personal one by its time,
+an email or the Mac says something is waiting for them, never what.
 
 **Its conversations ignore your own Claude Code settings**
 (`brain.py`). A conversation uses only the notes folder's settings, never the

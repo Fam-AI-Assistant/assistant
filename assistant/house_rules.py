@@ -429,12 +429,15 @@ def save(change) -> Rules:
 
 # ---- telling the owner ------------------------------------------------------------------------------------------
 
-def _send(title: str, text: str, screen: str, on_the_mac: str) -> None:
-    """By every way the owner has, in a thread, since an email can take a while."""
+def _send(title: str, text: str, screen: str, on_the_mac: str, who: str | None = None) -> None:
+    """By every way the owner has, in a thread, since an email can take a while.
+    `who` did it, for how the house was used: another adult who hears of that
+    needn't hear of their own."""
     elsewhere = bool(alerts.owners_phone_lines()) or alerts.email_chosen()
     threading.Thread(target=alerts.owner, args=(title, text), name="house-alert", kwargs={
         "security": True, "on_screen": None if screen == ALL else on_the_mac,
-        "not_on_the_mac": screen == NOTHING and elsewhere}).start()
+        "not_on_the_mac": screen == NOTHING and elsewhere,
+        **({} if who is None else {"kind": household.HOUSE_USE, "but": who})}).start()
 
 
 def _place(line: str | None) -> str:
@@ -444,7 +447,8 @@ def _place(line: str | None) -> str:
 def tell(line: str | None, thing: str, name: str, did: str, used: bool, now: float | None = None) -> None:
     """The alert behind a "tell me". `did` is what was done or asked, in words
     ("unlocked"). Never raises, and never holds up what it's about for long."""
-    now = time.time() if now is None else now
+    now, person = time.time() if now is None else now, household.line(line).person
+    who = person.id if person else ""
     key, over = f"{line}|{thing}|{did}|{'used' if used else 'refused'}", None      # an unlock is never counted in with a lock
     try:
         with _told() as told:
@@ -453,7 +457,8 @@ def tell(line: str | None, thing: str, name: str, did: str, used: bool, now: flo
                 told[key] = {**had, "more": had["more"] + 1, "last": now}
                 return
             over = had                        # its ten minutes ran out and Teller hasn't come by yet
-            told[key] = {"at": now, "more": 0, "last": now, "name": name, "did": did, "place": _place(line), "used": used}
+            told[key] = {"at": now, "more": 0, "last": now, "name": name, "did": did, "place": _place(line), "used": used,
+                         "who": who}
     except (OSError, KeyError, TypeError, ValueError) as e:
         log(f"[house] an alert wasn't counted ({type(e).__name__}); it's sent all the same")
     with contextlib.suppress(Exception):
@@ -462,7 +467,7 @@ def tell(line: str | None, thing: str, name: str, did: str, used: bool, now: flo
         at = f"{datetime.fromtimestamp(now):%-I:%M %p}"
         _send("Your house", f"{name} was {did} from {_place(line)} at {at}." if used else
               f"Somebody on {_place(line)} asked to have {name} {did} at {at}. It was refused, as you answered in setup.", read().screen,
-              "Something in the house was used." if used else "Something about the house was refused.")
+              "Something in the house was used." if used else "Something about the house was refused.", who)
     except Exception as e:
         log(f"[house] an alert about the house didn't go ({type(e).__name__})")
 
@@ -485,7 +490,7 @@ def _count_out(had) -> None:
     times, at = "once more" if more == 1 else f"{more} more times", f"{datetime.fromtimestamp(had['last']):%-I:%M %p}"
     _send("Your house", f"{had.get('name')} was {had.get('did')} {times} from {had.get('place')}, the last at {at}." if used else
           f"Somebody on {had.get('place')} asked {times} to have {had.get('name')} {had.get('did')}, the last at {at}. It was refused.", read().screen,
-          "Something in the house was used again." if used else "Something about the house was refused again.")
+          "Something in the house was used again." if used else "Something about the house was refused again.", str(had.get("who") or ""))
 
 
 class Teller:

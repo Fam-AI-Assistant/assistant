@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Alerts still on their way to the owner, so one hiccup never loses one.
+"""Alerts still on their way to the owner, or to another adult's own email,
+so one hiccup never loses one.
 
 An email that has to go is written down here first, then sent, and it's only
 crossed off once the mail server has taken it. Until then it's tried again: a
@@ -26,6 +27,11 @@ week, a reminder after a day, and that's said on the Mac.
 Emails that keep failing for a quarter of an hour are said on the Mac's screen
 and in the phone's Messages, once, and again when they're getting through. The
 self-check says so for as long as it lasts.
+
+One to another adult is kept with who it's for, never the address, which is
+looked up as it's sent (alerts.address_of). Once they've no proved address
+any more, or aren't an adult here, it's dropped. Taking the place of an older
+one about the same thing goes by who it's for too.
 
 It sits with what's only true of this Mac (the "upkeep" folder), which no
 backup has: a restored Mac doesn't send last month's alerts.
@@ -87,7 +93,7 @@ def _add(entry: dict, tag: str, security: bool, now: float) -> str | None:
         with _held() as f:
             items = json_state.load_list(f)
             if tag:
-                items = [e for e in items if e.get("tag") != tag or e.get("security")]
+                items = [e for e in items if e.get("tag") != tag or e.get("security") or e.get("to") != entry.get("to")]
             if len(items) >= MOST:
                 drop = next((e for e in items if not e.get("security")), items[0])
                 items = [e for e in items if e is not drop]
@@ -100,12 +106,13 @@ def _add(entry: dict, tag: str, security: bool, now: float) -> str | None:
 
 
 def put(subject: str, body: str, *, tag: str = "", security: bool = False, good_for_s: float = GOOD_S,
-        now: float | None = None) -> str | None:
+        now: float | None = None, to: str = "") -> str | None:
     """Writes an email down, held for whoever is writing it: try_now sends it.
+    `to` is another adult's id; the owner's own has none.
     Its id, or None if it couldn't be written down."""
     now = time.time() if now is None else now
     return _add({"way": EMAIL, "subject": subject, "body": body, "stamp": alerts.stamp(now), "until": now + good_for_s,
-                 "next": now, "held": now + MINE_S}, tag, security, now)
+                 "next": now, "held": now + MINE_S, **({"to": to} if to else {})}, tag, security, now)
 
 
 def follow(title: str, text: str, *, shown: bool, entry: str | None, tag: str = "", security: bool = False,
@@ -129,12 +136,13 @@ def drop(eid: str) -> None:
         _change(eid, lambda _: False)
 
 
-def withdraw(tag: str) -> None:
-    """It's over, so what's still waiting about it needn't go."""
+def withdraw(tag: str, to: str | None = None) -> None:
+    """It's over, so what's still waiting about it needn't go: anybody's, or
+    only the one `to` them ("" is the owner)."""
     try:
         with _held() as f:
             items = json_state.load_list(f)
-            left = [e for e in items if e.get("tag") != tag or e.get("security")]
+            left = [e for e in items if e.get("tag") != tag or e.get("security") or to is not None and (e.get("to") or "") != to]
             if tag and len(left) != len(items):
                 json_state.save_list(f, left)
     except OSError as e:
@@ -218,14 +226,22 @@ def _went(now: float) -> None:
             _in_messages([household.MAC, *alerts.owners_phone_lines()], "Alert emails are getting through again", text, TAG)
 
 
-def _turned_down(why: str, now: float) -> None:
+def _whom(entries: list[dict]) -> str:
+    """Who these are for, in words for the owner."""
+    folk = household.load().people
+    names = dict.fromkeys("you" if not e.get("to") else folk[e["to"]].name.split()[0] if e["to"] in folk else "somebody" for e in entries)
+    return " and ".join(names)
+
+
+def _turned_down(why: str, now: float, e: dict) -> None:
     """The server answers, and won't take one however often it's tried. Said once a day at most."""
     if now - float(_all_state().get("refused") or 0) < DAY_S:
         return
     _save_state(refused=now)
     _on_the_screen("An alert email keeps being turned down",
                    f"Your mail service answers, but {why.removeprefix('the mail service ')}. It's kept and tried again. "
-                   "The alert itself is in the Mac's alert panel.")
+                   + (f"It's one to {_whom([e])}, so their address may have changed." if e.get("to") else
+                      "The alert itself is in the Mac's alert panel."))
 
 
 # ---- sending -----------------------------------------------------------------------------------------------
@@ -249,7 +265,15 @@ def _change(eid: str, change) -> None:
 
 def _email(e: dict, now: float) -> tuple[bool, bool | None]:
     """(it was taken, trying the others is worth it, or None: one more will tell)"""
-    got = alerts._send_email(e["subject"], _words(e, now), stamp=e.get("stamp"))
+    where = {}
+    if e.get("to"):
+        house = household.load()
+        where = {"to": alerts.address_of(e["to"], house)}
+        if not where["to"]:                   # while the household file, or the proved addresses, can't be read, nobody can tell
+            keep = bool(house.problem or alerts.addresses_problem())
+            _change(e["id"], lambda it: it.update(held=0, next=now + AGAIN_S[0]) or keep)
+            return False, True
+    got = alerts._send_email(e["subject"], _words(e, now), stamp=e.get("stamp"), **where)
     if got:
         with _held() as f:                    # and whatever else the server wouldn't take goes at the next pass
             left = [it for it in json_state.load_list(f) if it.get("id") != e["id"]]
@@ -261,10 +285,12 @@ def _email(e: dict, now: float) -> tuple[bool, bool | None]:
     n = int(e.get("tries") or 0) + 1
     _change(e["id"], lambda it: it.update(tries=n, why=why, held=0,
                                           next=now + (AGAIN_S[n - 1] if n <= len(AGAIN_S) else HOUR_S)))
+    if e.get("to") and getattr(got, "just_now", False):
+        return False, True                    # their mailbox may only be full: the owner's own show whether it's all of them
     if not only_this:
         _save_state(since=_state().get("since") or now, why=why)
     elif n >= REFUSED_TRIES:
-        _turned_down(why, now)
+        _turned_down(why, now, e)
     return False, None if getattr(got, "just_now", False) else only_this
 
 
@@ -354,8 +380,9 @@ def _give_up(now: float) -> None:
     n = sum(e.get("way") == EMAIL for e in old)
     if n:
         log(f"[outbox] {n} email(s) given up")
-        what = "1 email to you, an alert or a reminder," if n == 1 else f"{n} emails to you, alerts or reminders,"
-        _on_the_screen("Some emails to you never went" if n != 1 else "An email to you never went",
+        whom = _whom([e for e in old if e.get("way") == EMAIL])
+        what = f"1 email to {whom}, an alert or a reminder," if n == 1 else f"{n} emails to {whom}, alerts or reminders,"
+        _on_the_screen(f"Some emails to {whom} never went" if n != 1 else f"An email to {whom} never went",
                        f"{what} couldn't be sent for so long that {'it was' if n == 1 else 'they were'} given up. The "
                        "self-check says what's wrong with alert email.")
 
@@ -410,4 +437,4 @@ def problems(now: float | None = None) -> list[str]:
     kept = f"{n} waiting, tried again until they go" if n else "none is waiting now"
     if st:
         return [f"no alert email has gone since {_clock(st['since'], now)} ({st.get('why') or 'not clear why'}); {kept}"]
-    return [f"{n} email{'s' if n != 1 else ''} to you couldn't be sent yet ({waiting[-1].get('why')})"] if n else []
+    return [f"{n} email{'s' if n != 1 else ''} to {_whom(waiting)} couldn't be sent yet ({waiting[-1].get('why')})"] if n else []

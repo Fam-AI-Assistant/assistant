@@ -52,7 +52,7 @@ class WhoHasWhat(Family):
            "kim-phone": {"lists", "day", "child"}, "robin-phone": {"lists", "day", "grown_ups"},
            "drew-phone": {"lists", "day", "grown_ups"}, "jo-phone": {"lists"}}
     TOOLS = {"lists": ("read_lists", "add_to_list", "tick_off"), "day": ("add_to_my_day",),
-             "grown_ups": ("tell_grown_up", "note_for_grown_ups"), "child": ("about_child",)}
+             "grown_ups": ("need_grown_up_now", "tell_grown_up", "note_for_grown_ups"), "child": ("about_child",)}
 
     def test_as_suggested(self):
         hh.answer("mac", on=["shared_lists", "web_search"])
@@ -362,6 +362,8 @@ class ToTheirGrownUps(Family):
             self.assertEqual(guard.check(tool, given), "")
             self.assertTrue(guard.check("mcp__lists__add_to_list", {"list": "x", "things": ["y"]}))
         self.assertEqual(web_guard.action(tool, given), "")
+        with mock.patch.object(web_guard.browse_gate, "reading", return_value=True):
+            self.assertEqual(guard.check("mcp__grown_ups__need_grown_up_now", {"afraid_of": []}), "")
 
 
 class AboutAChild(Family):

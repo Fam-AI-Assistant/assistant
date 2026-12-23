@@ -340,8 +340,8 @@ class Setting(RemCase):
     def test_personal_rules(self):
         self.email_on()
         self.assertIn("one person", self.add(who=["Sam", "Alex"], scope="personal")["said"])
-        self.assertIn("grown-up", self.add(who=["Robin"], scope="personal")["said"])
-        self.assertIn("grown-up", self.add(who=["Jo"], scope="personal")["said"])
+        for who in ("Robin", "Jo"):                                   # nobody has answered for them
+            self.assertIn(f"hasn't opened personal reminders for {who}", self.add(who=[who], scope="personal")["said"])
         self.assertIn("this line's own person", self.add(line="alex-phone", who=["Sam"], scope="personal")["said"])
         self.assertIn("this line's own person", self.add(line=hh.MAC, who=["Sam"], scope="personal")["said"])
         self.assertIn("phone isn't connected", self.add(line="alex-phone", who=["me"], scope="personal")["said"])

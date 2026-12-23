@@ -275,9 +275,13 @@ def routes() -> tuple[phone_door.Route, ...]:
 
 # ---- an app that's about to run out ------------------------------------------------------------------------
 
-HOW = ("To put it on again, plug the iPhone in to this Mac, right-click the orb, choose \"Change how it's set up\", then \"Put "
+PUT_ON = ("To put it on again, plug the iPhone in to this Mac, right-click the orb, choose \"Change how it's set up\", then \"Put "
        "the app on a phone\". Or in Terminal, in the assistant's folder, type: .venv/bin/python tools/build_app.py. Then open the "
-       "app once. An app made with a free Apple account lasts seven days. If it runs out, alerts and reminders still come by email.")
+       "app once. An app made with a free Apple account lasts seven days.")
+HOW = PUT_ON + " If it runs out, alerts and reminders still come by email."
+
+
+HOW_THEIRS = "{owner} can put it on again, at the Mac. Nothing from the assistant reaches a phone whose app has run out."
 
 
 def _tag(phone: devices.Phone) -> str:
@@ -295,8 +299,19 @@ def _ending(phone: devices.Phone, now: float) -> tuple[float, int] | None:
     return (ends, days) if days <= 1 else None
 
 
+def _tell_them(house: household.Household, phone: devices.Phone, title: str, text: str) -> None:
+    """Whoever else an app running out is for: an adult whose phone it is, or a
+    child's grown-ups. Never the child, or a guest."""
+    their = house.people.get(phone.person)
+    for p in house.people.values():
+        if p.tier == household.ADULT and (p.id == phone.person or their and household.looks_after(house, p.id, their.id)):
+            alerts.adult(p.id, title, text, tag=_tag(phone), packet=packets.make(
+                text, origin="code", sender="phone app", source="the date the app gave"))
+
+
 def look(now: float | None = None) -> int:
-    """Warns the owner the day before their app runs out, once for each time it's built. How many it told."""
+    """Warns the owner the day before the app on anybody's phone runs out, once
+    for each time it's built, and whoever else it's for. How many it told."""
     now, told = time.time() if now is None else now, 0
     at = datetime.fromtimestamp(now)
     if at.hour < FROM_HOUR or household.is_quiet(at):
@@ -310,11 +325,25 @@ def look(now: float | None = None) -> int:
         if got is None or devices.number(devices.notes(phone.id).get("told")) == got[0]:
             continue
         ends, days = got
-        app = "The app on your iPhone" if len(phones) == 1 else f"The app on {phone.name}"
-        title = f"{app} has run out" if ends <= now else f"{app} runs out {'tomorrow' if days == 1 else 'today'}"
-        text = f"{'It ran out' if ends <= now else 'It stops opening'} on {_when(ends)}. {HOW}"
-        if alerts.in_hand(alerts.owner(title, text, tag=_tag(phone), packet=packets.make(
+        house = household.load()
+        theirs, boss = house.people.get(phone.person), next((p for p in house.people.values() if p.tier == household.OWNER), None)
+        one = theirs is not None and sum(p.person == phone.person for p in phones) == 1
+
+        def says(whose: str) -> str:
+            app = f"The app on {whose}" if one else f"The app on {phone.name}"
+            return f"{app} has run out" if ends <= now else f"{app} runs out {'tomorrow' if days == 1 else 'today'}"
+        mine = theirs is not None and theirs.tier == household.OWNER
+        name = theirs.name.split()[0] if theirs else ""
+        # A push to the phone whose own app is running out may never be seen.
+        elsewhere = alerts.email_chosen() or not mine and any(alerts.can_push(line) for line in alerts.owners_phone_lines())
+        when = f"{'It ran out' if ends <= now else 'It stops opening'} on {_when(ends)}."
+        title, text = says("your iPhone" if mine else f"{name}'s phone"), f"{when} {HOW if mine else PUT_ON}"
+        if alerts.in_hand(alerts.owner(title, text, tag=_tag(phone), not_on_the_mac=elsewhere, email_too=mine, packet=packets.make(
                 text, origin="code", sender="phone app", source="the date the app gave"))):
+            if not mine and theirs:
+                how = HOW_THEIRS.format(owner=boss.name.split()[0] if boss else "The owner")
+                own = theirs.tier == household.ADULT
+                _tell_them(house, phone, says("your phone") if own else title, f"{when} {how}")
             devices.note(phone.id, told=ends)
             told += 1
     return told

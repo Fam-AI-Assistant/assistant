@@ -46,8 +46,8 @@ the app is closed, the Mac can't make the phone ring. What it does instead:
 - **It looks for news now and then.** iOS lets a closed app do that when iOS
   likes, maybe hours apart, and not at all if you swiped the app away. So
   nothing counts on it: an alert is emailed as well.
-- **You hear before it runs out,** the day before, by email and in the app. Its
-  settings show the date too, and so does setup's list.
+- **You hear before it runs out,** the day before, by email and in the app, and about
+  anybody else's phone here too. Its settings show the date too, and so does setup's list.
 
 An app that has run out won't open, and nothing in it is lost. Put it on again
 and it's still paired.

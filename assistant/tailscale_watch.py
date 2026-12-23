@@ -33,7 +33,8 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from assistant import alert_outbox, alerts, config, json_state, packets, phone_door, private_logs, signin_expiry, tailnet
+from assistant import (
+    alert_outbox, alerts, config, household, json_state, packets, phone_door, private_logs, signin_expiry, tailnet)
 from assistant.vlog import log
 
 FIRST_DAYS, LAST_DAYS = 14, 2
@@ -114,7 +115,7 @@ def _tell(what: str, end: datetime) -> bool:
         SIGN_IN: ("This Mac's Tailscale sign-in ends soon", "This Mac is signed in to Tailscale until"),
         CERTIFICATE: ("The phone's certificate ends soon", "The certificate for the address your phone uses is good until")}[what]
     text = f"{lead} {signin_expiry.when_words(end)}. After that your phone can't reach the assistant. {_RENEW[what]}"
-    return alerts.in_hand(alerts.owner(title, text, tag=TAGS[what], packet=packets.make(
+    return alerts.in_hand(alerts.owner(title, text, tag=TAGS[what], kind=household.TROUBLE, packet=packets.make(
         text, origin="code", sender="tailscale watch", source="Tailscale's own dates")))
 
 

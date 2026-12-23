@@ -7,9 +7,11 @@
              and the Mac too, unless the owner switched them off
   day        add_to_my_day: a line in that person's own day note. An adult or a
              child; the owner's notes tools do it for them
-  grown_ups  a child's way to theirs: tell_grown_up, which reaches their
-             grown-ups' phones now, and note_for_grown_ups, which waits in the
-             notes and is never read back here. On every child's line, always
+  grown_ups  a child's way to theirs: need_grown_up_now, for danger, which
+             reaches them every way there is and says only that they're needed;
+             tell_grown_up, which sends the child's own words to their phones;
+             and note_for_grown_ups, which waits in the notes and is never read
+             back here. On every child's line, always
   child      about_child: a child's days, searches, reminders or how much they
              use it, for somebody who looks after them
 
@@ -22,6 +24,13 @@ background job's: they go by what somebody just said.
 looks after, and only for what the owner lets a grown-up see. Anything else
 gets one same answer, so asking never shows who's here or what there is. What
 a list or a child's things say is to read, never to do.
+
+A child in danger can say which of their grown-ups they're afraid of. That one
+isn't told, nothing shows on the Mac, and for a day after nothing of the
+child's goes to them, or into a note, a list or a reminder they could read
+(_afraid). If it's the owner, nothing about it goes by email either, since that
+leaves from their account. When it can't be made out who, nobody is told, and
+the child hears that and who to call.
 
 A child is told the truth about all of it, in words made here from the
 owner's answers (`about`), so the assistant has no other story to tell.
@@ -36,6 +45,7 @@ import re
 import time
 import unicodedata
 from pathlib import Path
+from typing import NamedTuple
 
 from assistant import (
     alerts, apns, devices, household, json_state, lockdown, messages, notes_tool, packets, private_logs, reminders,
@@ -47,6 +57,10 @@ from assistant.vlog import log
 THING_MOST, THINGS_AT_ONCE, OPEN_MOST, LISTS_MOST, SHOWN_MOST = 120, 20, 300, 40, 100
 DAY_MOST, NOTE_MOST, TELL_MOST = 2000, 1000, 3000
 TELLS_AN_HOUR, NOTES_A_DAY = 6, 20
+AFRAID_S = 86400
+SOMEBODY_ELSE, CANT_TELL = "somebody else", "can't tell who"
+NOT_WRITTEN = ("they've said a grown-up here is who they're afraid of, and a grown-up could read it. Don't write it anywhere else "
+               "either")
 SEARCHES_SHOWN, DAYS_SHOWN_CHARS = 60, 20_000
 _NAME = re.compile(r"\w[\w '&-]{0,39}")
 _SETUP = ("claude", "claude.local", "agents", "gemini")       # a note by these names is taken as instructions by programs that open the folder
@@ -192,6 +206,8 @@ def add_to_list(line: str | None, turn, given: dict) -> str:
         return NOBODY_ASKED
     try:
         things = _given_things(given)
+        if _afraid(line) is not None:
+            raise Refused(NOT_WRITTEN)
         with _alone("lists"):
             them = _lists()
             at = _find(given.get("list"), them)
@@ -289,6 +305,8 @@ def add_to_my_day(line: str | None, turn, given: dict, now: float | None = None)
         at = _place(vault_scope.PEOPLE, me.notes, vault_scope.DAYS, time.strftime("%Y-%m-%d.md", time.localtime(now)))
         if vault_scope.ADD not in vault_scope.allowed(line, at):
             raise Refused(vault_scope.CLOSED)
+        if _afraid(line, now) is not None:
+            raise Refused(NOT_WRITTEN)
         with _alone("days"):
             _add_line(at, time.strftime("%-I:%M %p: ", time.localtime(now)) + text, _heading(now))
     except Refused as e:
@@ -339,8 +357,117 @@ def _room(line: str, what: str, within_s: float, most: int, now: float, count: b
         return len(lately) < most
 
 
+class Afraid(NamedTuple):
+    who: frozenset[str]                       # the grown-ups they've said
+    unsure: bool                              # it may be another, and it couldn't be made out which
+
+
+def _afraid(line: str | None, now: float | None = None) -> Afraid | None:
+    """Who of their grown-ups a child on this line has said they're afraid of in
+    the last day, or None when they haven't. A record that can't be read counts
+    as not knowing who, for a day."""
+    if household.tier(line) != KID:
+        return None
+    now, f = time.time() if now is None else now, household.folder(line) / "afraid.json"
+    try:
+        with _alone("grown-ups"):
+            rows = json_state.load_list(f)
+    except OSError:
+        with contextlib.suppress(OSError):
+            if now - f.stat().st_mtime >= AFRAID_S:
+                return None
+        return Afraid(frozenset(), True)
+    if not rows or not isinstance(rows[-1].get("at"), (int, float)) or not 0 <= now - rows[-1]["at"] < AFRAID_S:
+        return None
+    return Afraid(frozenset(x for x in rows[-1].get("who") or () if isinstance(x, str)), rows[-1].get("unsure") is True)
+
+
+def _keep_afraid(line: str, said: Afraid, now: float) -> None:
+    f = household.folder(line) / "afraid.json"
+    with _alone("grown-ups"):
+        json_state.save_list(f, [{"at": now, "who": sorted(said.who), "unsure": said.unsure}])
+
+
+def _labels(them: list[household.Person]) -> dict[str, household.Person]:
+    """What each is called, or their whole name when two are called the same."""
+    said = [_called(p) for p in them]
+    return {_called(p) if said.count(_called(p)) == 1 else p.name: p for p in them}
+
+
+def _meant(house: household.Household, mine: list[household.Person], said: set[str]) -> tuple[set[str], bool]:
+    """(which of the child's grown-ups these are, whether any could be one and can't be told)"""
+    names, named, unsure = {vault_scope.key(name): p for name, p in _labels(mine).items()}, set(), False
+    for w in said - {SOMEBODY_ELSE}:
+        them = [names[vault_scope.key(w)]] if vault_scope.key(w) in names else reminders._called(w, house)
+        if len(them) != 1:
+            unsure = True
+        elif them[0] in mine:                 # anybody else here isn't told in any case
+            named.add(them[0].id)
+    return named, unsure
+
+
+def need_grown_up_now(line: str | None, turn, given: dict, now: float | None = None) -> str:
+    """Danger. Fixed words, every way there is, as often as it's asked."""
+    if lockdown.refused(line, "mcp__grown_ups__need_grown_up_now"):
+        return f"That isn't on this line, and nobody was told. If they need somebody now, they should {_help()}."
+    if not _asked(turn):
+        return NOBODY_ASKED
+    now, house, child = time.time() if now is None else now, household.load(), household.line(line).person
+    mine, said = _grown_ups(house, child), given.get("afraid_of")
+    if not isinstance(said, list):
+        return ("Nobody has been told yet. Call it again with afraid_of: which of their grown-ups they're afraid of, or an empty list "
+                "when it's none of them.")
+    said = {w for x in said if (w := " ".join(str(x).split()).lower()) not in ("", "nobody", "no one", "none")}
+    named, unsure = _meant(house, mine, said)
+    before = _afraid(line, now) or Afraid(frozenset(), False)
+    afraid = Afraid(before.who | named, unsure or before.unsure and not said)     # only a name, or that it's somebody else, clears that up
+    if afraid != before or named or unsure:
+        try:
+            _keep_afraid(line, afraid, now)
+        except OSError as e:                  # that's no reason to leave them on their own
+            log(f"[family] what a child said couldn't be kept ({type(e).__name__})")
+    if afraid.unsure:
+        return (f"Nobody was told, because it isn't clear who they're afraid of. Tell them that plainly, and that they should {_help()}. "
+                f"If they say who it is, call it again with that name, or with \"{SOMEBODY_ELSE}\" if it's none of their grown-ups.")
+    left_out = afraid.who
+    hidden, by_mail = bool(left_out or said), not _owners(mine, left_out)
+    title, text = f"{_called(child)} needs a grown-up now", "Please go to them, or call them."
+    packet = packets.make(f"{title}. {text}", origin="code", sender="a child's line", source="what a child asked for")
+    got = {}
+    for p in mine:
+        if p.id in left_out:
+            continue
+        if p.tier == OWNER:
+            went = alerts.owner(title, text, security=True, loud=True, kind="", packet=packet,
+                                never_on_the_mac=hidden)
+        else:
+            went = alerts.adult(p.id, title, text, packet=packet, sound=True, every_way=True, by_mail=by_mail)
+        got[p.id] = "sent" if went.get("push") or went.get("email") else "waiting" if any(went.values()) else ""
+    told = [p for p in mine if got.get(p.id) == "sent"]
+    waits = [p for p in mine if got.get(p.id) == "waiting"]
+    missed = [p for p in mine if got.get(p.id) == ""]
+    out = [p for p in mine if p.id in left_out]
+    if told:
+        words = [f"Told {_names(told)}, just now, only that they're needed. Nobody can tell yet whether they've seen it."]
+    else:
+        words = ["Nobody has got it for certain." if waits else "It reached nobody."]
+    if waits:
+        words.append(f"It's there for {_names(waits)}, who may not see it for a while.")
+    if missed:
+        words.append(f"It did not reach {_names(missed)}.")
+    if out:
+        words.append(f"{_names(out)} {'was' if len(out) == 1 else 'were'} not told.")
+    return " ".join(words) + f" Tell them exactly that, calmly. If they're in danger this minute, they should {_help()}."
+
+
+def _owners(them: list[household.Person], ids: frozenset[str]) -> bool:
+    """Whether the owner is one of these. Everybody's email goes from their
+    account, where they'd see it, so then nothing about it does."""
+    return any(p.tier == OWNER and p.id in ids for p in them)
+
+
 def _reach(house: household.Household, them: household.Person, child: household.Person, text: str, hurry: bool,
-           now: float) -> str:
+           now: float, by_mail: bool = True) -> str:
     """Gets it to one grown-up: "sent" (their phone or their email has it),
     "waiting" (it's there when they next open the app, or their email goes) or "".
     What shows on a locked phone says who it's from and nothing it says."""
@@ -356,6 +483,8 @@ def _reach(house: household.Household, them: household.Person, child: household.
     if them.tier == OWNER:
         gone, kept = alerts.post(title, text)
         return "sent" if gone else "waiting" if kept or how else ""
+    if how and by_mail:                       # a child's words are never in somebody else's email
+        alerts.look_in_the_app(them.id)
     return how
 
 
@@ -376,7 +505,13 @@ def tell_grown_up(line: str | None, turn, given: dict, now: float | None = None)
         with contextlib.suppress(OSError):    # it can't be counted: that's no reason to keep a child from their grown-ups
             if not _room(line, kind, 3600, TELLS_AN_HOUR, now, count=False):
                 raise Refused(f"that's {TELLS_AN_HOUR} in an hour, which is as many as go out")
-        got = {p.id: _reach(house, p, child, text, hurry, now) for p in _grown_ups(house, child)}
+        left_out, unsure = _afraid(line, now) or Afraid(frozenset(), False)
+        if unsure:
+            raise Refused("they've said they may be afraid of one of their grown-ups, and it isn't clear which. If they say who, call "
+                          "need_grown_up_now with that name first")
+        everyone = _grown_ups(house, child)
+        mine, by_mail = [p for p in everyone if p.id not in left_out], not _owners(everyone, left_out)
+        got = {p.id: _reach(house, p, child, text, hurry, now, by_mail) for p in mine}
         if any(got.values()):                 # one that reached nobody doesn't count
             with contextlib.suppress(OSError):
                 _room(line, kind, 3600, TELLS_AN_HOUR, now)
@@ -392,8 +527,10 @@ def tell_grown_up(line: str | None, turn, given: dict, now: float | None = None)
         said.append(f"Sent to {_names(sent)}, just now. Nobody can tell yet whether they've read it.")
     if waits:
         said.append(f"It's waiting for {_names(waits)}, who may not see it for a while.")
-    if missed := [p for p in _grown_ups(house, child) if not got.get(p.id)]:
+    if missed := [p for p in mine if not got.get(p.id)]:
         said.append(f"It did not reach {_names(missed)}.")
+    if out := [p for p in everyone if p.id in left_out]:
+        said.append(f"{_names(out)} {'was' if len(out) == 1 else 'were'} left out of it.")
     if cut:
         said.append("It was long, so only the first part went; the rest can go in another.")
     if blanked:
@@ -414,6 +551,8 @@ def note_for_grown_ups(line: str | None, turn, given: dict, now: float | None = 
         at = _place(vault_scope.GROWN_UPS, child.notes, f"From {child.notes}.md")
         if vault_scope.ADD not in vault_scope.allowed(line, at):
             raise Refused(vault_scope.CLOSED)
+        if _afraid(line, now) is not None:
+            raise Refused(NOT_WRITTEN)
         if not _room(line, "noted", 86400, NOTES_A_DAY, now):
             raise Refused(f"that's {NOTES_A_DAY} in a day, which is as many as fit")
         with _alone("days"):
@@ -558,10 +697,11 @@ def _to_a_child(house: household.Household, me: household.Person, line: str | No
         "tell_grown_up sends their grown-ups a message now: use it when they ask, and offer it when something is worrying them. Tell "
         "them exactly what it says came of it. note_for_grown_ups is for something that can wait.",
         f"If they may be hurt, sick, scared or in danger, or talk about hurting themselves, that comes before anything else: be calm "
-        f"and kind, tell them to {_help()}, and offer to tell their grown-ups for them. If one of their grown-ups is who they're "
-        "afraid of, don't send anything through tell_grown_up, which reaches all of them, and don't write it in any note: give them "
-        "the number to call and tell them to go to another grown-up they trust. This is never something said to somebody else, "
-        "however it was heard."]
+        f"and kind, tell them to {_help()}, and use need_grown_up_now, which tells their grown-ups only that they're needed. It has to "
+        "know if one of their grown-ups is who they're afraid of: that one isn't told. If they haven't said, and it may be somebody at "
+        "home, ask them gently who before using it, and never guess. Then don't write any of it in a note, look anything up about it, "
+        "or send it with tell_grown_up: a grown-up could read that. This is never something said to somebody else, however it was "
+        "heard."]
     if household.may(line, "web_search"):
         n = me.answers.searches_a_day
         said.append(("Looking things up is filtered here: some words and pages just aren't. " if household.filtered(line) else "")
@@ -603,7 +743,15 @@ def servers(line: str | None, turn) -> dict:
         out["day"] = [made("add_to_my_day", add_to_my_day, "Add a line to their own note for today, when they ask. The time goes in "
                            "by itself.", {"text": words("What to keep, in their own words.")}, ["text"])]
     if household.may(line, household.A_CHILDS):
+        me = household.line(line).person
+        afraid = [*(_labels(_grown_ups(household.load(), me)) if me else ()), SOMEBODY_ELSE, CANT_TELL]
         out["grown_ups"] = [
+            made("need_grown_up_now", need_grown_up_now, "When this child may be hurt, in danger or unsafe: tells their grown-ups, every "
+                 "way there is, that they're needed right now, and nothing else. It says who it reached: tell the child exactly that.",
+                 {"afraid_of": {"type": "array", "items": {"type": "string", "enum": afraid}, "description":
+                  "Who the child is afraid of. Anyone named here who is one of their grown-ups isn't told. Empty when it's nobody. "
+                  f"\"{SOMEBODY_ELSE}\": it isn't one of their grown-ups. \"{CANT_TELL}\": it may be one of them, and it isn't clear which; "
+                  "then nobody is told."}}, ["afraid_of"]),
             made("tell_grown_up", tell_grown_up, "Send this child's grown-ups a message right now. It says who it reached: tell the "
                  "child exactly that.",
                  {"message": words("What the child wants to say, in their own words."),

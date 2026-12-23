@@ -145,7 +145,7 @@ def words(kind: str, end: datetime | None, why: str = "") -> tuple[str, str]:
 
 def _tell(kind: str, end: datetime | None, why: str = "") -> bool:
     title, text = words(kind, end, why)
-    went = alerts.owner(title, text, tag=TAG, packet=packets.make(
+    went = alerts.owner(title, text, tag=TAG, kind=household.TROUBLE, packet=packets.make(
         text, origin="code", sender="sign-in check", source="Claude Code's own status"))
     return alerts.in_hand(went)
 

@@ -9,13 +9,13 @@ and whoever asked hears why.
 
 Two kinds, and the person setting it says which:
   family     For the household. It shows on the Mac's screen and in its alert
-             panel, and, when the owner sets it, in the Messages of each named
-             grown-up's phone line too. If the owner picked a speaker in the
+             panel, and, when the owner sets it or they've a phone to see it
+             on, in the Messages of each named person's phone line too. If the owner picked a speaker in the
              house, it's said there once as well, outside quiet hours
              (home_speaker.py). That's one more way, and never counts as told.
-  personal   For one grown-up, somewhere only they see it: for the owner,
-             their own phone, or email. Never the Mac's shared screen, and
-             never a speaker. With
+  personal   For one person, somewhere only they see it: their own phone, or
+             for the owner, email. Its words are never on the Mac's shared
+             screen, in anybody else's email, or said on a speaker. With
              nowhere private to send it, it isn't set, and a family reminder
              is offered instead.
 
@@ -28,9 +28,19 @@ the owner that Apple didn't take, or with a free account, is emailed: it's
 never left to a phone that may not have it. An email the mail server won't
 take is kept and tried again for a day (alert_outbox.py), and the Mac says so.
 
-Nothing goes privately to a child's or a guest's own line: whether the
-assistant messages them directly is for the household's own setup to decide,
-when it's built. A family reminder can still name them; it shows on the Mac.
+Somebody else's phone may not have been in touch by the time a personal one is
+due, and can't be pushed to. It's in the app for them all the same: an adult
+with an email that's proved theirs gets one that says to look in the app, and
+otherwise the Mac shows that something's waiting for them on their phone. Never
+what it is. Whoever set it for them hears the phone hasn't got it yet.
+
+Whether one goes to somebody else's own phone at all is the owner's answer
+(household.may_be_reminded), looked at when it's set and again when it's due.
+An adult's gets the family ones that name them unless the owner said none; a
+child's or a guest's gets nothing, unless the owner opened it, and then only
+what somebody they allow has set. The assistant never starts a conversation
+with a child: these are all it ever sends one. A family reminder can always
+name anybody; it shows on the Mac.
 
 Gentle unless asked otherwise: it goes once, and a one-time reminder nobody
 has opened by the same time the next day goes once more, then it's done.
@@ -46,7 +56,8 @@ is an alert to the owner (alerts.py).
 
 Who may set what: the owner's own line, either kind, for anyone in the
 household. Every other line, the Mac's included: family reminders, and a
-grown-up's line a personal one for its own person. Each line sees the
+person's own line a personal one for them, or for a child they look after,
+where the owner opened that. Each line sees the
 reminders it set, the personal ones for its own person and every family one,
 and may cancel the ones it set; the owner may cancel any they see. A child's
 personal ones are seen by the grown-ups who look after them too, where the
@@ -78,9 +89,9 @@ from assistant import (
 from assistant.vlog import log
 
 FAMILY, PERSONAL = "family", "personal"
-RECEIVE = (household.OWNER, household.ADULT)   # whose own lines a reminder may go to
 EVERY = ("day", "weekday", "week")
 SCHEDULED, FIRING, WAITING = "scheduled", "firing", "waiting"
+IN_APP = "app"                                # in their Messages, where a phone that can't be pushed to finds it
 ALOUD = "the speaker"                         # what "sent" calls it: no line or person can be called that, with a space in it
 OPEN = (SCHEDULED, FIRING, WAITING)           # waiting: a gentle one, for its next-day go
 REPEAT_EVERY_S = 5 * 60
@@ -316,32 +327,36 @@ def _names(ids: list[str]) -> str:
 
 # ---- where it goes ----------------------------------------------------------------------------------
 
-def _own_lines(person: str) -> list[str]:
-    """This person's own lines, if they're someone a reminder may go to privately."""
+def _own_lines(r: dict, person: str) -> list[str]:
+    """This person's own lines, if this reminder may go to them."""
     house = household.load()
-    p = house.people.get(person)
-    if p is None or p.tier not in RECEIVE:
+    if not household.may_be_reminded(house, person, r.get("set_by"), r["scope"] == PERSONAL):
         return []
     return sorted(lid for lid, ln in house.lines.items() if ln.person and ln.person.id == person)
 
 
-def _phone_lines(person: str) -> list[str]:
-    return [line for line in _own_lines(person) if devices.on(line)]
+def _phone_lines(r: dict, person: str) -> list[str]:
+    return [line for line in _own_lines(r, person) if devices.on(line)]
 
 
-def _private_way(person: str, going: bool = False) -> str:
-    """How a personal reminder reaches this person with nobody else seeing it:
-    "phone", "email", or "" for no way yet. One that's `going` now is emailed
-    even if the sign-in doesn't work this minute: it's kept until it goes."""
-    lines = _phone_lines(person)
+def _private_way(r: dict, person: str, going: bool = False) -> str:
+    """How this one reaches this person with nobody else seeing it: "phone",
+    "email" (the owner's), IN_APP for a phone that has to come and get it, or ""
+    for no way yet. One that's `going` now is emailed even if the sign-in
+    doesn't work this minute: it's kept until it goes."""
+    lines = _phone_lines(r, person)
     if lines and all(alerts.can_push(line) for line in lines):
         return "phone"
-    return _by_email(person, going)
+    return _by_email(person, going) or (IN_APP if lines and not _is_owner(person) else "")
+
+
+def _is_owner(person: str) -> bool:
+    owner = household.owner()
+    return owner is not None and owner.id == person
 
 
 def _by_email(person: str, going: bool) -> str:
-    owner = household.owner()
-    if owner and owner.id == person and (alerts.email_chosen() if going else alerts.email_ready()):
+    if _is_owner(person) and (alerts.email_chosen() if going else alerts.email_ready()):
         return "email"
     return ""
 
@@ -355,14 +370,11 @@ def key(r: dict, due: float | None = None) -> str:
 def coming(person: str, now: float | None = None) -> list[dict]:
     """What this person's phone can ring by itself: what's for them in the next
     week, soonest first, each time of a repeating one by itself, and one whose
-    time has just come. For grown-ups only. json_state.Unreadable if the list
-    can't be read."""
-    now = time.time() if now is None else now
-    p, out = household.load().people.get(person), []
-    if p is None or p.tier not in RECEIVE:
-        return []
+    time has just come. Only what may go to them. json_state.Unreadable if the
+    list can't be read."""
+    now, out = time.time() if now is None else now, []
     for r in everything():
-        if r.get("status") != SCHEDULED or person not in r["who"]:
+        if r.get("status") != SCHEDULED or person not in r["who"] or not _own_lines(r, person):
             continue
         due, n = float(r["due"]), 0
         while due <= now + HAND_OVER_S and n < HAND_OVER_MOST:
@@ -417,10 +429,9 @@ def problems(r: dict, now: float | None = None) -> list[str]:
     """What would stop this reminder going out, checked the way the runner
     will send it. Nothing is set until this is empty."""
     out = [why for why in (runner_problem(now),) if why]
-    if r["scope"] == PERSONAL and not _private_way(r["who"][0]):
-        owner = household.owner()
+    if r["scope"] == PERSONAL and not _private_way(r, r["who"][0]):
         out.append(f"{_names(r['who'])} has nowhere private to get a reminder yet ("
-                   + ("email alerts aren't on" if owner and owner.id == r["who"][0] else "their phone isn't connected")
+                   + ("email alerts aren't on" if _is_owner(r["who"][0]) else "their phone isn't connected")
                    + "). A family reminder shows on the Mac's screen instead")
     return out
 
@@ -451,12 +462,16 @@ def add(line: str | None, who, text: str, at, *, scope: str = "", urgent: bool =
     if scope == PERSONAL:
         if len(people) != 1:
             return no("A personal reminder is for one person. For more than one, make it a family reminder.")
-        if not owners_line and (here.person is None or people != [here.person.id]):
-            return no("From here a personal reminder can only be for this line's own person. A family reminder "
-                      "shows on the Mac's screen instead.")
-        if house.people[people[0]].tier not in RECEIVE:
-            return no("A personal reminder can only go to a grown-up for now. A family reminder shows on the Mac's "
-                      "screen instead.")
+        me = here.person.id if here.person else ""
+        if not owners_line and people != [me] and not household.looks_after(house, me, people[0]):
+            return no("From here a personal reminder can only be for this line's own person, or a child they look after. A "
+                      "family reminder shows on the Mac's screen instead.")
+        if not household.may_be_reminded(house, people[0], household.binding(line), True):
+            return no(f"The owner hasn't opened personal reminders for {_names(people)} from here, and only they can. "
+                      "A family reminder shows on the Mac's screen instead.")
+    from assistant import family_tools        # it asks this module about a child's
+    if family_tools._afraid(line) is not None:
+        return no(f"It isn't set: {family_tools.NOT_WRITTEN}.")
     text = secret_shapes.redact(" ".join(str(text or "").split()))[:TEXT_MAX]
     if not text:
         return no("Say what the reminder should say.")
@@ -505,7 +520,12 @@ def describe_way(r: dict) -> str:
     """Where it'll show, in words."""
     if r["scope"] == PERSONAL:
         person = r["who"][0]
-        if _private_way(person) != "email":
+        way = _private_way(r, person)
+        if way == IN_APP:
+            return "to their phone, and if it hasn't picked it up by then, " + (
+                "an email tells them to look in the app" if alerts.email_chosen() and alerts.address_of(person) else
+                "the Mac's screen says something is waiting for them there")
+        if way != "email":
             return "to their phone"
         return "on their phone, or by email if it hasn't picked it up" if devices.of(person) else "by email"
     copied = [p for p in r["who"] if _in_their_messages(r, p)]
@@ -518,9 +538,9 @@ def describe_way(r: dict) -> str:
 
 
 def _in_their_messages(r: dict, person: str) -> list[str]:
-    """The lines whose Messages a family reminder is copied to: a grown-up's
-    own, when the owner set it or they have a phone to see it on."""
-    return _own_lines(person) if r.get("by_owner") or devices.of(person) else []
+    """The lines whose Messages a family reminder is copied to: their own, if it
+    may go there, when the owner set it or they have a phone to see it on."""
+    return _own_lines(r, person) if r.get("by_owner") or devices.of(person) else []
 
 
 def _opens_seen(r: dict) -> bool:
@@ -528,7 +548,7 @@ def _opens_seen(r: dict) -> bool:
     if r["scope"] == FAMILY:
         return True
     went = ((r.get("sent") or {}).get(r["who"][0]) or {}).get("way")
-    return went != "email" and _private_way(r["who"][0]) == "phone"
+    return went not in ("email", IN_APP) and _private_way(r, r["who"][0]) == "phone"
 
 
 # ---- what a line sees and may change ------------------------------------------------------------------
@@ -674,11 +694,10 @@ def _go(r: dict, now: float, again: str = "") -> None:
             entry = ((_row(rid) or {}).get("sent") or {}).get("mac", {}).get("message")
             _reached(rid, "mac", shown=alerts.notify(heading, r["text"] + late, entry=entry, gentle=True),
                      at=round(now, 1))
-        owner = household.owner()
         for person in r["who"]:
             _in_messages(r, _in_their_messages(r, person), title, r["text"] + late)
             # With no phone, the Mac is where it shows. Only the owner has an email to fall back on.
-            if devices.of(person) and (owner and owner.id == person or _private_way(person) == "phone"):
+            if devices.of(person) and (_is_owner(person) or _private_way(r, person) == "phone"):
                 _privately(r, person, title, r["text"] + late, now)
         _in_the_room(r, late)
         return
@@ -686,7 +705,7 @@ def _go(r: dict, now: float, again: str = "") -> None:
     if again:
         _pushed(r, person, title, r["text"])
         return
-    _in_messages(r, _own_lines(person), title, r["text"] + late)
+    _in_messages(r, _own_lines(r, person), title, r["text"] + late)
     _privately(r, person, title, r["text"] + late, now)
 
 
@@ -719,13 +738,14 @@ def _pushed(r: dict, person: str, title: str, text: str) -> bool:
         title, text = "A personal reminder", "Open the app to read it."
     sent = (_row(r["id"]) or r).get("sent") or {}
     took = [apns.message(line, (sent.get(line) or {}).get("message"), title or "Reminder", text, sound=True)
-            for line in _phone_lines(person)]
+            for line in _phone_lines(r, person)]
     return bool(took) and all(took)
 
 
 def _privately(r: dict, person: str, title: str, text: str, now: float) -> None:
     """To this person alone: their phone rings it by itself if it said it holds
-    it. Otherwise it's pushed, or emailed when it can't be."""
+    it. Otherwise it's pushed, or emailed to the owner when it can't be. A
+    personal one for somebody else is left in their app, and they're told so."""
     was = (r.get("sent") or {}).get(person) or {}
     if was.get("went") or was.get("kept"):
         return
@@ -733,18 +753,43 @@ def _privately(r: dict, person: str, title: str, text: str, now: float) -> None:
     if person in _rang(r, now):
         _reached(r["id"], person, went=True, at=round(now, 1), way="phone")
         return
-    way, went, kept = _private_way(person, going=True), False, False
+    way, went, kept = _private_way(r, person, going=True), False, False
     if way == "phone":
         went = _pushed(r, person, title, text)
-        way = "phone" if went else _by_email(person, going=True)
+        way = "phone" if went else _by_email(person, going=True) or ("" if _is_owner(person) else IN_APP)
     if way == "email":
         went, kept = alerts.post(f"{household.assistant_name()}: {title}", text, tag=_tag(r["id"]), good_for_s=EMAIL_GOOD_S)
+    if way == IN_APP and r["scope"] == PERSONAL:
+        went, kept = _in_their_app(r, person, due)
     _reached(r["id"], person, went=went, kept=kept, at=round(now, 1), way=way)
-    if kept:
+    if kept and way == "email":
         said = (f"The {_clock(due)} reminder ({'a personal one' if r['scope'] == PERSONAL else 'a family one'} for "
                 f"{_names([person])}) couldn't be emailed just now. It's tried again until it goes, for a day.")
         alerts.on_the_mac("A reminder hasn't been emailed yet", said, tag=f"reminder-late:{r['id']}",
                           packet=_code_packet(said))
+
+
+def _in_their_app(r: dict, person: str, due: float) -> tuple[bool, bool]:
+    """A personal one that's in this person's Messages, and nothing has told
+    them so: an email that says to look, or the Mac says something is waiting.
+    Never what. (they've been told that much, it's kept until they are)"""
+    sent = (_row(r["id"]) or r).get("sent") or {}
+    if not any((sent.get(line) or {}).get("message") for line in _phone_lines(r, person)):
+        return False, False
+    went, kept = alerts.look_in_the_app(person, tag=_tag(r["id"]), good_for_s=EMAIL_GOOD_S)
+    if not went and not kept:
+        said = f"Something's waiting for {_names([person])} on their phone."
+        went = alerts.on_the_mac("Something's waiting", said, tag=f"reminder-waiting:{r['id']}", packet=_code_packet(said))["shown"]
+    setter, _, was = str(r.get("set_by") or "").rpartition(".")
+    if setter != person:
+        said = (f"{_names([person])}'s phone hasn't picked up the {_clock(due)} personal reminder you set for them. It's in the app "
+                "for when they open it.")
+        how = {"tag": f"reminder-late:{r['id']}", "packet": _code_packet(said)}
+        if was == household.OWNER:
+            alerts.owner("A reminder isn't on their phone yet", said, not_on_the_mac=True, **how)
+        else:
+            alerts.adult(setter, "A reminder isn't on their phone yet", said, **how)
+    return went, kept
 
 
 def _got_there(r: dict) -> bool:
@@ -932,11 +977,11 @@ def tell_list_trouble(now: float | None = None) -> None:
             continue
         if note.get("state") == "restored":
             alerts.owner("A list was mended", f"{name} was damaged, so the last good copy was put back. The newest "
-                         "change may be missing.", packet=_code_packet("A list was put back from its last good copy."))
+                         "change may be missing.", kind=household.TROUBLE, packet=_code_packet("A list was put back from its last good copy."))
             json_state.settled(f)
         elif now - float(note.get("at") or now) >= TROUBLE_AFTER_S:
             alerts.owner("A list can't be read", f"{name} can't be read, so nothing new can be saved in it until "
-                         "it's mended. Nothing was erased.", packet=_code_packet("A list can't be read."))
+                         "it's mended. Nothing was erased.", kind=household.TROUBLE, packet=_code_packet("A list can't be read."))
             json_state.told(f)
 
 

@@ -153,11 +153,13 @@ _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 _BOUND = re.compile(rf"nobody|shared|{_ID.pattern}\.(?:{'|'.join(TIERS)})")
 _EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+", re.A)
-# What a child's grown-ups can be let see, which alerts an adult can hear
-# besides smoke and the alarm, and who may put a reminder on a phone.
+# What a child's grown-ups can be let see, which alerts an adult can hear, and
+# who may put a reminder on a phone. ALARM (smoke, gas, water, the house's
+# alarm) isn't one to pick: every adult hears it, answered for or not.
 NOTES, SEARCHES, REMINDERS, USAGE = CAN_SEE = ("notes", "searches", "reminders", "usage")
-CAN_HEAR = ("security", "house", "trouble")
-MAY_REMIND = ("owner", "grown_ups", "self")
+SECURITY, HOUSE_USE, TROUBLE = CAN_HEAR = ("security", "house", "trouble")
+ALARM = "alarm"
+BY_OWNER, BY_GROWN_UPS, BY_SELF = MAY_REMIND = ("owner", "grown_ups", "self")
 MOST_SEARCHES, MOST_DAYS = 10_000, 3650
 
 
@@ -196,8 +198,7 @@ class Answers:
     run_now: bool = False                     # letting a job past the plan's hold and quiet hours
     # Which alerts they hear besides the ones every adult does, and where.
     hears: frozenset[str] = frozenset()
-    email: str = ""
-    screen_details: bool = False              # the Mac's: whether its screen says who did what in the house
+    email: str = ""                           # an adult's own: used only once it's proved theirs (alerts.py)
 
 
 @dataclass(frozen=True)
@@ -292,8 +293,7 @@ _ANSWERS = {
     "ask_first": _yes_or_no, "outside_is_data": _yes_or_no, "fresh_words": _yes_or_no,
     "own_reminders": _yes_or_no, "phone_reminders": _yes_or_no, "reminded_by": _some_of(*MAY_REMIND),
     "daily_note": _yes_or_no, "run_now": _yes_or_no, "hears": _some_of(*CAN_HEAR),
-    "email": lambda v: v if isinstance(v, str) and (not v or len(v) <= 200 and _EMAIL.fullmatch(v)) else None,
-    "screen_details": _yes_or_no}
+    "email": lambda v: v if isinstance(v, str) and (not v or len(v) <= 200 and _EMAIL.fullmatch(v)) else None}
 
 
 def _answers(d, now: str) -> Answers:
@@ -602,6 +602,45 @@ def looks_after(house: Household, who: str, child: str) -> bool:
     if not person or not kid or kid.tier != KID:
         return False
     return person.tier == OWNER or person.tier == ADULT and who in kid.answers.grown_ups
+
+
+def hears(house: Household, kind: str) -> list[Person]:
+    """The other adults who hear this kind of alert, besides the owner, who hears
+    them all: the ones the owner picked for it, and for an alarm every one. Never
+    a child or a guest."""
+    return [p for p in house.people.values()
+            if p.tier == ADULT and (kind == ALARM or kind in CAN_HEAR and kind in p.answers.hears)]
+
+
+def grown_ups_of(house: Household, child: str) -> list[Person]:
+    return [p for p in house.people.values() if looks_after(house, p.id, child)]
+
+
+def may_be_reminded(house: Household, who: str, set_by: str, personal: bool) -> bool:
+    """Whether a reminder may go to this person's own phone. `set_by` is the
+    binding of the line it was set from. The owner's always may, and an adult's
+    unless the owner said none. A child's or a guest's only where the owner opened it,
+    and only from somebody they said may: them, a grown-up who looks after that
+    child, or the child. One set at the Mac could be anybody's. A `personal` one,
+    for anybody but the owner, is something the owner opened too. An adult they
+    haven't answered for has their own, and what the owner sets them."""
+    person = house.people.get(who)
+    if person is None:
+        return False
+    if person.tier == OWNER:
+        return True
+    given = person.answers
+    unanswered = person.tier == ADULT and not given.given_as      # reminders are one of the plain things
+    if person.tier == ADULT and not personal:
+        return given.phone_reminders or unanswered
+    if not unanswered and not (given.phone_reminders and (given.own_reminders or not personal)):
+        return False
+    pid, _, was = str(set_by or "").rpartition(".")
+    setter = house.people.get(pid)
+    if setter is None or setter.tier != was:      # gone, or not what they were when they set it
+        return False
+    by = BY_SELF if pid == who else BY_OWNER if was == OWNER else BY_GROWN_UPS if looks_after(house, pid, who) else ""
+    return bool(by) if unanswered else by in given.reminded_by
 
 
 # ---- what the owner answers for each person ----------------------------------------------------

@@ -140,6 +140,9 @@ def _to_write(line: str | None, name, what: str, turn: Turn) -> Path:
     path = _where(line, name, what, turn)
     if vault_scope.is_shared(path) and turn.yes != str(path):
         raise Refused("putting something in the shared notes needs them to ask for it, and to say yes when they're asked")
+    from assistant import family_tools        # it writes through this module
+    if family_tools._afraid(line) is not None:
+        raise Refused(family_tools.NOT_WRITTEN)
     return path
 
 

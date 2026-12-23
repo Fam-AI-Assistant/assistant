@@ -269,8 +269,8 @@ def alarms(s: Session) -> Asking:
     now = hr.read().alarms
     yes = yield yes_no("house.alarms", "Tell you when one of these goes off?", now["on"] if now else None, about=(
         Now(f"Here: {', '.join(name for _, (name, _w) in there[:20])}" + (f" and {len(there) - 20} more." if len(there) > 20 else ".")),
-        "You're told by every way you have, with a sound even in quiet hours, and it's said on the speaker if you pick one next. You're also "
-        "told when one of them stops answering.",
+        "You're told by every way you have, with a sound even in quiet hours, and so is every other adult here who has a phone or email "
+        "set up. It's said on the speaker if you pick one next. You're also told when one of them stops answering.",
         "The risk: it's one more way to hear, never the only one. If this Mac, your network or Home Assistant is down, nothing is said, "
         "and nobody else is called. Keep your real smoke alarms, and your monitoring if you have it.",
         "We suggest yes."))

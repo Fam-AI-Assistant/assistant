@@ -55,7 +55,8 @@ import sys
 import time
 
 from assistant import (
-    alert_outbox, alerts, config, flight_recorder, heartbeat, json_state, line_quiet, orb_controls, packets, private_logs)
+    alert_outbox, alerts, config, flight_recorder, heartbeat, household, json_state, line_quiet, orb_controls, packets,
+    private_logs)
 from assistant.config import ORB_APP, label
 from assistant.vlog import log
 
@@ -157,7 +158,7 @@ def _packet(what: str) -> dict:
 
 
 def _tell(title: str, text: str, tag: str = TAG) -> bool:
-    went = alerts.owner(title, text, tag=tag, packet=_packet(text))
+    went = alerts.owner(title, text, tag=tag, kind=household.TROUBLE, packet=_packet(text))
     return alerts.in_hand(went)
 
 

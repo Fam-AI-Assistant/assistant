@@ -33,8 +33,10 @@ below is what helps to know first.
 Setup lists the smoke, carbon monoxide, gas and water sensors Home Assistant has,
 and the house's own alarm. Say yes, and leave out any you like. When one goes off:
 
-- You're told every way you have: this Mac, your phone, and your email. On a
-  phone that can be pushed to, it makes a sound even in quiet hours.
+- You're told every way you have: this Mac, your phone, and your email. Every
+  other adult in the household is told on their phone and by email, once they have
+  one set up here. A child's phone is never told. On a phone that can be pushed
+  to, it makes a sound even in quiet hours.
 - It's said on the speaker in the house, if you picked one.
 - It's one alert, however long it goes on. The same sensor going off again within
   ten minutes of stopping counts as the same one.
@@ -46,7 +48,7 @@ silent. A few sensors say nothing until something happens; those get a day.
 
 - If this Mac is off or asleep, or your network, the internet or Home Assistant is
   down, nothing is said.
-- Nobody else is told. It doesn't call the fire service, and it isn't a
+- Nobody outside the household is told. It doesn't call the fire service, and it isn't a
   monitoring service.
 - It only knows what a sensor calls itself. One that only says "heat" or "problem"
   isn't on the list. If yours is missing, change what it shows as in Home
