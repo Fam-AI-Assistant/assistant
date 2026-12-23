@@ -55,13 +55,15 @@ above as well.
   goes to them to be spoken.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
   yours, or both (see "Backups, and getting it back").
+- An app for your own iPhone, made on your Mac and put on it from there: talk or
+  type from anywhere, show it a photo, and see documents, pictures, the panels,
+  web pages and your messages. It's off until setup's phone step, and it hasn't
+  been tried on a real iPhone yet (`docs/phone.md`, `docs/iphone-app.md`).
 
-**Not here yet:** the iPhone app (so far, in `ios/`, it has its first screen with
-the orb, talks and types, takes a photo you want to show it, shows documents,
-pictures, the panels, web pages and your messages, and answers through Siri and the Action Button; it can't be put on a phone yet, and the Mac's side of it is built and switched off, `docs/phone.md`),
-the smart home, and personal reminders.
-Nobody has a private line of their own, the owner included: everyone talks to
-the same assistant at the Mac, and it can't tell who's talking.
+**Not here yet:** the smart home, personal reminders, and alerts that ring a
+phone while its app is closed.
+At the Mac everyone talks to the same assistant, and it can't tell who's
+talking. Your phone, if you add one, is the only line that's yours alone.
 
 ## Before you install: use at your own risk
 
@@ -210,7 +212,7 @@ beside the orb.
 | Looks | The orb's color and size, which it shows right away |
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
-| Phone | Your iPhone. The app can't be put on a phone yet, so this asks nothing for now. `docs/phone.md` says what it will ask and why |
+| Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
 In setup's window you can also **say** your answer for the name, how it talks,

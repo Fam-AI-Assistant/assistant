@@ -221,9 +221,9 @@ def routes() -> tuple[phone_door.Route, ...]:
 
 # ---- an app that's about to run out ------------------------------------------------------------------------
 
-HOW = ("An app made with a free Apple account lasts seven days. To make it again, connect the iPhone to this Mac, open the "
-       "app's project in Xcode and press Run, the same as the first time. Until then alerts and reminders still come by "
-       "email.")
+HOW = ("To put it on again, plug the iPhone in to this Mac, right-click the orb, choose \"Change how it's set up\", then \"Put "
+       "the app on a phone\". Or in Terminal, in the assistant's folder, type: .venv/bin/python tools/build_app.py. Then open the "
+       "app once. An app made with a free Apple account lasts seven days. If it runs out, alerts and reminders still come by email.")
 
 
 def _tag(phone: devices.Phone) -> str:

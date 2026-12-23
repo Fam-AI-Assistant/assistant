@@ -70,7 +70,9 @@ final class ActionTalkTests: TalkCase {
         try await action.press()
     }
 
-    private func answers() {
+    /// Once it's been asked: the card says it's being worked on a moment before that.
+    private func answers() async {
+        await until("it's asked") { !TalkingMac.all("POST /talk").isEmpty }
         TalkingMac.more("POST /talk", [Sent.j(["said": "Warm.", "n": 1]), Sent.j(["done": "answered"])], ends: true)
     }
 
@@ -85,7 +87,7 @@ final class ActionTalkTests: TalkCase {
         try await press()
         XCTAssertEqual(talk.mic, .shut)
         await until("it's being worked on") { phases.last == .working }
-        answers()
+        await answers()
         await until("it says it's there") { phases.last == .ready }
         XCTAssertEqual(cards.rang, ["Your answer's ready"])
         await until("the card stays a while by itself") { cards.ended.last?.stays == ActionTalk.stays }
@@ -168,7 +170,7 @@ final class ActionTalkTests: TalkCase {
         try await press()
         await until("it's told again and again") { phases.filter { $0 == .working }.count >= 4 }
         XCTAssertEqual(cards.rang, [])
-        answers()
+        await answers()
         await until("it says it's there") { phases.last == .ready }
     }
 

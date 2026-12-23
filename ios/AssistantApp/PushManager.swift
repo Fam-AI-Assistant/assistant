@@ -36,8 +36,9 @@ struct Notices {
 /// taking down what has been read, and where a tap goes.
 ///
 /// With the app open, what's new comes over /feed. With it closed, an app made
-/// with a free Apple account can't be reached, and the Mac's email is what tells
-/// them. With a paid one the Mac can push, and says so ("push" in /me): only
+/// with a free Apple account can't be reached: it rings reminders by itself
+/// (FreeAlerts.swift), and the Mac's email is what tells them the rest. With a
+/// paid one the Mac can push, and says so ("push" in /me): only
 /// then does this phone ask Apple for an address and give it to the Mac.
 @MainActor
 final class PushManager: NSObject, ObservableObject {
@@ -74,7 +75,7 @@ final class PushManager: NSObject, ObservableObject {
         self.register = register
         whose = settings.pairing?.key
         super.init()
-        inbox.came = { [weak self] in self?.look() }
+        inbox.came.append { [weak self] in self?.look() }
     }
 
     /// The app is on the screen and the Mac has answered.
@@ -142,6 +143,9 @@ final class PushManager: NSObject, ObservableObject {
         return await notices.put(.answer(id), settings.assistant, words)
     }
 
+    /// Whether what's new is still being put up.
+    var isShowing: Bool { showing != nil }
+
     func canTell() async -> Bool { await notices.allowed() }
 
     // MARK: pushes, with a paid Apple account
@@ -157,13 +161,11 @@ final class PushManager: NSObject, ObservableObject {
               gave?.address != address || gave?.to != whose else { return }
         gave = (address, whose)
         Task {
-            do { try await client.pushesTo(address, test: PushManager.isTest(PushManager.profile)) } catch {
+            do { try await client.pushesTo(address, test: PushManager.isTest(AppPapers.data)) } catch {
                 if gave?.address == address { gave = nil }            // given again the next time the app is opened
             }
         }
     }
-
-    private static var profile: Data? { Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) } }
 
     /// Whether Apple's test server is the one that reaches this copy. One put on
     /// from Xcode says so in its papers, and one from Apple's store has none.
@@ -198,6 +200,7 @@ extension PushManager: UNUserNotificationCenterDelegate {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = Parts.shared.push       // before launching ends, or a tap that opened the app is lost
+        Parts.shared.free.register()
         return true
     }
 

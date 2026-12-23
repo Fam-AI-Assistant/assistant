@@ -46,6 +46,7 @@ struct SettingsView: View {
                 } else {
                     Section { Button("Add this phone") { scanning = true } }
                 }
+                if let end = AppPapers.end { runsOut(end) }
                 about
             }
             .navigationTitle("Settings")
@@ -91,7 +92,7 @@ struct SettingsView: View {
         } header: {
             Text("Notifications are off")
         } footer: {
-            Text("What's new still shows on the first screen and in Messages.")
+            Text("Reminders don't ring on this phone. What's new still shows on the first screen and in Messages.")
         }
     }
 
@@ -114,6 +115,17 @@ struct SettingsView: View {
                 }
         } footer: {
             Text("If the phone is going to somebody else, also remove it on Tailscale's admin page, under Machines.")
+        }
+    }
+
+    private func runsOut(_ end: AppPapers.End) -> some View {
+        Section {
+            LabeledContent("This app runs until") { Text(end.at, format: .dateTime.weekday().month().day().hour().minute()) }
+        } footer: {
+            Text((end.week ? "It was made with a free Apple account, so it lasts a week. While it's closed, reminders ring here, and anything "
+                  + "else the Mac wants to tell you comes by email. " : "")
+                 + "Before then, put it on again: at the Mac, right-click the orb, choose \u{201C}Change how it's set up\u{201D}, then "
+                 + "\u{201C}Put the app on a phone\u{201D}. Nothing here is lost.")
         }
     }
 

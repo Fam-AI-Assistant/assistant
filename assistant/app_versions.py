@@ -13,13 +13,15 @@ is taken off.
 """
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 
-from assistant import browse_gate, canvas, devices, phone_turns
+from assistant import browse_gate, canvas, config, devices, phone_turns
 
 CAN = {"documents": "show documents", "pictures": "show pictures", "panels": "show the scores, news, markets and weather",
        "browser": "open web pages"}
+OURS = re.compile(r'^version = "([^"]+)"', re.M)
 _VERSION = re.compile(r"\d{1,4}(?:\.\d{1,4}){0,3}")
 BUILD_MOST = 10 ** 9
 SAID_MOST = 50
@@ -58,3 +60,11 @@ def words(device: str) -> str:
     """"app 1.2 (7)", or nothing if it has never said."""
     got = of(device)
     return f"app {got['version']} ({got['build']})" if got.get("version") and got.get("build") else ""
+
+
+def behind(version: str) -> bool:
+    """Whether an app of this version is another one than this folder makes."""
+    with contextlib.suppress(OSError):
+        ours = OURS.search((config.REPO / "pyproject.toml").read_text())
+        return bool(ours and version and version != ours[1])
+    return False

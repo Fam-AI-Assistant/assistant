@@ -384,11 +384,11 @@ final class Surface: ObservableObject {
         }
     }
 
-    /// Everything that has come, at one of them if they came for that.
-    func openMessages(at id: String? = nil) {
+    /// Everything that has come, at one of them if they came for that. One this phone rang has no message until the Mac's list is here.
+    func openMessages(at id: String? = nil, reminder key: String? = nil) {
         open("messages") { [inbox] client in
             do { try await inbox.refresh(client) } catch { if !inbox.loaded { throw error } }     // what's here already is better than nothing
-            inbox.at = id                     // not before: a list without it would say it isn't kept any more
+            inbox.at = id ?? key.flatMap { inbox.message(about: $0) }      // not before: a list without it would say it isn't kept any more
             return .messages
         }
     }

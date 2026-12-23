@@ -52,6 +52,14 @@ Electron has Chromium, Node.js, FFmpeg and more inside it, each under its own
 license. Electron's license and all of theirs are kept in the built orb, in
 `Contents/Resources`, as `Electron LICENSE` and `Electron LICENSES.chromium.html`.
 
+## What makes the iPhone app
+
+Only for an owner who puts the app on a phone (`tools/build_app.py`), and none
+of it is in the app: XcodeGen by Yonas Kolb (github.com/yonaskolb/XcodeGen),
+under the MIT license, which comes with it. It's brought from its own releases
+at the version and checksum in `tools/build_app.py`. Xcode is Apple's, under
+Apple's own terms, and the owner gets it from Apple.
+
 ## An app setup can bring
 
 Obsidian isn't part of this project or packed with it. When the owner says yes,

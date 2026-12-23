@@ -286,11 +286,11 @@ class Clicked(InIt):
         program.install_agents.assert_called_once()
         card = install_steps.record()
         self.assertEqual((card["what"], card["state"], card["title"], card["next"]), ("setup", "done", "Juniper is set up", "check"))
-        self.assertIn("One thing is left", card["words"])
+        self.assertIn("Two things are left: your phone, and a last check", card["words"])
         install_steps.open_orb.assert_called_once_with()
         self.shown.clear()                    # its button opens setup at what's left, and the card is done with
-        self.run_it(lambda now: {"do": "answer", "words": "restart"} if now["view"] == "asking" else "")
-        self.assertEqual({s["step"] for s in self.shown if s["view"] == "asking"}, {"last check"})
+        self.run_it(lambda now: {"do": "answer", "words": {"phone": "no"}.get(now["step"], "restart")} if now["view"] == "asking" else "")
+        self.assertEqual({s["step"] for s in self.shown if s["view"] == "asking"}, {"phone", "last check"})
         self.assertEqual((setup.progress()["done"][-1], install_steps.record()), ("last check", {}))
 
     def test_the_card_never_says_its_running_when_it_isnt(self):

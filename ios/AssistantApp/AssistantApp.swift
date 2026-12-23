@@ -14,29 +14,43 @@ final class Parts {
     let inbox: Inbox
     let surface: Surface
     let push: PushManager
+    let free: FreeAlerts
     let jobs: JobCards
     var siri: SiriAsk { SiriAsk(settings: settings, talk: conversation, push: push) }
 
     private init() {
         FreshInstall.runOnce()                // before anything can read the key
+        #if DEBUG && targetEnvironment(simulator)
+        let madeUp = MadeUpMac.asked          // the screen tests
+        settings = madeUp ?? SettingsStore()
+        let (notices, ringer) = madeUp == nil ? (Notices.live, Ringer.live) : (MadeUpMac.notices, MadeUpMac.ringer)
+        let store = madeUp == nil ? nil : PendingStore(file: nil)
+        #else
         settings = SettingsStore()
-        conversation = Conversation(settings: settings, microphone: recorder, ears: EarSpeaker())
+        let notices = Notices.live, ringer = Ringer.live, store: PendingStore? = nil
+        #endif
+        conversation = Conversation(settings: settings, microphone: recorder, ears: EarSpeaker(), store: store)
         inbox = Inbox(settings: settings)
         surface = Surface(settings: settings, inbox: inbox)
-        push = PushManager(settings: settings, inbox: inbox)
+        push = PushManager(settings: settings, inbox: inbox, notices: notices)
+        free = FreeAlerts(settings: settings, inbox: inbox, ringer: ringer)
         jobs = JobCards(settings: settings)
         conversation.news = { [inbox, jobs] feed in
             inbox.took(feed)
             Task { await jobs.took(feed.working) }
         }
+        free.isShowing = { [push] in push.isShowing }
         push.isUp = { [surface] in surface.top?.what == "messages" && surface.cover == nil }
         push.hush = { [conversation] in conversation.mic != .shut }
-        push.open = { [surface] about in
+        push.open = { [surface, inbox] about in
             surface.bringForward()
             switch about {
             case .message(let id): surface.openMessages(at: id)
             case .answer: surface.go(home: false)
             case .job: surface.open(.jobs)
+            case .reminder(let key):
+                inbox.openedReminder(key)
+                surface.openMessages(reminder: key)
             }
         }
     }
@@ -49,7 +63,7 @@ struct AssistantApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(settings: parts.settings, conversation: parts.conversation, surface: parts.surface, recorder: parts.recorder, push: parts.push)
+            ContentView(settings: parts.settings, conversation: parts.conversation, surface: parts.surface, recorder: parts.recorder, push: parts.push, free: parts.free)
         }
     }
 }

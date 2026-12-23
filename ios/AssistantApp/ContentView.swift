@@ -10,6 +10,7 @@ struct ContentView: View {
     let surface: Surface
     let recorder: AudioRecorder
     let push: PushManager
+    let free: FreeAlerts
     @State private var scanning = false
     @State private var showSettings = false
 
@@ -51,7 +52,10 @@ struct ContentView: View {
         .onChangeValue(of: settings.asking) { asking in
             guard !asking, conversation.onScreen else { return }
             surface.cameBack()
-            Task { await push.cameBack() }
+            Task {
+                await push.cameBack()
+                free.woke()                   // after they've been asked whether anything may ring
+            }
         }
         .onChangeValue(of: surface.cameFor) { _ in (scanning, showSettings) = (false, false) }
         .onOpenURL { url in

@@ -36,10 +36,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<!-- The card while the Action Button listens, and for a background job. -->
 	<key>NSSupportsLiveActivities</key>
 	<true/>
-	<!-- So an answer that has begun, or is coming into headphones, goes on with the phone locked. -->
+	<!-- iOS lets the closed app look for what's new now and then, under this name (FreeAlerts.swift). -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).check</string>
+	</array>
+	<!-- "audio": so an answer that has begun, or is coming into headphones, goes on with the phone locked. "fetch": that look. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>fetch</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

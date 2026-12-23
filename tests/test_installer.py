@@ -87,6 +87,8 @@ class Download(unittest.TestCase):
         self.assertEqual((self.to.read_bytes(), self.asked), (b"the whole thing", ["bytes=6-"]))
 
     def test_two_at_once_bring_it_once(self):
+        # The two stand-ins overlap, so the second would put the first back as if it were the real one.
+        self.addCleanup(setattr, downloads.urllib.request, "urlopen", downloads.urllib.request.urlopen)
         started, go_on = threading.Event(), threading.Event()
 
         class Slow(Sends):

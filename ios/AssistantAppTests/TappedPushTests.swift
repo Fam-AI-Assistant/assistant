@@ -170,6 +170,18 @@ final class TappedPushTests: SurfaceCase {
         await until("and the Mac knows") { showing.last == "messages" }
     }
 
+    func testOneThisPhoneRangOpensAtItsMessageOnceTheListIsHere() async throws {
+        var about = note(1)
+        about["reminder"] = "0000000a-1800000000"
+        TalkingMac.does["GET /feed"] = { [about] asked in
+            asked.query["wait"] == "0" ? SurfaceCase.gives(["mark": "m", "messages": [about], "reminders": []]) : .begins([])
+        }
+        XCTAssertTrue(inbox.messages.isEmpty)                                               // the app was closed when it rang
+        surface.openMessages(reminder: "0000000a-1800000000")
+        await until("it's up") { surface.top?.what == "messages" }
+        XCTAssertEqual(inbox.at, "000000000001")
+    }
+
     func testItAsksOnceAndOnlyAMacThatCanPushGetsAnAddress() async throws {
         phone.undecided = true
         await push.cameBack()

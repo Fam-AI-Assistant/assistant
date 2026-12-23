@@ -5,6 +5,7 @@ once everything else is ready and a phone is in, that nothing private on the
 screen reaches the assistant, and the two dates that would shut a phone out.
 The door is real; the phone, Tailscale and macOS's drawing are stand-ins."""
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -64,8 +65,8 @@ class PhoneCase(PairCase):
 
     # What's answered at each question unless a test says otherwise. A list: one each time it's asked.
     USUAL = {"phone": "yes", "phone.always on": "yes", "phone.apple": "free", "phone.tailscale": "yes",
-             "phone.name": "it's all right", "phone.menu": "leave it like this", "phone.door": setup_engine.DONE,
-             "phone.same": "yes", "phone.another": "no", "phone.new code": "no"}
+             "phone.name": "it's all right", "phone.menu": "leave it like this", "phone.app": "it's on there already",
+             "phone.door": setup_engine.DONE, "phone.same": "yes", "phone.another": "no", "phone.new code": "no"}
 
     def go(self, part="", **answers):
         """The step, asked by itself. Whether it was finished."""
@@ -125,7 +126,7 @@ class TheStep(PhoneCase):
             return setup_engine.DONE
         self.assertTrue(self.go(phone__menu=lambda q: self.assertFalse(self.on()) or "no", phone__door=opening))
         self.assertEqual(self.keys(), ["phone", "phone.always on", "phone.apple", "phone.tailscale", "phone.name", "phone.menu",
-                                       "phone.door", "phone.scan", "phone.same"])
+                                       "phone.app", "phone.door", "phone.scan", "phone.same"])
         self.assertEqual(seen, [True])
         self.assertTrue(self.on())
         self.assertEqual(self.ask()[0], 200)
@@ -338,7 +339,7 @@ class TheParts(PhoneCase):
         self.asked.clear()
         self.phone = APhone("Another")
         self.assertTrue(self.go("add"))
-        self.assertEqual(self.keys(), ["phone.door", "phone.scan", "phone.same"])
+        self.assertEqual(self.keys(), ["phone.app", "phone.door", "phone.scan", "phone.same"])
         self.assertEqual(len(devices.every()), 2)
         self.phone = APhone("A third")
         self.assertFalse(self.go("add", phone__scan="not now"))
@@ -378,6 +379,127 @@ class TheParts(PhoneCase):
             return "check again"
         self.phone = APhone("Another")
         self.assertTrue(self.go("add", **{"phone.running": started}))
+
+
+class TheApp(PhoneCase):
+    """The step that makes the app, with a stand-in for tools/build_app.py. What that does is in test_app_build.py."""
+
+    def setUp(self):
+        super().setUp()
+        tools = private_logs.HOME / "tools"
+        tools.mkdir()
+        self.tool = tools / "build_app.py"
+        self.patch(config, "REPO", private_logs.HOME)
+        self.made = {"made": time.time(), "ends": time.time() + 7 * 86400, "free": True, "version": "9.9"}
+
+    def stand_in(self, says, code=0, waits=False):
+        """What it says and how it ends. Its own children are in its group, as Xcode's are."""
+        self.tool.write_text(f"""import json, pathlib, subprocess, sys, time
+print("Starting on it", *sys.argv[1:], flush=True)
+if {waits}:
+    subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX); "
+                      "f.write('here'); f.flush(); time.sleep(60)", {str(private_logs.HOME / 'child')!r}])
+    time.sleep(60)
+if not {code}:
+    pathlib.Path({str(private_logs.HOME / 'app.json')!r}).write_text({json.dumps(self.made)!r})
+print({says!r}, flush=True)
+sys.exit({code})
+""")
+
+    def ended(self, q):
+        end = time.monotonic() + 20
+        while not q.look()[1] and time.monotonic() < end:
+            time.sleep(0.02)
+        return setup_engine.DONE
+
+    def child(self):
+        """Whether the tool's own child has begun, and whether it's still there: it holds this file as long as it is."""
+        path = private_logs.HOME / "child"
+        if not path.exists() or path.read_text() != "here":
+            return False, False
+        with open(path) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True, True
+        return True, False
+
+    def test_its_put_on_and_then_the_phone_is_added(self):
+        self.stand_in("It's on Sam's odd phone, and open there.")
+        self.assertEqual(setup_phone._app_now(), "not yet")
+        self.assertTrue(self.go(phone__app="put it on", phone__making=self.ended))
+        keys = self.keys()
+        self.assertEqual(keys[keys.index("phone.app"):], ["phone.app", "phone.making", "phone.door", "phone.scan", "phone.same"])
+        self.assertIn("reminded the day before", " ".join(self.said))
+        self.assertNotIn("Sam's odd phone", " ".join(self.said))
+        self.assertIn("Starting on it --account free", (private_logs.HOME / "app/making.log").read_text())
+        self.assertEqual((private_logs.HOME / "app/making.log").stat().st_mode & 0o777, 0o600)
+        self.assertTrue(setup_phone._app_now().startswith("until "))
+        self.asked.clear()
+        self.phone = APhone("Another")
+        self.assertTrue(self.go("add", phone__app=""))                                 # it's made: Return goes on from there
+        self.assertNotIn("phone.making", self.keys())
+
+    def test_return_makes_nothing(self):
+        self.patch(setup_phone, "Making", mock.Mock(side_effect=AssertionError))
+        self.assertFalse(self.go(phone__app=""))
+        self.assertEqual((self.keys()[-1], self.on()), ("phone.app", False))
+
+    def test_what_went_wrong_is_told_and_asked_again(self):
+        self.stand_in("No iPhone is connected. Plug it in to Sam's Mac.", code=1)
+        self.assertFalse(self.go(**{"phone.app": ["put it on", "not now"], "phone.making": self.ended}))
+        again = self.asked[-1]
+        self.assertEqual((again.key, again.about), ("phone.app", ("No iPhone is connected. Plug it in to Sam's Mac.",)))
+        self.assertIsInstance(again.about[0], setup_engine.Now)                        # a phone's name can be in it
+        self.assertEqual((self.on(), devices.every(), setup_phone._app_now()), (False, [], "not yet"))
+
+    def test_stop_and_closing_the_window_end_all_of_it(self):
+        def running(q):
+            end = time.monotonic() + 20
+            while not self.child()[1] and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertEqual(self.child(), (True, True))
+            self.assertFalse(q.look()[1])
+            self.assertIsInstance(q.look()[0][0], setup_engine.Now)
+
+        def stops(q):
+            running(q)
+            return "stop"
+
+        def closes(q):
+            running(q)
+            raise EOFError
+        for how in (stops, closes):
+            with self.subTest(how.__name__):
+                self.stand_in("never said", waits=True)
+                (private_logs.HOME / "child").unlink(missing_ok=True)
+                answers = {"phone.app": ["put it on", "not now"], "phone.making": how}
+                if how is closes:
+                    with self.assertRaises(EOFError):
+                        self.go("app", **answers)
+                else:
+                    self.assertTrue(self.go("app", **answers))
+                    self.assertIn("It was stopped", self.asked[-1].about[0])
+                end = time.monotonic() + 10
+                while self.child()[1] and time.monotonic() < end:
+                    time.sleep(0.02)
+                self.assertEqual(self.child(), (True, False))
+
+    def test_opened_alone_it_only_puts_the_app_on(self):
+        json_state.write(private_logs.HOME / "app.json", self.made)
+        self.stand_in("It's on there.")
+        self.assertTrue(self.go("app", phone__app="put it on", phone__making=self.ended))
+        self.assertEqual(self.keys(), ["phone.app", "phone.making"])
+        self.assertNotIn("it's on there already", [p.word for p in self.asked[0].picks])
+        self.assertFalse(self.on())
+        self.assertIn("put the app on a phone", [i.name for i in setup_steps.items()])
+
+    def test_the_list_says_how_it_stands(self):
+        (private_logs.HOME / "pyproject.toml").write_text('[project]\nversion = "9.9"\n')
+        for change, says in (({}, "until "), ({"version": "9.8"}, "from an older version"), ({"ends": time.time() - 60}, "ran out on "),
+                             ({"ends": 0}, "it's on there"), ({"made": 0}, "not yet")):
+            json_state.write(private_logs.HOME / "app.json", {**self.made, **change})
+            self.assertTrue(setup_phone._app_now().startswith(says), (change, setup_phone._app_now()))
 
 
 class WhatTheAssistantSees(PhoneCase):

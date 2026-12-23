@@ -29,19 +29,23 @@ def inside(x: float, y: float) -> bool:
     return math.sqrt(abs(x)) + math.sqrt(abs(y)) <= math.sqrt(4.6)       # the star
 
 
+def packed(size: int, kind: int, rows: bytes, squeeze: int = 0) -> bytes:
+    """A square picture file from its dots: `kind` is PNG's own number for what a dot is made of."""
+    def chunk(name: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, kind, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, squeeze)) + chunk(b"IEND", b""))
+
+
 def png(size: int) -> bytes:
     def solid(col: int, row: int) -> int:
         spots = [((n + 0.5) / FINE) for n in range(FINE)]
         hit = sum(inside((col + a) * 18 / size - 9, (row + b) * 18 / size - 9) for a in spots for b in spots)
         return round(255 * hit / FINE ** 2)
 
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-
-    rows = b"".join(b"\0" + b"".join(bytes((0, solid(col, row))) for col in range(size)) for row in range(size))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 4, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(rows, 0)) + chunk(b"IEND", b""))      # not squeezed, so it's the same on any Mac
-
+    # Not squeezed, so it's the same on any Mac.
+    return packed(size, 4, b"".join(b"\0" + b"".join(bytes((0, solid(col, row))) for col in range(size)) for row in range(size)))
 
 
 def drawn() -> dict[str, bytes]:

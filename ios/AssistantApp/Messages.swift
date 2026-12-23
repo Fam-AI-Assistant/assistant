@@ -15,6 +15,8 @@ struct Message: Decodable, Equatable, Identifiable {
     var only_at_the_mac: Bool?
     /// This phone hasn't said that it showed it.
     var new: Bool?
+    /// The key of the reminder it's about.
+    var reminder: String?
 }
 
 /// A reminder that's still to come.
@@ -37,8 +39,12 @@ final class Inbox: ObservableObject {
     /// The one they came for.
     @Published var at: String?
 
-    /// Told when a list has come.
-    var came: (() -> Void)?
+    /// Told when a list has come, or something in it was opened.
+    var came: [() -> Void] = []
+    /// Whether this phone rang that reminder by itself, so that its message isn't news.
+    var rang: (String) -> Bool = { _ in false }
+    /// The Mac has said what's coming, since the app started.
+    private(set) var knowsComing = false
 
     private let settings: SettingsStore
     private let sleep: (Double) async -> Void
@@ -46,6 +52,8 @@ final class Inbox: ObservableObject {
     private var lists = 0
     /// What the Mac hasn't heard yet.
     private var toldShown: Set<String> = [], owesShown: Set<String> = [], owesSeen: Set<String> = []
+    /// Reminders they opened, which may have no message yet.
+    private var owesRung: Set<String> = []
     private var telling = false
     private(set) var whose: Data?
     private var watch: AnyCancellable?
@@ -61,15 +69,24 @@ final class Inbox: ObservableObject {
     private func pairedAs(_ key: Data?) {
         guard key != whose else { return }
         whose = key
-        (messages, coming, loaded, at) = ([], [], false, nil)
-        (toldShown, owesShown, owesSeen) = ([], [], [])
-        came?()
+        (messages, coming, loaded, at, knowsComing) = ([], [], false, nil, false)
+        (toldShown, owesShown, owesSeen, owesRung) = ([], [], [], [])
+        came.forEach { $0() }
     }
 
     var unread: [Message] { messages.filter { !$0.read } }
     var needsThem: Bool { unread.contains { $0.alert == true } }
     /// Those nobody has shown them yet.
-    var news: [Message] { unread.filter { $0.new == true && !toldShown.contains($0.id) } }
+    var news: [Message] { unread.filter { $0.new == true && !toldShown.contains($0.id) && !rangHere($0) } }
+    var isTelling: Bool { telling }
+
+    private func rangHere(_ m: Message) -> Bool { m.reminder.map(rang) ?? false }
+
+    /// What this phone rang by itself has been shown, so the Mac needn't count it as new.
+    func rangHere() {
+        let ids = unread.filter { $0.new == true && !toldShown.contains($0.id) && rangHere($0) }.map(\.id)
+        if !ids.isEmpty { shown(ids) }
+    }
 
     func took(_ feed: BridgeClient.Feed) {
         lists += 1
@@ -82,8 +99,11 @@ final class Inbox: ObservableObject {
             if now != messages { messages = now }
             loaded = true
         }
-        if let got = feed.reminders, got != coming { coming = got }     // not there: the Mac couldn't read them
-        came?()
+        if let got = feed.reminders {         // not there: the Mac couldn't read them
+            if got != coming { coming = got }
+            knowsComing = true
+        }
+        came.forEach { $0() }
         tell()
     }
 
@@ -100,9 +120,18 @@ final class Inbox: ObservableObject {
         guard !new.isEmpty else { return }
         owesSeen.formUnion(new)
         for i in messages.indices where new.contains(messages[i].id) { messages[i].read = true }
-        came?()
+        came.forEach { $0() }
         tell()
     }
+
+    /// They opened one this phone rang.
+    func openedReminder(_ key: String) {
+        owesRung.insert(key)
+        tell()
+    }
+
+    /// The message about a reminder, if it has come.
+    func message(about key: String) -> String? { messages.first { $0.reminder == key }?.id }
 
     /// These came up on the screen.
     func shown(_ ids: [String]) {
@@ -111,18 +140,20 @@ final class Inbox: ObservableObject {
         tell()
     }
 
+    private var owesAny: Bool { !(owesSeen.isEmpty && owesShown.isEmpty && owesRung.isEmpty) }
+
     /// Says what it owes the Mac, again and again until it gets there.
     private func tell() {
-        guard !telling, !(owesSeen.isEmpty && owesShown.isEmpty), settings.mayAsk, let client = settings.makeClient() else { return }
+        guard !telling, owesAny, settings.mayAsk, let client = settings.makeClient() else { return }
         telling = true
         let mine = whose
         Task {
             defer { telling = false }
             var failures = 0
-            while mine == whose, settings.mayAsk, !(owesSeen.isEmpty && owesShown.isEmpty) {
-                let seen = !owesSeen.isEmpty, ids = seen ? owesSeen : owesShown
+            while mine == whose, settings.mayAsk, owesAny {
+                let rung = owesRung, seen = !owesSeen.isEmpty || !rung.isEmpty, ids = seen ? owesSeen : owesShown
                 do {
-                    if seen { try await client.seen(ids.sorted()) } else { try await client.shown(ids.sorted()) }
+                    if seen { try await client.seen(ids.sorted(), rung.sorted()) } else { try await client.shown(ids.sorted()) }
                 } catch {
                     guard mine == whose else { return }
                     if error as? DoorError == .notPaired { return settings.saw(.notPaired) }
@@ -134,16 +165,16 @@ final class Inbox: ObservableObject {
                 }
                 failures = 0
                 guard mine == whose else { return }
-                if seen { owesSeen.subtract(ids) } else { owesShown.subtract(ids) }
+                if seen { (owesSeen, owesRung) = (owesSeen.subtracting(ids), owesRung.subtracting(rung)) } else { owesShown.subtract(ids) }
             }
         }
     }
 }
 
 extension BridgeClient {
-    /// POST /seen: the owner opened these.
-    func seen(_ ids: [String]) async throws {
-        _ = try await ask("POST", "/seen", body: try JSONEncoder().encode(["messages": ids]))
+    /// POST /seen: the owner opened these messages, and these reminders the phone rang by itself.
+    func seen(_ ids: [String], _ reminders: [String]) async throws {
+        _ = try await ask("POST", "/seen", body: try JSONEncoder().encode(["messages": ids, "reminders": reminders]))
     }
 
     /// POST /shown: they came up here.
