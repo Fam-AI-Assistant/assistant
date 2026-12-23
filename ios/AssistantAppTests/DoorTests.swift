@@ -203,9 +203,11 @@ final class DoorTests: XCTestCase {
         talk.wentAway()
     }
 
-    /// A photo they show it, a document the assistant puts up, and the app's own screens.
+    /// A photo they show it, a document the assistant puts up, the app's own
+    /// screens, pictures, and the browser with the assistant's hand on it.
     private func screens(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
-        let surface = Surface(settings: settings)
+        let surface = Surface(settings: settings, load: { MadeUpSite.load($0, $1) })
+        (MadeUpSite.pages, MadeUpSite.loaded) = (["https://example.com/": MadeUpSite.shop], [])
         let watch = surface.$layers.receive(on: DispatchQueue.main).sink { layers in       // no view here: it's there once it's up
             MainActor.assumeIsolated { if let mark = layers.last?.mark { surface.drew(mark) } }
         }
@@ -247,6 +249,46 @@ final class DoorTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         guard case .nothing = try await there.document() else { return XCTFail("the Mac thinks it's still up") }
+
+        func say(_ words: String, line: UInt = #line) async -> String {
+            talk.draft = words
+            talk.send()
+            await until("it's answered: \(words)", { talk.turns.isEmpty }, line)
+            return talk.rows.last?.entry.text ?? ""
+        }
+        let kettles = await say("some kettles, please")
+        XCTAssertEqual(kettles, "They're up on their phone.")
+        guard case .pictures(let set)? = surface.top else { return XCTFail("no pictures") }
+        XCTAssertEqual(set.shown.map(\.title), ["A red kettle", "Another"])
+        let sharp = await surface.sharp(set.shown[0].id)
+        XCTAssertNotNil(sharp)
+        surface.putAway()
+        for _ in 0..<200 {
+            if try await there.pictures() == nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let left = try await there.pictures()
+        XCTAssertNil(left)
+
+        try await Task.sleep(nanoseconds: 500_000_000)
+        let same = try await there.home(have: surface.glance?.mark)
+        XCTAssertNil(same, "the first screen isn't what the Mac has now")
+
+        let opened = await say("open example.com")
+        XCTAssertEqual(opened, "It's open on their phone.")
+        guard case .browser(let page)? = surface.top else { return XCTFail("no browser") }
+        XCTAssertEqual(page.site, "example.com")
+        let pointed = await say("where do I add one")
+        XCTAssertTrue(pointed.hasPrefix("It's glowing on their screen."), pointed)
+        let pressed = await say("yes")
+        XCTAssertEqual(pressed, "Pressed, once.")
+        XCTAssertEqual(page.web.title, "Pressed 1")
+        await page.go("https://other.example.com/", by: .person)
+        XCTAssertEqual(page.note, "That stays closed: it isn't the made-up page.")
+        XCTAssertEqual(MadeUpSite.loaded, ["https://example.com/"])
+        let closed = await say("close it")
+        XCTAssertEqual(closed, "The browser is closed.")
+        XCTAssertNil(surface.top)
         XCTAssertNil(settings.trouble)
     }
 }

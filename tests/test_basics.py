@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, phone_door,
-                       phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, yes_words as yw)
+                       phone_home, phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -350,6 +350,9 @@ class TheRepo(unittest.TestCase):
         self.assertGreater(len(app), 10)
         for p in app:
             top = p.read_text()[:600]
+            if p.name == "OrbNoise.swift":    # the same noise (TheApp)
+                self.assertIn("SPDX-License-Identifier: MIT\n", top)
+                continue
             self.assertIn("Copyright (C) 2026 Project Maintainers", top, p)
             self.assertIn("SPDX-License-Identifier: AGPL-3.0-or-later", top, p)
 
@@ -387,9 +390,21 @@ class TheApp(unittest.TestCase):
     def names(self, what, file):
         return set(re.findall(r"\w+", re.search(what, self.swift(f"AssistantApp/{file}"), re.M)[1]))
 
+    def test_its_orb_is_the_macs(self):
+        """The same noise, letter for letter, and the same looks."""
+        ours, theirs = (REPO / "orb" / "noise.js").read_text(), self.swift("AssistantApp/OrbNoise.swift")
+        self.assertEqual(re.search(r'"""\n(.+)\n"""', theirs, re.S)[1].strip(), re.search(r"`\n?(.+)`", ours, re.S)[1].strip())
+        self.assertEqual(theirs[theirs.index("// Copyright"):theirs.index("\n\n")], ours[ours.index("// Copyright"):ours.index("\n\"use strict\"")])
+        looks = {name: [float(n) for n in re.findall(r"\d+\.\d+", rest)] for name, rest in re.findall(
+            r"^  (\w+): \{ color: (.+) \},$", (REPO / "orb" / "face.js").read_text(), re.M)}
+        self.assertEqual({name: [float(n) for n in re.findall(r"\d+\.\d+", rest)] for name, rest in re.findall(
+            r"^        \.(\w+): OrbLook\((.+)\),$", self.swift("AssistantApp/OrbView.swift"), re.M)}, looks)
+        self.assertEqual({len(n) for n in looks.values()}, {8})
+
     def test_its_screens_are_the_macs(self):
         self.assertEqual(self.names(r"static let kinds = \[(.+)\]", "Canvas.swift"), {*canvas.BLOCK_TYPES, canvas.SECTION})
         self.assertEqual(self.names(r"^    case (weather, .+)$", "Surface.swift"),
                          {p for p, (_, _, can) in ui_control.PLACES.items() if can == "panels"})
         self.assertLessEqual(self.names(r"static let can = \[(.+)\]", "Surface.swift"), set(app_versions.CAN))
+        self.assertEqual(self.names(r"static let going: .+ = \[(.+)\]", "JobDetailView.swift"), set(phone_home.OPEN_JOBS))
         self.assertIn(f"static let most = {phone_turns.PHOTO_MOST:_}", self.swift("AssistantApp/ShowMe.swift"))

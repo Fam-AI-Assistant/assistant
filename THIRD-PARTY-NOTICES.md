@@ -5,8 +5,8 @@ version 3 or later (`LICENSE`); whose it is, file by file, is in `AUTHORS` and
 at the top of each file. Its voice at the Mac is built on backtalk by Jared
 Rhodenizer, under the same license.
 
-Only the orb's noise, below, is kept in this repository (`orb/noise.js`). For
-the rest, `install.sh` downloads uv, at the version and checksum named there,
+Only the orb's noise, below, is kept in this repository (`orb/noise.js`, and
+again for the iPhone app in `ios/AssistantApp/OrbNoise.swift`). For the rest, `install.sh` downloads uv, at the version and checksum named there,
 which brings Python; each package, at the exact version and checksum in
 `requirements.txt`; the speech models, at the versions and checksums in
 `assistant/models.py`; and Electron, at the ones in `assistant/orb_build.py`.
@@ -36,7 +36,7 @@ each package says about itself, read from the versions that were tested.
 | What | Version | License |
 |---|---|---|
 | Electron, the app the orb is made from | 45.8.2 | MIT, with the notice below |
-| webgl-noise, the noise its face is drawn with (github.com/stegu/webgl-noise) | `src/noise3D.glsl` at commit 22434e04d775 | MIT, kept at the top of `orb/noise.js` |
+| webgl-noise, the noise its face is drawn with (github.com/stegu/webgl-noise) | `src/noise3D.glsl` at commit 22434e04d775 | MIT, kept at the top of `orb/noise.js` and `OrbNoise.swift` |
 
 ```
 Copyright (c) Electron contributors
@@ -45,7 +45,8 @@ Copyright (c) 2013-2020 GitHub Inc.
 
 The noise is by Ashima Arts and Stefan Gustavson, used exactly as they publish
 it. Their notices and their whole license are in `orb/noise.js`, which goes into
-the built orb too. The rest of the orb's face is this project's own.
+the built orb too, and in `ios/AssistantApp/OrbNoise.swift`, which is the same
+noise for the iPhone app. The rest of the orb's face is this project's own.
 
 Electron has Chromium, Node.js, FFmpeg and more inside it, each under its own
 license. Electron's license and all of theirs are kept in the built orb, in

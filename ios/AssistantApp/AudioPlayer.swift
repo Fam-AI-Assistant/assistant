@@ -51,6 +51,9 @@ final class AudioPlayer: ObservableObject {
     /// Whether any of it is.
     func knows(_ id: String) -> Bool { clips.contains { $0.id == id } }
 
+    /// What's being heard at this moment.
+    var wave: [Float]? { state == .playing ? stream?.wave : nil }
+
     func forget(_ id: String) { clips.removeAll { $0.id == id && id != message } }
 
     /// From its start, in place of whatever was on. Whether the phone let it.

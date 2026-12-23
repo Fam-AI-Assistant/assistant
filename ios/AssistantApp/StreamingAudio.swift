@@ -163,7 +163,11 @@ protocol Sounding: AnyObject {
     func resume()
     func restart()
     func stop()
+    /// What's being heard at this moment, as the orb draws it.
+    var wave: [Float]? { get }
 }
+
+extension Sounding { var wave: [Float]? { nil } }
 
 /// Plays a clip from its first bit on, while the rest is still arriving.
 ///
@@ -311,6 +315,21 @@ final class SoundStream: Sounding {
     func resume() {
         paused = false
         pump()
+    }
+
+    /// The last fifteenth of a second heard, in as many points as the orb has.
+    var wave: [Float]? {
+        guard !over, !paused, engine != nil else { return nil }
+        let at = heard + min(given - heard, max(0, bytes(Date().timeIntervalSince(progress))))
+        return SoundStream.wave(clip.pcm, at: at, long: bytes(1 / 15.0))
+    }
+
+    nonisolated static func wave(_ pcm: Data, at: Int, long: Int) -> [Float]? {
+        let n = OrbMotion.points, from = max(0, at - long) / 2, samples = min(at, pcm.count) / 2 - from
+        guard samples >= n else { return nil }
+        return pcm.withUnsafeBytes { raw in
+            (0..<n).map { Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: 2 * (from + $0 * samples / n), as: Int16.self))) / 32768 }
+        }
     }
 
     private func finish(_ whole: Bool) {

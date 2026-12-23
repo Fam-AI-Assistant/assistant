@@ -11,11 +11,14 @@ window, from the assistant's folder:
 
 It prints two settings. With those in front of xcodebuild's own words, the
 app's DoorTests do the whole thing for real: scan, wait, get in, talk, show it a
-photo, have a document put up, leave.
+photo, have a document and pictures put up, have the assistant open a page and
+press something on it, leave.
 Without them they're skipped. Each start is good for one run.
 
 Claude, the voice and the listening are stand-ins. The sound is all zeros, since
-the simulator plays through the Mac it runs on.
+the simulator plays through the Mac it runs on. The page is made up inside the
+app's test, and its address is the only one that's let through here: nothing
+looks at the real web.
 """
 import asyncio
 import base64
@@ -29,14 +32,17 @@ from tests.test_brain import Claude, done, words
 import numpy as np
 
 from assistant import (
-    brain, canvas, config, devices, main as program, phone_door, phone_feed, phone_screens, phone_turns, screen_tools, tailnet,
-    usage_meters)
+    brain, canvas, config, devices, main as program, phone_browser, phone_door, phone_feed, phone_screens, phone_turns, pictures,
+    safe_web, screen_tools, tailnet, usage_meters)
 
 HOST = "home-mac.made-up.ts.net"
 QUESTION = "Can I turn on the porch lamp?"
 A_LIST = {"title": "Camping", "source": "the list on the fridge", "blocks": [
     {"type": "heading", "text": "Bring"}, {"type": "checklist", "items": [{"text": "Tent", "done": True}, {"text": "Stove"}]},
     {"type": "table", "header": ["Who", "What"], "rows": [["Sam", "Water"], ["Alex", "Food"]]}]}
+IN_THE_BROWSER = {
+    "example.com": {"action": "open", "address": "example.com"}, "where do I add": {"action": "point", "item": "Add it"},
+    "yes": {"action": "press", "item": "Add it"}, "close it": {"action": "close"}}
 AN_ANSWER = 32000                             # a clip this long says yes, and any other asks about the weather
 
 
@@ -59,8 +65,15 @@ class Juniper(Claude):
             line = self.line()
             page = canvas.save(line.line, canvas.check(A_LIST))
             yield words((await asyncio.to_thread(screen_tools._send, line.line, page, line.desk.phone)) + " ")
+        elif "kettles" in text:
+            line = self.line()
+            them = [pictures._keep(line.line, Juniper.seen, 60, 40, title, "example.com") for title in ("A red kettle", "Another")]
+            yield words("They're " + await phone_screens.pictures_on(line.desk.phone)["show"](them, "red kettles") + ". ")
+        elif doing := next((given for said, given in IN_THE_BROWSER.items() if said in text), None):
+            self.browser = getattr(self, "browser", None) or phone_browser.Browser(self.line().desk.phone)
+            yield words((await self.browser.do(doing)).partition("\n")[0] + " ")
         elif not isinstance(content, str):
-            seen = base64.b64decode(content[0]["source"]["data"])
+            seen = Juniper.seen = base64.b64decode(content[0]["source"]["data"])      # and shown back to them as a kettle
             yield words(f"I see a {content[0]['source']['media_type']} of {len(seen)} bytes. ")
         else:
             yield words(f"You asked: {text}. ")
@@ -71,7 +84,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
     def open(self):
         screens = phone_screens.Screens()
         self.phones = phone_turns.Phones(program.conversation_tools, self.wake, screens)
-        self.routes = phone_door.ROUTES + self.phones.routes() + phone_feed.routes() + screens.routes()
+        self.routes = phone_door.ROUTES + self.phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes()
         door = phone_door.Server(0, tailnet.Me(HOST, test_phone_door.LOGIN), self.routes)
         self.addCleanup(door.close)
         return door
@@ -88,6 +101,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         self.patch(phone_turns, "_make_sound", lambda text, stopped: iter([(24000, np.zeros(12000, np.int16))]))
         self.patch(phone_turns, "_words_in", lambda clip: "yes" if len(clip) == AN_ANSWER else "what's the weather")
         self.patch(usage_meters, "read_now", lambda now=None: None)      # there's no Claude here to ask
+        self.patch(safe_web, "problem", lambda url, strict=True: "" if safe_web.site(url) == "example.com" else "it isn't the made-up page")
         stop = asyncio.Event()
         running = asyncio.ensure_future(self.phones.run(stop))
         try:

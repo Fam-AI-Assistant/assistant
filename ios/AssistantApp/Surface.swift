@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import Combine
 import SwiftUI
+import WebKit
 
 /// One of the app's own screens that the Mac lays out in rows.
 enum SurfacePanel: String, CaseIterable, Identifiable {
@@ -41,9 +42,10 @@ enum SurfacePanel: String, CaseIterable, Identifiable {
     }
 }
 
-/// What's up on the phone over the conversation: a document, the list of them,
+/// What's up on the phone: a document, the list of them, pictures, the browser,
 /// or one of the app's screens. They pile up, and putting one away shows what
-/// was there before. The person opens and closes them, and so does the Mac.
+/// was there before. Under them all is the first screen or the conversation.
+/// The person opens and closes them, and so does the Mac.
 ///
 /// The assistant says something is up only when this phone has said so, so
 /// nothing is said to be up until its view is really there to be seen.
@@ -53,6 +55,8 @@ final class Surface: ObservableObject {
         case document(CanvasPage)
         case documents([SavedDocument])
         case panel(PanelPage)
+        case pictures(PictureSet)
+        case browser(BrowserSession)
 
         /// Its name for the Mac (ui_control.SEEN).
         var what: String {
@@ -60,6 +64,8 @@ final class Surface: ObservableObject {
             case .document: return "document"
             case .documents: return "documents"
             case .panel(let p): return p.panel
+            case .pictures: return "pictures"
+            case .browser: return "browser"
             }
         }
 
@@ -68,24 +74,33 @@ final class Surface: ObservableObject {
             case .document(let d): return d.title
             case .documents: return "Documents"
             case .panel(let p): return p.title
+            case .pictures(let p): return p.words.isEmpty ? "Pictures" : p.words.prefix(1).uppercased() + p.words.dropFirst()
+            case .browser: return "Browser"
             }
         }
 
         /// What has been drawn once this has been. A document's changes with every figure in it.
         var mark: String {
-            if case .document(let d) = self { return d.go }
-            return what
+            switch self {
+            case .document(let d): return d.go
+            case .pictures(let p): return "pictures \(p.key)"
+            default: return what
+            }
         }
     }
 
     /// What this app can draw, as the Mac asks it to be said (assistant/app_versions.py).
-    static let can = ["documents", "panels"]
+    static let can = ["documents", "panels", "pictures", "browser"]
     /// How long what's up may go without being asked for again.
     static let fresh: Double = 60
     /// How long a command waits for its screen to be there. The Mac waits six seconds.
     static let drawIn: TimeInterval = 4
 
     @Published private(set) var layers: [Thing] = []
+    /// Whether the first screen is under it all, or the conversation.
+    @Published private(set) var atHome = true
+    /// What the first screen has on it, once the Mac has said.
+    @Published private(set) var glance: Glance?
     /// What they tapped, while it's fetched.
     @Published private(set) var opening: String?
     /// Why that didn't come.
@@ -107,6 +122,7 @@ final class Surface: ObservableObject {
 
     let settings: SettingsStore
     private let sleep: (Double) async -> Void
+    private let load: @MainActor (WKWebView, URLRequest) -> Void
     private var onScreen = false
     /// The mark of the view that's there.
     private var there: String?
@@ -118,20 +134,31 @@ final class Surface: ObservableObject {
     private var done = DoneCommands()
     /// Goes up with each thing that's to come up, so a slower one before it is dropped.
     private var turn = 0
-    /// Documents they put away that the Mac hasn't heard about.
-    private var toClose: [String] = []
+    /// Documents and pictures they put away that the Mac hasn't heard about.
+    private enum Closed: Equatable { case document(String), pictures(String) }
+    private var toClose: [Closed] = []
     private var closing = false
     private var looked = false
     private var lastShown: String?
     private var telling: Task<Void, Never>?
     private var following: Task<Void, Never>?
     private var refreshing: Task<Void, Never>?
+    private let rules = BrowserRules()
+    /// What the assistant wants done in the browser, one at a time and to its end.
+    private var driving: Task<Void, Never>?
+    /// Telling the Mac that no page is open any more.
+    private var leaving: Task<Void, Never>?
+    private var opensAgain = false
+    /// One was shut, and the Mac hasn't heard.
+    private var owesClosed = false
     private var whose: Data?
     private var watch: AnyCancellable?
 
     init(settings: SettingsStore,
-         sleep: @escaping (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) {
+         sleep: @escaping (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
+         load: @escaping @MainActor (WKWebView, URLRequest) -> Void = { $0.load($1) }) {
         self.settings = settings
+        self.load = load
         self.sleep = sleep
         whose = settings.pairing?.key
         watch = settings.$held.sink { [weak self] held in MainActor.assumeIsolated { self?.pairedAs(held.pairing?.key) } }
@@ -142,6 +169,10 @@ final class Surface: ObservableObject {
     /// What there is to open, by the phone's menu.
     var panels: [SurfacePanel] { SurfacePanel.allCases.filter { p in p.item.map { settings.me?.menu[$0] == true } ?? true } }
     var hasDocuments: Bool { settings.me?.menu["documents"] == true }
+    var hasPictures: Bool { settings.me?.menu["web_search"] == true }
+    var hasBrowser: Bool { settings.me?.menu["browser"] == true }
+
+    private var page: BrowserSession? { layers.compactMap { if case .browser(let b) = $0 { return b } else { return nil } }.first }
 
     // MARK: whose it is
 
@@ -150,7 +181,10 @@ final class Surface: ObservableObject {
         guard key != whose else { return }
         whose = key
         stopFollowing()
-        [telling, refreshing, told].forEach { $0?.cancel() }
+        [telling, refreshing, told, leaving].forEach { $0?.cancel() }
+        page?.end()
+        rules.forget()
+        (settings.hasPage, leaving, owesClosed, atHome, glance) = (false, nil, false, true, nil)
         (telling, refreshing, told, toldGo, lastShown, looked) = (nil, nil, nil, nil, nil, false)
         (layers, opening, note, folded, toClose, done, drawn) = ([], nil, nil, [], [], DoneCommands(), nil)
     }
@@ -214,7 +248,7 @@ final class Surface: ObservableObject {
         let mine = whose
         telling = Task {
             while !Task.isCancelled, mine == whose, onScreen, settings.mayAsk, let client = settings.makeClient() {
-                let what = cover ?? top?.what ?? "conversation"
+                let what = cover ?? top?.what ?? (atHome ? "home" : "conversation")
                 guard what != lastShown else { break }
                 lastShown = what
                 do { try await client.showing(what) } catch {
@@ -229,6 +263,7 @@ final class Surface: ObservableObject {
     // MARK: putting up and away
 
     private func put(_ thing: Thing) {
+        if case .browser = thing { (settings.hasPage, owesClosed) = (true, false) }
         layers = layers.filter { $0.what != thing.what } + [thing]
         changed()
     }
@@ -247,6 +282,21 @@ final class Surface: ObservableObject {
         changed()
     }
 
+    /// The first screen, or the conversation, with everything else put away.
+    func go(home: Bool) {
+        note = nil
+        if home, !atHome || top != nil { byHand += 1 }
+        base(home: home)
+    }
+
+    private func base(home: Bool) {
+        turn += 1                             // what they had tapped is overtaken
+        opening = nil
+        atHome = home
+        away { _ in true }
+        keepFresh(now: true)
+    }
+
     /// Theirs to do: the one on top, and what was under it is back.
     func putAway() {
         guard let top else { return }
@@ -256,8 +306,17 @@ final class Surface: ObservableObject {
     }
 
     private func away(_ which: (Thing) -> Bool) {
-        for case .document(let d) in layers.filter(which) { toClose.append(d.key) }
+        var shut: BrowserSession?
+        for thing in layers.filter(which) {
+            switch thing {
+            case .document(let d): toClose.append(.document(d.key))
+            case .pictures(let p): toClose.append(.pictures(p.key))
+            case .browser(let b): shut = b
+            default: break
+            }
+        }
         layers.removeAll(where: which)
+        if let shut { left(shut) }
         changed()
         Task { await tellClosed() }
     }
@@ -267,14 +326,22 @@ final class Surface: ObservableObject {
         closing = true
         defer { closing = false }
         let mine = whose
-        while mine == whose, let key = toClose.first, let client = settings.makeClient() {
-            do { try await client.closedDocument(key) } catch {
+        var told = false
+        while mine == whose, let one = toClose.first, let client = settings.makeClient() {
+            do {
+                switch one {
+                case .document(let key): try await client.closedDocument(key)
+                case .pictures(let key): try await client.closedPictures(key)
+                }
+                told = true
+            } catch {
                 guard mine == whose else { return }
                 quieted(error)
                 guard Surface.isFinal(error) else { return }           // said again once the Mac answers
             }
-            if mine == whose { toClose.removeAll { $0 == key } }
+            if mine == whose { toClose.removeAll { $0 == one } }
         }
+        if told, mine == whose { lookAgain() }                         // the first screen may have said it was up
     }
 
     /// Saying it again wouldn't help.
@@ -308,7 +375,42 @@ final class Surface: ObservableObject {
         }
     }
 
-    private func open(_ what: String, orElse: String = DoorError.notHere.words, _ get: @escaping (BridgeClient) async throws -> Thing) {
+    func openPictures() {
+        open("pictures", orElse: "No pictures are up. Ask for some, and they're here.") {
+            guard let set = try await $0.picturesToShow() else { throw DoorError.notHere }
+            return .pictures(set)
+        }
+    }
+
+    /// The browser, at an address they tapped if there is one.
+    func openBrowser(_ link: URL? = nil) {
+        open("browser") { [weak self] in
+            guard let self else { throw DoorError.trouble }
+            return .browser(try await self.browser($0))
+        } then: { thing in
+            if let link, case .browser(let b) = thing { Task { await b.go(link.absoluteString, .link, by: .person) } }
+        }
+    }
+
+    /// Whether a tap on this one opens something.
+    func opens(_ tile: Glance.Tile) -> Bool {
+        guard let open = tile.open else { return false }
+        return open.what == "document" ? open.id != nil : SurfacePanel(rawValue: open.what) != nil
+    }
+
+    func open(_ tile: Glance.Tile) {
+        guard opens(tile), let there = tile.open else { return }
+        if let id = there.id, there.what == "document" { openDocument(id) } else if let panel = SurfacePanel(rawValue: there.what) { open(panel) }
+    }
+
+    /// The sharp one of a picture that's up.
+    func sharp(_ id: String) async -> UIImage? {
+        guard let client = settings.makeClient() else { return nil }
+        return try? await client.picture(id, small: false)
+    }
+
+    private func open(_ what: String, orElse: String = DoorError.notHere.words, _ get: @escaping (BridgeClient) async throws -> Thing,
+                      then: @escaping (Thing) -> Void = { _ in }) {
         note = nil
         byHand += 1
         turn += 1
@@ -318,14 +420,89 @@ final class Surface: ObservableObject {
         Task {
             var got: Thing?, why: DoorError?
             do { got = try await get(client) } catch { why = error as? DoorError ?? .trouble }
-            guard mine == whose, this == turn else { return }      // they've tapped something else since
+            guard mine == whose, this == turn else {                // they've tapped something else since
+                if case .browser? = got { sayClosed() }
+                return
+            }
             opening = nil
-            if let got { put(got) }
+            if let got {
+                put(got)
+                then(got)
+            }
             switch why {
             case nil: break
             case .noAnswer, .anotherLogin, .notPaired, .clock: settings.saw(why)
             case .notHere: note = orElse
             case let why?: note = why.words
+            }
+        }
+    }
+
+    // MARK: the browser
+
+    /// The one that's open, or a new one with the Mac's rules already in it.
+    private func browser(_ client: BridgeClient) async throws -> BrowserSession {
+        if let page { return page }
+        // "Closed" for the last page must never get there after this one has been read.
+        opensAgain = true
+        await leaving?.value
+        opensAgain = false
+        let mine = whose
+        let list: WKContentRuleList
+        do { list = try await rules.list(client) } catch {
+            sayClosed()
+            throw error
+        }
+        guard mine == whose else { throw DoorError.trouble }
+        if let page { return page }
+        let new = BrowserSession(rules: list, load: load) { [weak self] url, kind, driver in await self?.mayOpen(url, kind, driver) ?? Browser.Verdict() }
+        new.shuts = { [weak self, weak new] why in
+            guard let self, let new, self.page === new else { return }
+            self.away { $0.what == "browser" }
+            self.note = "The browser is closed: \(why)."
+        }
+        return new
+    }
+
+    private func mayOpen(_ url: String, _ kind: Browser.Kind, _ driver: Browser.Driver) async -> Browser.Verdict {
+        guard let client = settings.makeClient() else { return Browser.Verdict() }
+        do { return try await client.mayOpen(url, kind, driver) } catch {
+            quieted(error)
+            switch error as? DoorError {
+            case .notHere: return Browser.Verdict(why: "it isn't switched on for this phone", close: true)
+            case .noAnswer: return Browser.Verdict(why: "your Mac checks every page first, and it isn't answering")
+            default: return Browser.Verdict()
+            }
+        }
+    }
+
+    /// Shut. The Mac holds the assistant back for as long as it thinks a page is
+    /// open, so it's told until it hears.
+    private func left(_ session: BrowserSession) {
+        session.end()
+        settings.hasPage = false
+        owesClosed = true
+        sayClosed()
+    }
+
+    private func sayClosed() {
+        guard owesClosed, page == nil else { return }
+        let mine = whose, before = leaving
+        leaving = Task {
+            await before?.value
+            for n in 0... {
+                guard !Task.isCancelled, mine == whose, !opensAgain, settings.mayAsk, let client = settings.makeClient() else { return }
+                do {
+                    try await client.closedBrowser()
+                    if mine == whose { owesClosed = false }
+                    return
+                } catch {
+                    guard mine == whose else { return }
+                    quieted(error)
+                    guard !Surface.isFinal(error) else { return owesClosed = false }
+                }
+                // A moment at a time: they may want it open again before then.
+                for _ in 0..<(4 << min(n + 1, 6)) where !opensAgain && !Task.isCancelled { await sleep(0.25) }
             }
         }
     }
@@ -336,8 +513,9 @@ final class Surface: ObservableObject {
     private func keepFresh(now: Bool = false) {
         refreshing?.cancel()
         refreshing = nil
-        guard onScreen, top != nil else { return }
+        guard onScreen, top != nil || atHome else { return }
         refreshing = Task {
+            await telling?.value              // a phone the Mac doesn't know any more finds out by one question, not three
             if !now { await sleep(Surface.fresh) }
             while !Task.isCancelled, settings.mayAsk, let client = settings.makeClient() {
                 await refresh(client)
@@ -346,9 +524,19 @@ final class Surface: ObservableObject {
         }
     }
 
+    /// An answer may have changed what's on the first screen.
+    func lookAgain() { if top == nil, atHome { keepFresh(now: true) } }
+
     private func refresh(_ client: BridgeClient) async {
-        guard let was = top else { return }
         let mine = whose
+        guard let was = top else {
+            guard atHome else { return }
+            do {
+                let got = try await client.home(have: glance?.mark)
+                if mine == whose, let got { glance = got }
+            } catch { if mine == whose { quieted(error) } }
+            return
+        }
         func still() -> Bool { mine == whose && !Task.isCancelled && top == was }
         do {
             switch was {
@@ -365,6 +553,11 @@ final class Surface: ObservableObject {
                 guard let which = SurfacePanel(rawValue: p.panel) else { break }
                 let got = try await client.panel(which)
                 if still() { layers[layers.count - 1] = .panel(got) }
+            case .pictures(let p):
+                let now = try await client.pictures()
+                guard still() else { break }
+                if now == nil { layers.removeLast(); changed() } else if now?.key != p.key, let new = try await client.picturesToShow(), still() { put(.pictures(new)) }
+            case .browser: break
             }
         } catch { if mine == whose { quieted(error) } }          // what's up stays, and says when it's from
     }
@@ -411,7 +604,7 @@ final class Surface: ObservableObject {
             let got = try await client.document()
             guard !Task.isCancelled else { return }
             looked = true
-            if case .page(let page) = got, layers.isEmpty, opening == nil, !toClose.contains(page.key) { put(.document(page)) }
+            if case .page(let page) = got, layers.isEmpty, opening == nil, !toClose.contains(.document(page.key)) { put(.document(page)) }
         } catch {
             guard !Task.isCancelled else { return }
             if error as? DoorError == .notHere { looked = true }       // documents aren't on this phone's menu
@@ -422,6 +615,7 @@ final class Surface: ObservableObject {
     /// Does one, once, and says what came of it. One that broke off isn't
     /// answered: the Mac hands it over again.
     func take(_ c: ScreenCommand, _ client: BridgeClient) async {
+        if c.act == "browser" { return drive(c, client) }
         if done[c.id] == nil {
             guard let answer = await act(c, client), !Task.isCancelled else { return }
             done.add(c.id, answer)
@@ -435,9 +629,12 @@ final class Surface: ObservableObject {
         case ("close", let what):
             away { what == nil || $0.what == what }
             return .done
-        case ("show", "conversation"), ("show", "home"):       // it has no other first screen yet
-            away { _ in true }
+        case ("show", "conversation"), ("show", "home"):
+            note = nil
+            base(home: c.what == "home")
             return .done
+        case ("show", "pictures"):
+            return await show { try await client.picturesToShow().map { .pictures($0) } } isIt: { if case .pictures(let p) = $0 { return c.key == nil || p.key == c.key } else { return false } }
         case ("show", "document"):
             return await show {
                 guard case .page(let page) = try await client.document() else { return nil }
@@ -465,14 +662,58 @@ final class Surface: ObservableObject {
         turn += 1                             // what they had tapped is overtaken
         (opening, note) = (nil, nil)
         put(thing)
-        let end = Date().addingTimeInterval(Surface.drawIn)
-        while drawn != thing.mark, top?.what == thing.what, Date() < end, !Task.isCancelled { await sleep(0.05) }
+        await untilDrawn(thing)
         guard isSeen, !Task.isCancelled else { return nil }
         guard drawn == top?.mark, top?.what == thing.what else { return .trouble }
         if case .document(let page) = thing, !page.isWhole { return .part }
         await told?.value                     // the Mac hears that it's drawn first
         if case .document = thing, toldGo == nil { return nil }
         return isIt(thing) ? .done : .gone
+    }
+
+    private func untilDrawn(_ thing: Thing) async {
+        let end = Date().addingTimeInterval(Surface.drawIn)
+        while drawn != thing.mark, top?.what == thing.what, Date() < end, !Task.isCancelled { await sleep(0.05) }
+    }
+
+    /// One in the browser is handed over once and never again. So it's done to
+    /// its end whatever else goes on here, and what came of it is said again if
+    /// that doesn't get through.
+    private func drive(_ c: ScreenCommand, _ client: BridgeClient) {
+        guard done[c.id] == nil else { return }
+        done.add(c.id, .done)
+        let before = driving, mine = whose
+        driving = Task {
+            await before?.value
+            guard mine == whose else { return }
+            let how = await driven(c, client)
+            for _ in 0..<3 where mine == whose {
+                do { return try await client.did(c.id, how) } catch { if Surface.isFinal(error) { return } }
+                await sleep(1)
+            }
+        }
+    }
+
+    private func driven(_ c: ScreenCommand, _ client: BridgeClient) async -> Browser.Answer {
+        if c.step == "close" {
+            away { $0.what == "browser" }
+            return Browser.Answer()
+        }
+        var session = page
+        if c.step == "open" {
+            do { session = try await browser(client) } catch { return .no("failed") }
+        }
+        guard let session else { return .no("closed") }
+        if top?.what != "browser" {
+            // Never on a page they can't see.
+            if c.step == "press" || c.step == "type" { return .no("moved") }
+            turn += 1
+            (opening, note) = (nil, nil)
+            put(.browser(session))
+        }
+        await untilDrawn(.browser(session))
+        guard isSeen, drawn == "browser" else { return .no("failed") }
+        return await session.does(c)
     }
 }
 
@@ -484,6 +725,18 @@ struct SurfaceStage: View {
     let thing: Surface.Thing
 
     var body: some View {
+        VStack(spacing: 0) {
+            if case .browser(let session) = thing {
+                BrowserScreen(session: session, assistant: surface.settings.assistant) { surface.putAway() }
+            } else {
+                titled
+            }
+        }
+        .task(id: thing.mark) { surface.drew(thing.mark) }
+        .onDisappear { surface.tookDown(thing.mark) }
+    }
+
+    private var titled: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 Text(thing.title).font(.title2.weight(.semibold)).lineLimit(2).accessibilityAddTraits(.isHeader)
@@ -500,8 +753,6 @@ struct SurfaceStage: View {
             Divider()
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: thing.mark) { surface.drew(thing.mark) }
-        .onDisappear { surface.tookDown(thing.mark) }
     }
 
     @ViewBuilder
@@ -509,7 +760,11 @@ struct SurfaceStage: View {
         switch thing {
         case .document(let page): CanvasView(page: page) { surface.open($0) }
         case .documents(let saved): DocumentsView(saved: saved, opening: surface.opening) { surface.openDocument($0) }
+        case .panel(let page) where page.panel == "jobs": JobDetailView(page: page)
+        case .panel(let page) where page.panel == "plan": UsageDashboard(page: page)
         case .panel(let page): PanelView(page: page, folded: surface.folded) { surface.fold($0) }.id(page.panel)
+        case .pictures(let set): PicturesView(set: set) { await surface.sharp($0) }.id(set.key)
+        case .browser: EmptyView()            // it has its own top
         }
     }
 }
@@ -520,7 +775,9 @@ struct SurfaceMenu: View {
 
     var body: some View {
         Menu {
+            if surface.hasBrowser { Button { surface.openBrowser() } label: { Label("Browser", systemImage: "globe") } }
             if surface.hasDocuments { Button { surface.openDocuments() } label: { Label("Documents", systemImage: "doc.text") } }
+            if surface.hasPictures { Button { surface.openPictures() } label: { Label("Pictures", systemImage: "photo.on.rectangle") } }
             ForEach(surface.panels) { p in Button { surface.open(p) } label: { Label(p.name, systemImage: p.picture) } }
         } label: {
             if surface.opening != nil { ProgressView() } else { Image(systemName: "square.grid.2x2") }

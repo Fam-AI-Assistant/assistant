@@ -218,7 +218,8 @@ class Browser:
                 raise _Stopped("that site's search isn't one of the known ones: "
                                + ", ".join(browse_gate.SEARCHES) + ". Open the site itself instead")
         else:
-            url = browse_gate.spoken_address(str(given.get("address") or ""), words)
+            address = str(given.get("address") or "").strip()
+            url = browse_gate.spoken_address(address if "://" in address else f"https://{address}", words)
             if not url:
                 raise _Stopped("only a site they named just now opens, at its front page unless they said the rest of the "
                                "address too. Ask them which site, or search for their own words")

@@ -18,6 +18,7 @@ class SurfaceCase: XCTestCase {
         blind = false
         TalkingMac.does["GET /screen"] = { _ in .begins([]) }
         TalkingMac.does["GET /document"] = { _ in SurfaceCase.gives(["up": false]) }
+        TalkingMac.does["GET /home"] = { _ in SurfaceCase.gives(["mark": "none", "tiles": []]) }
         for what in ["POST /screen", "POST /showing", "POST /document", "POST /app"] { TalkingMac.does[what] = { _ in SurfaceCase.gives(["ok": true, "blocks": []]) } }
         let key = PhoneKey(point: Data(count: 65), saved: Data([7]), sign: { _ in Data([1]) })
         let c = URLSessionConfiguration.ephemeral
@@ -27,7 +28,8 @@ class SurfaceCase: XCTestCase {
         settings = SettingsStore(kept: .init(ready: { true }, read: { data.map(KeychainHelper.Found.item) ?? .nothing },
                                              write: { data = $0; return true }, delete: { data = nil; return true }),
                                  client: { BridgeClient(host: $0.host, port: $0.port, key: key, session: session) })
-        surface = Surface(settings: settings, sleep: { s in try? await Task.sleep(nanoseconds: UInt64(min(s, 0.02) * 1e9)) })
+        surface = Surface(settings: settings, sleep: { s in try? await Task.sleep(nanoseconds: UInt64(min(s, 0.02) * 1e9)) },
+                          load: { MadeUpSite.load($0, $1) })
         var last: String?
         watch = surface.$layers.receive(on: DispatchQueue.main).sink { [weak self] layers in
             MainActor.assumeIsolated {
@@ -104,7 +106,7 @@ final class SurfaceTests: SurfaceCase {
         TalkingMac.does["GET /document"] = { _ in SurfaceCase.gives(["up": false]) }
         await until("it's gone") { surface.layers.isEmpty }
         XCTAssertEqual(closed, [])                                          // the Mac's doing, not theirs
-        await until("it says so") { showing.last == "conversation" }
+        await until("it says so") { showing.last == "home" }
     }
 
     func testPutAwayByHandItsUnderWhatWasThereBefore() async {

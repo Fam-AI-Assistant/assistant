@@ -5,10 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # Your iPhone
 
 **The app isn't ready yet.** What there is of it is in `ios/`: adding the
-phone, its settings, talking and typing, showing it a photo, and what it puts
-on your screen: documents, and the weather, scores, news, markets, your plan's
-use and the background jobs. Everything on the Mac's side is
-built: the way in, adding a phone, talking and typing, what the screens show,
+phone, its settings, a first screen with the orb and what's new, talking and
+typing, showing it a photo, and what it puts on your screen: documents,
+pictures, web pages, and the weather, scores, news, markets, your plan's use and
+the background jobs. Everything on the Mac's side is built: the way in, adding a phone, talking and typing, what the screens show,
 and the part of setup below. All of it is switched off, and setup asks nothing
 about a phone until the app can be put on one. None of it has been tried with a
 real phone yet. This page is what it will be like, so you can decide now
@@ -53,6 +53,12 @@ whether you'll want it.
   it was taken isn't sent with it. The assistant doesn't save it, but Claude
   Code's own record of the conversation, on this Mac, has it. What's written in
   a photo can't tell the assistant to do anything.
+- **Web pages open inside the app,** and your phone loads them itself. Your Mac
+  first checks each address the way it checks every other one, so without the
+  Mac nothing opens there. Closing the browser signs you out of everything in
+  it and forgets where you were. It can't use the camera, the microphone or
+  where you are, and it saves no files. For a page that needs any of those, the
+  compass button opens it in Safari.
 
 ## Setting it up
 

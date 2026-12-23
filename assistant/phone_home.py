@@ -99,7 +99,7 @@ def jobs_page(line: str, bound: str, now: float) -> dict:
         how = {deferred.RUNNING: "Running now", deferred.WAITING: "Waiting its turn", deferred.PAUSED: "Paused at the plan's limit",
                deferred.DONE: "Finished", deferred.BLOCKED: "Stopped short", deferred.FAILED: "Didn't finish",
                deferred.CANCELLED: "Stopped, as you asked"}.get(state, "")
-        rows.append({"name": job_names.label(j), "text": how + (f": {why}" if why else ""), "when": canvas.clock(
+        rows.append({"name": job_names.label(j), "state": state, "text": how + (f": {why}" if why else ""), "when": canvas.clock(
             float((j.get("ended_at") if state in deferred.ENDED else j.get("asked_at")) or 0), now)})
     return _page("jobs", "Background jobs", rows, none="No background jobs right now.")
 

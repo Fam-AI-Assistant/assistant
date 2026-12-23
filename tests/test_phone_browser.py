@@ -101,6 +101,11 @@ class Opening(BrowserCase):
         self.assertEqual(self.app.did[-1]["url"], SHOP, got)              # its front page, never the rest of somebody's link
         self.assertEqual(len(self.app.did), 1)
 
+    async def test_the_name_alone_is_enough(self):
+        self.assertIn("It's open", await self.do("open", "open shop.example.com", address="shop.example.com"))
+        self.assertEqual(self.app.did[0]["url"], SHOP)
+        self.assertIn("Not done", await self.do("open", "open shop.example.com", address="javascript:alert(1)"))
+
     async def test_the_safety_check_can_say_no(self):
         self.problem.return_value = "it's on the list of dangerous sites"
         self.assertIn("stays closed: it's on the list", await self.do("open", "open shop.example.com", address=SHOP))

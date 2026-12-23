@@ -62,8 +62,12 @@ final class TalkingMac: URLProtocol {
         let asked = Asked(what: what, query: query, body: body)
         DispatchQueue.main.sync {
             TalkingMac.asked.append(asked)
-            TalkingMac.held[what] = self
-            self.answer(TalkingMac.does[what]?(asked) ?? .answers(404, Data("{}".utf8)))
+            let does = TalkingMac.does[what]?(asked) ?? .answers(404, Data("{}".utf8))
+            switch does {
+            case .answers, .ends: break       // done with: there's no more of it
+            default: TalkingMac.held[what] = self
+            }
+            self.answer(does)
         }
     }
 

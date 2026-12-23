@@ -67,6 +67,10 @@ final class SettingsStore: ObservableObject {
     @Published private(set) var trouble: DoorError?
     @Published private(set) var asking = false
 
+    /// A page is open in the browser here. The Mac takes an app that says it has
+    /// just been opened for one with no page, so it isn't told until this one's shut.
+    var hasPage = false
+
     private let kept: Kept
     private let client: (Pairing) -> BridgeClient?
     private let now: () -> Date
@@ -183,7 +187,7 @@ final class SettingsStore: ObservableObject {
             var next = held
             if !got.assistant.isEmpty { next.pairing?.assistant = got.assistant }      // renamed at the Mac
             if next != held { _ = keep(next) }
-            _ = try? await client.opened(can: Surface.can)
+            if !hasPage { _ = try? await client.opened(can: Surface.can) }
         } catch let e as DoorError {
             guard mine == round else { return }
             saw(e)

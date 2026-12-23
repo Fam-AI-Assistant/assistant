@@ -70,6 +70,6 @@ final class DashboardTests: SurfaceCase {
         await settings.look()
         XCTAssertTrue(surface.hasDocuments)
         XCTAssertEqual(surface.panels, [.weather, .scores, .news, .markets, .plan])
-        XCTAssertEqual(TalkingMac.all("POST /app").last?.said["can"] as? [String], ["documents", "panels"])
+        XCTAssertEqual(TalkingMac.all("POST /app").last?.said["can"] as? [String], ["documents", "panels", "pictures", "browser"])
     }
 }

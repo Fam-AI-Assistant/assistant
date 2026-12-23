@@ -11,8 +11,17 @@ struct ScreenCommand: Decodable, Equatable {
     let what: String?
     /// The document's id.
     let document: String?
+    /// The pictures' key.
+    var key: String?
+    /// The rest is for the browser: what to do there, and with what (assistant/phone_browser.py).
+    var step: String?
+    var url: String?
+    var way: String?
+    var mark: String?
+    var n: Int?
+    var text: String?
 
-    private enum CodingKeys: String, CodingKey { case id, act = "do", what, document }
+    private enum CodingKeys: String, CodingKey { case id, act = "do", what, document, key, step = "act", url, way, mark, n, text }
 }
 
 /// What came of one.

@@ -13,6 +13,8 @@ struct PanelPage: Decodable, Equatable {
         let move: String?
         /// How full, from 0 to 1.
         let full: Double?
+        /// How a background job is doing: running, waiting, paused, done, blocked, failed or cancelled.
+        var state: String?
     }
     struct Section: Decodable, Equatable {
         let title: String
@@ -41,22 +43,34 @@ struct PanelView: View {
     let fold: (String) -> Void
 
     var body: some View {
+        PanelRoom(page: page) {
+            ForEach(Array(page.sections.enumerated()), id: \.offset) { _, s in
+                let name = "\(page.panel) \(s.title)"
+                CollapsibleSection(title: s.title, folded: folded.contains(name), fold: { fold(name) }) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(s.rows.enumerated()), id: \.offset) { i, row in
+                            if i > 0 { Divider() }
+                            PanelRow(row: row)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What's round any of them: when it's from, and what the Mac says of the whole.
+struct PanelRoom<Rows: View>: View {
+    let page: PanelPage
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if !page.when.isEmpty { Text(page.when).font(.footnote).foregroundStyle(.secondary) }
                 if !page.old.isEmpty { OldLine(words: page.old) }
                 if !page.none.isEmpty { Text(page.none).foregroundStyle(.secondary) }
-                ForEach(Array(page.sections.enumerated()), id: \.offset) { _, s in
-                    let name = "\(page.panel) \(s.title)"
-                    CollapsibleSection(title: s.title, folded: folded.contains(name), fold: { fold(name) }) {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(s.rows.enumerated()), id: \.offset) { i, row in
-                                if i > 0 { Divider() }
-                                PanelRow(row: row)
-                            }
-                        }
-                    }
-                }
+                rows()
                 if !page.note.isEmpty { Text(page.note).font(.footnote).foregroundStyle(.secondary) }
             }
             .textSelection(.enabled)

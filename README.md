@@ -56,9 +56,9 @@ above as well.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
   yours, or both (see "Backups, and getting it back").
 
-**Not here yet:** the iPhone app (so far, in `ios/`, it talks and types, takes a
-photo you want to show it, and shows documents and the panels; it can't be put on a
-phone yet, and the Mac's side of it is built and switched off, `docs/phone.md`),
+**Not here yet:** the iPhone app (so far, in `ios/`, it has its first screen with
+the orb, talks and types, takes a photo you want to show it, and shows documents,
+pictures, the panels and web pages; it can't be put on a phone yet, and the Mac's side of it is built and switched off, `docs/phone.md`),
 the smart home, and personal reminders.
 Nobody has a private line of their own, the owner included: everyone talks to
 the same assistant at the Mac, and it can't tell who's talking.

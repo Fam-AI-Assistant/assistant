@@ -89,8 +89,8 @@ struct ContentView: View {
     }
 }
 
-/// The conversation: what was said, a question that waits, and the ways to say
-/// something.
+/// The first screen or the conversation, whatever's up over them, a question that
+/// waits, and the ways to say something.
 struct ConversationView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var conversation: Conversation
@@ -111,7 +111,7 @@ struct ConversationView: View {
         GeometryReader { room in
             let beside = room.size.width >= FloatStack.wide
             FloatStack {
-                if surface.top == nil || beside { said.floats(.said) }
+                if beside || surface.top == nil && !surface.atHome { said.floats(.said) }
                 if let up = surface.top {
                     SurfaceStage(surface: surface, thing: up)
                         .frame(minHeight: 0, alignment: .top)
@@ -119,11 +119,20 @@ struct ConversationView: View {
                         .overlay(alignment: .leading) { if beside { Rectangle().fill(Color(.separator)).frame(width: 0.5) } }
                         .transition(.opacity)
                         .floats(.up)
+                } else if surface.atHome {
+                    CoreHome(surface: surface, conversation: conversation, player: conversation.player, recorder: recorder,
+                             reachable: settings.trouble == nil && settings.mayAsk, talk: beside ? nil : { surface.go(home: false) })
+                        .overlay(alignment: .leading) { if beside { Rectangle().fill(Color(.separator)).frame(width: 0.5) } }
+                        .transition(.opacity)
+                        .floats(.up)
                 }
                 bottom(beside: beside).floats(.bottom)
             }
-            .animation(still ? nil : .easeInOut(duration: 0.2), value: surface.top?.what)
+            .animation(still ? nil : .easeInOut(duration: 0.2), value: surface.top?.what ?? (surface.atHome ? "home" : ""))
         }
+        // A page makes room for its own keyboard.
+        .ignoresSafeArea(surface.top?.what == "browser" && !typing ? .keyboard : [], edges: .bottom)
+        .onChangeValue(of: conversation.isOn) { if !$0 { surface.lookAgain() } }
         .modifier(ShowMeSheets(way: $showMe, asking: conversation.asking?.question.text) { conversation.show($0, $1) } cover: { surface.cover = $0 ? "other" : nil })
         .onChangeValue(of: surface.byHand) { _ in readUpTo = conversation.isOn ? nil : conversation.newest }
         .navigationTitle(settings.assistant)
@@ -137,6 +146,12 @@ struct ConversationView: View {
                 .accessibilityValue(conversation.wantsSound ? "On" : "Off")
                 .accessibilityIdentifier("sound")
             }
+            ToolbarItem(placement: .navigationBarLeading) {
+                let home = surface.atHome && surface.top == nil
+                Button { surface.go(home: !home) } label: { Image(systemName: home ? "bubble.left.and.bubble.right" : "house") }
+                    .accessibilityLabel(home ? "Conversation" : "Home")
+                    .accessibilityIdentifier("goHome")
+            }
             ToolbarItem(placement: .navigationBarTrailing) { SurfaceMenu(surface: surface) }
         }
         .onChangeValue(of: conversation.isBusy) { UIApplication.shared.isIdleTimerDisabled = $0 }
@@ -144,15 +159,16 @@ struct ConversationView: View {
     }
 
     private func bottom(beside: Bool) -> some View {
-        VStack(spacing: 0) {
+        let covered = !beside && (surface.top != nil || surface.atHome)          // what was said isn't in sight
+        return VStack(spacing: 0) {
             Divider()
             VStack(spacing: 12) {
-                if surface.top != nil, !beside, conversation.asking == nil, let stuck = conversation.stuck {
+                if covered, conversation.asking == nil, let stuck = conversation.stuck {
                     VStack(alignment: .leading, spacing: 4) {
                         if let words = stuck.pieces.first(where: \.mine)?.words { Text(words).font(.subheadline).lineLimit(1) }
                         StuckRow(conversation: conversation, turn: stuck)
                     }
-                } else if surface.top != nil, !beside, conversation.asking == nil, readUpTo != conversation.newest,
+                } else if covered, conversation.asking == nil, readUpTo != conversation.newest,
                    conversation.isOn || conversation.lastWords != nil {
                     LastWords(words: conversation.lastWords, isOn: conversation.isOn)
                 }
@@ -184,7 +200,7 @@ struct ConversationView: View {
                         if i == 0 || row.entry.at - rows[i - 1].entry.at > 3600 { time(row.entry.at) }
                         entry(row)
                     }
-                    ForEach(conversation.turns.filter(\.shows)) { turn in TurnView(conversation: conversation, turn: turn) }
+                    ForEach(conversation.turns.filter(\.shows)) { turn in TurnView(conversation: conversation, turn: turn, open: opens) }
                     if rows.isEmpty, conversation.turns.isEmpty, conversation.thread.loaded {
                         Text("Say something, or type it.").foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                     }
@@ -207,6 +223,9 @@ struct ConversationView: View {
         }
     }
 
+    /// Where a tap on a web address goes, if there's a browser.
+    private var opens: ((URL) -> Void)? { surface.hasBrowser ? { surface.openBrowser($0) } : nil }
+
     private func time(_ at: Double) -> some View {
         Text(Date(timeIntervalSince1970: at), format: .dateTime.weekday().month().day().hour().minute())
             .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
@@ -217,7 +236,7 @@ struct ConversationView: View {
         let words = cut ? String(e.text.dropLast(ConversationThread.cutOff.count)) : e.text
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top, spacing: 4) {
-                Bubble(words: words, mine: !e.from_assistant, photo: e.kind == "photo")
+                Bubble(words: words, mine: !e.from_assistant, photo: e.kind == "photo", open: opens)
                 if e.from_assistant {
                     ListenButton(look: conversation.look(row.id, e.message)) {
                         conversation.listen(row.id, e.message, words, at: Date(timeIntervalSince1970: e.at))
@@ -283,11 +302,12 @@ private struct Bubble: View {
     let words: String
     let mine: Bool
     var photo = false
+    var open: ((URL) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if photo { Label("Photo", systemImage: "photo").font(.footnote).foregroundStyle(.secondary) }
-            Text(words).textSelection(.enabled)
+            LinkedWords(words: words, open: open).textSelection(.enabled)
         }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -303,11 +323,12 @@ private struct Bubble: View {
 private struct TurnView: View {
     let conversation: Conversation
     let turn: Turn
+    let open: ((URL) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if turn.pieces.isEmpty, turn.spoken { Bubble(words: "What you just said", mine: true).foregroundStyle(.secondary) }
-            ForEach(Array(turn.pieces.enumerated()), id: \.offset) { _, piece in Bubble(words: piece.words, mine: piece.mine, photo: turn.photo && piece.mine) }
+            ForEach(Array(turn.pieces.enumerated()), id: \.offset) { _, piece in Bubble(words: piece.words, mine: piece.mine, photo: turn.photo && piece.mine, open: open) }
             if turn.isOn, turn.pieces.last?.mine != false { ProgressView().accessibilityLabel(turn.state == .sending ? "Sending" : "Working on it") }
             StuckRow(conversation: conversation, turn: turn)
         }
