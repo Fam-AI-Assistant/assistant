@@ -149,7 +149,8 @@ off until you go through the phone step and add each phone again. The app on it
 can stay.
 
 **If you take the assistant off this Mac,** say no in the phone step first, and
-wait a minute. That takes down what Tailscale carries for it.
+wait a minute, with the assistant running. That takes down what Tailscale carries
+for it.
 
 ## When it can't get in
 

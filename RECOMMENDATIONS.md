@@ -472,6 +472,31 @@ each file is looked through for passwords, and nothing there is ever written
 over by force. Without it, one changed setting on github.com could put your
 notes in front of everyone.
 
+## The Mac itself
+
+None of these is in the program. They're settings of your Mac, and the rest leans
+on them. `docs/guide.md` says where each one is.
+
+**The screen locks by itself, soon.** Anybody at your unlocked Mac can open your
+notes, your files and Claude Code, which counts as you. No rule here stops that.
+Without it, every wall above has a door beside it.
+
+**FileVault stays on,** unless you're often away and need the assistant to come
+back alone after a power cut. With it on, somebody has to type the Mac's password
+first. Without it, whoever takes the Mac can read what's on it, the saved keys
+included.
+
+**Every key is in your password manager too.** No backup has them, and Apple lets
+you download its push key only once. Without it, a broken Mac means making each
+one again.
+
+**A backup is opened now and then by you.** The assistant checks each one itself,
+but only you can find out that you've lost the password.
+
+**Before the program is changed, there's a way back** (`CLAUDE.md` in the
+program's folder, which your own Claude Code reads). One change at a time, each
+saved by itself. Without it, a change that went wrong has to be found by hand.
+
 ## What isn't ours to waive
 
 Other people's terms: Anthropic's for your Claude plan (one plan shared by a

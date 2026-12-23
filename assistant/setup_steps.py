@@ -191,7 +191,7 @@ def _this_mac(s: Session, part: str) -> Asking:
             "Your assistant works only while its Mac is awake: with a laptop closed, it does nothing.",))):
         yield Question("this Mac.here", "Go on with this one?", ONE_OF, picks=(Pick("go on here", "Go on here"),), about=(
             "The other one is the better home for it. To use that, stop here, and do the same download and steps there. "
-            "What's here does no harm meanwhile, and the README says how to take it out.",))
+            "What's here does no harm meanwhile, and docs/guide.md says how to take it off.",))
     here = yield from setup_extras.stay_awake("this Mac.sleep", here)
     before = s.answers.get("has") if isinstance(s.answers.get("has"), dict) else {}
     got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. If you have it, "

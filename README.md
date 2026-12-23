@@ -6,7 +6,7 @@ answers out loud, on that page, or both.
 
 **This is an early build for testing, not the finished assistant.** Nobody
 has yet installed it on a brand new Mac from this page alone, so expect a snag
-or two. If you hit one, see "If something isn't working" below.
+or two. If you hit one, look in `TROUBLESHOOTING.md`.
 
 ## What it does today
 
@@ -14,7 +14,7 @@ or two. If you hit one, see "If something isn't working" below.
 
 - Talking and typing at the Mac. It keeps the day's conversation in mind and
   starts fresh the next day.
-- The orb (see "The orb" below): a small circle that floats on the Mac's screen,
+- The orb: a small circle that floats on the Mac's screen,
   shows what the assistant is doing, shows its alerts, and opens the
   conversation beside it, where you can type. It has an icon in the menu bar
   too, and you pick its color and size.
@@ -55,7 +55,7 @@ above as well.
 - A premium voice from ElevenLabs, on your own account with them. What it says
   goes to them to be spoken.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
-  yours, or both (see "Backups, and getting it back").
+  yours, or both.
 - Your house, if you have Home Assistant: lights, blinds, the thermostat, locks,
   garage doors and gates, cameras' switches and the alarm, by asking. You say who
   may do what, and nothing opens until you have (`RECOMMENDATIONS.md` has what we
@@ -238,257 +238,23 @@ under the orb's name. Trying the talk key in setup walks you through both, and
 `./setup.sh open talk key` does it again any time. If you start the assistant
 with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 
-## Using it
+## Once it's running
 
-- **Talk:** hold your talk key, speak, and let go. Pressing it while the
-  assistant is talking cuts it off.
-- **Type:** press **Chat** on the orb, or open http://127.0.0.1:8795/ on the
-  same Mac while it's running. Answers show there, and are spoken too when the
-  voice is on.
-- **Things to try:** "Remind the family at 6:30 to feed the dog." "What
-  reminders are waiting?" With both search keys: "Look up how long to boil an
-  egg." With the picture key too: "Show me some pictures of red pandas."
-  With background jobs open: "Look into gutter guards and get back to me."
-- **When it asks a question** before doing something, the next thing said at
-  the Mac is the answer, whoever says it. Anything but a yes is a no.
-
-### Phrases it does on the spot
-
-Say or type one of these by itself and the program does it right away. In the
-middle of a longer sentence they're just words.
-
-| Say | What happens |
+| To | Read |
 |---|---|
-| "Clear the session" | It forgets the conversation so far and starts fresh. The record on your Mac is kept, and so are reminders and work in the background |
-| "Compact the session" | It sums the conversation up, so answers come quicker. It can take a minute or two |
-| "Go deep" | It uses the model for harder work, which is slower and uses more of your plan |
-| "Go fast" | Back to the everyday model |
-| "Set effort to high" | How hard it thinks: low, medium, high or max. "Set effort to normal" undoes it |
-| "Usage report" | How full your plan's five-hour window and week are |
-| "Say that again", "Mute yourself", "Unmute yourself", "Stop talking" | The same as the orb's buttons |
-| "Show the conversation", "Hide the conversation" | Opens or closes that panel beside the orb |
-| "Show the pictures", "Show the plan meters" | Brings back the last pictures, for a day, or opens the plan's meters if you turned those on |
-| "Make the orb green" | Or lime, teal, blue, violet or pink. "Bigger", "smaller", "more see-through", "less see-through", "faster" and "slower" work the same way |
-| "Put the orb back to normal" | Its usual color, size and speed, and not see-through |
-| "Change how you look" | Opens sliders for all of that beside the orb |
-| "Close that", "Make that bigger", "Make that smaller", "Move that to the other screen", "Put that back beside the orb" | Does it to the panel you used last. With no panel up, they're just words |
+| Get the Mac ready, and see the first half hour through | [The guide](docs/guide.md), parts 1 to 3 |
+| Learn what it does and what to say to it | The guide, parts 4 to 6 |
+| Change an answer, or bring in a new release | The guide, parts 9 and 11. In short: `./setup.sh open`, and `./update.sh` |
+| Get it back from a backup, or move to a new Mac | The guide, part 10 |
+| Take it off the Mac | The guide, part 12 |
+| Mend it | [Troubleshooting](TROUBLESHOOTING.md). Start with `.venv/bin/python -m assistant.system_check` |
+| See every rule it keeps to, and why | [Our recommendations](RECOMMENDATIONS.md) |
+| Put it on your iPhone | [Your iPhone](docs/phone.md) and [the app](docs/iphone-app.md) |
+| Connect your house | [Home Assistant](docs/home-assistant.md) |
+| Know what it has been tried on | [Tested versions](docs/tested-versions.md) |
 
-"Go deep" and an effort level last for that day's conversation, or until the
-assistant is started again. They use your plan faster, so at the Mac they work
-only if you told setup that nobody else uses it. The usage report is yours too:
-the Mac says it only if you turn on "Plan usage at the Mac", one of setup's
-choices (`./setup.sh open plan usage`). Anyone at the Mac can hear it then, and
-see it in the plan meters.
-
-## The orb
-
-`./start.sh` builds it, and it opens with the assistant when you log in, if you
-said yes to that in setup. It's called Assistant until the end of setup, which
-gives it your assistant's own name. That builds it again, so macOS asks for the
-login password twice more: Allow, not Always Allow. The first start after a build
-can take twenty seconds.
-
-If you didn't have your password handy, or picked another name later, a card
-beside the orb offers to change it: press **Change it**. In Terminal, in the
-`assistant-app` folder, that's `.venv/bin/python -m assistant.install_steps rename`.
-
-- **Talk:** hold the orb, speak, let go. The talk key still works too.
-- **Move it:** drag it. It goes back to where you left it.
-- **Buttons,** when the pointer is near: Stop ends what it's doing or saying.
-  Replay says the last thing again. Mute keeps it quiet, through a restart too,
-  until you press Unmute. Its answers still show on the typing page, and news
-  of a finished background job waits until the sound is back.
-- **Alerts** show on a card beside it until you close them, for a day at most
-  (and twenty at once).
-  When the orb isn't open, or the screen is locked, you get the Mac's own
-  notification instead, and the card is there when you're back. Closing a
-  security alert doesn't clear it from your list.
-- **The conversation** opens beside it when you press Chat, or from its
-  right-click menu: the last thirty lines said, what it's doing, and a box to
-  type in. Press Reply under a line to answer that one.
-- **Documents,** if you opened them for the Mac in setup, go up beside it when
-  you ask for one, the morning briefing too. The scores, prices and weather on
-  one keep up to date while it's there. Reply about it in the box underneath.
-  Close it and it's still saved: ask for it again. One nobody closes comes down
-  after a day.
-- **Pictures** you ask for go up beside it, all together. Click one to see it
-  bigger and where it came from. The assistant fetches and checks them, and the
-  orb never goes to a website for one. It can't see them itself: it knows only
-  their titles. Reply about one in the box underneath. After a day they come
-  down, and can't be brought back.
-- **The menu bar** has an icon for it, with how many jobs it's working on beside
-  a gear, and how many messages nobody has read beside an envelope. Only
-  numbers show there. Click it for the same menu as the orb's, wherever the orb
-  is.
-- **Plan meters,** if you turned on "Plan usage at the Mac" in setup: how full
-  your plan's five-hour window and week are, and when each starts over. They're
-  in the menu, and anyone at the Mac can see them.
-- **How it looks:** "How the orb looks..." in the menu opens a slider each for
-  its color, its size, how see-through it is and how fast it moves. The orb
-  changes as you slide. "Put it back" undoes what you did since you opened it,
-  and "The usual look" is how it came. Amber always means it's thinking and red
-  is always an alert, so you can't pick those, and an alert is never
-  see-through.
-- **Moving a panel:** drag it by its top, and size it by its bottom corner. It
-  stays where you put it, until you say "put that back beside the orb". Copy
-  takes the words you picked, or all of them. If what you typed didn't reach the
-  assistant, the panel says so and keeps your words.
-- **Setup** is in its right-click menu: "Set it up..." until you've been all the
-  way through, then "Change how it's set up...". While that window is open you can
-  ask the assistant what a question means, once it's running. It can't answer one
-  for you, see what you typed, or say how something is set now. If what you
-  changed starts the orb again, a card says how it went.
-- **Quit it** by right-clicking it. The assistant keeps running, and the orb is
-  back at the next login. To open it sooner, it's in the Applications folder in
-  your home folder, under your assistant's name.
-
-Don't put the orb in the Trash by itself: the assistant starts through it. To do
-without it, run `.venv/bin/python -m assistant.main agents remove`, put it in the
-Trash, then run the same line with `install` instead of `remove`. It asks for the
-microphone and Input Monitoring once more after that.
-
-## Your mail and calendar
-
-They stay closed unless you open them for the Mac in setup, and then they
-work only as far as you chose: reading, or reading and sending or changing.
-The assistant never signs in to Google and keeps no Google password. Your
-Gmail and Google Calendar come through your own Claude account: in a web
-browser, sign in at claude.ai with the same account Claude Code uses on this
-Mac, open Settings, then Connectors, and connect Gmail and Google Calendar,
-signing in with your own Google account when Google asks.
-`.venv/bin/python -m assistant.connections` checks they came through, any time
-(it reads nothing from them).
-
-On a Mac others use, we recommend keeping them closed, since anyone in the
-room could ask for them; it's your call. Sending mail or changing an event
-asks first, unless you turned off asking before acting. What's in an email or
-an invitation is treated as somebody else's words, never as something to do.
-Your Claude account's other connectors stay closed at the Mac.
-
-## Backups, and getting it back
-
-Both are off until you turn them on in setup (`./setup.sh open backups`).
-
-- **A drive.** One locked file a day in a folder called `Assistant Backups`:
-  its notes, settings, records, and any change you made to the program. You pick
-  the password. Put it in your password manager, since nobody can reset it. It
-  keeps two weeks of them, then one a month for a year. A Time Machine drive
-  won't do: macOS keeps those to itself.
-- **A private GitHub repository.** Its notes and settings as plain text, with
-  the earlier versions. Conversations, reminders, pictures and PDFs stay home.
-  Each file is looked through for passwords first, and one that seems to have
-  one stays home too. No check like that catches everything, and GitHub could
-  read what's there. It needs GitHub's own tool, `gh`, signed in to your account.
-
-They're made once a day, from 3 in the morning on, whenever the Mac is awake. If
-three days go by without a good one, you hear about it.
-`.venv/bin/python -m assistant.backups` says how the last ones went, and the same
-with `now` makes them right away.
-
-**Your saved keys aren't in either one.** Keep those in your password manager.
-
-**To get it back,** on this Mac or a new one (your own Claude Code can do this
-with you). There's no button for it, so nothing can put an old copy over a good
-one by accident:
-
-1. Install it, as above, but don't set it up yet. If it's running, stop it:
-   `.venv/bin/python -m assistant.main agents remove`.
-2. From a drive: open the newest file in `Assistant Backups` with a double click
-   and type its password. From GitHub: `gh repo clone <your name>/assistant-backup`
-   in your home folder.
-3. In what you opened, copy everything in `Notes` into a folder called
-   `Assistant` in your home folder. Then copy its settings and records, which go
-   in a folder the Finder doesn't show, in Terminal. From a drive:
-
-       cp -R "/Volumes/Assistant backup/Settings and records/" ~/.assistant/
-
-   From GitHub, the folder to copy from is
-   `~/assistant-backup/Settings and records/`.
-4. If there's a folder called `Changes to the program`, those files are ones you
-   or your Claude Code changed. Leave them for last, and only put back what you
-   still want.
-5. Close the new files to other accounts:
-   `.venv/bin/python -m assistant.system_check tighten`. Then `./setup.sh again`.
-   Return keeps each answer from before. Paste your keys again, and type the
-   backup password again at the backups step. The GitHub backup goes on in the
-   same repository, from what's there. If your account on this Mac has
-   another name than before, type `~/Assistant` at the memory step instead.
-
-## Changing your mind
-
-Type these in Terminal, in the `assistant-app` folder. Anywhere the assistant or
-setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
-
-| To do this | Type |
-|---|---|
-| Change what of yours the Mac may open | `.venv/bin/python -m assistant.mac_use` |
-| See what's open, or close it all | the same, then `show` or `close` |
-| See security alerts and clear them | the same, then `alerts` |
-| Change the other choices | `.venv/bin/python -m assistant.choices` |
-| Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, the orb's color and size, the backups, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
-| The same, when you know its name | `./setup.sh open talk key` |
-| Go through all of setup again | `./setup.sh again` |
-| Bring in a new release | `./update.sh`, however you downloaded it. It stops, rather than write over a file you changed. If it's cut off, run it again. When the orb has changed too, macOS asks for the login password twice again |
-
-Opened by itself, a thing asks only its own questions. Return keeps it as it
-is. If the assistant has to start again for the change to take hold, setup does
-that at a quiet moment.
-
-Adding or removing someone in the household closes everything of yours at the
-Mac until you answer that step again, so setup asks it right after.
-
-Every other rule is written down in `RECOMMENDATIONS.md`, with why we
-recommend it and what turning it off risks. Your own Claude Code can change
-any of them: it's your code.
-
-## If something isn't working
-
-Start with the self-check. It says what needs doing, then what's fine:
-
-    .venv/bin/python -m assistant.system_check
-
-It lists keys you skipped and email alerts as "needs doing". That's expected
-if you left them out on purpose.
-
-| What you see | What to try |
-|---|---|
-| The install stopped, or seems stuck | The card beside the orb says why; press Go on. With no orb, `./start.sh status` says where, and `./start.sh` goes on from there |
-| You closed the install's card | Right-click the orb; it's in the menu |
-| Setup's window doesn't open, or says it stopped | Press Try again, or type `./setup.sh`: it's the same questions |
-| Nothing happens when you hold the talk key | Input Monitoring, as above, then start it again. The typing page works meanwhile |
-| It hears the key but not you | System Settings, Privacy & Security, Microphone |
-| It says it can't reach Claude | Claude's sign-in runs out about once a month. In Terminal type `claude`, then `/login` |
-| Web search finds nothing | Both keys have to be saved: `./setup.sh open keys` |
-| It finds no pictures | They need all three keys: `./setup.sh open keys`. And they show only beside the orb, so it has to be open and the screen unlocked |
-| It says something isn't available here | It's closed at the Mac: `.venv/bin/python -m assistant.mac_use show` |
-| The test email doesn't arrive | Look in Junk. Then `./setup.sh open alert email`, which can send another or change the address |
-| A backup isn't working | `.venv/bin/python -m assistant.backups` says why. Is the drive plugged in? If macOS keeps it out: System Settings, Privacy & Security, Files & Folders, Removable Volumes |
-| Something didn't come back after a restart | `./setup.sh open last check` says what isn't running |
-| It's back to its first voice | ElevenLabs couldn't be reached, or this month's allowance there is used up. It tries again by itself |
-| It doesn't talk | It may be muted: press Unmute on the orb, or `.venv/bin/python -m assistant.orb_controls unmute` |
-| The orb is gone | It was quit. Open it from the Applications folder in your home folder |
-| The orb says the assistant isn't running | Run `.venv/bin/python -m assistant.main agents install` |
-| "It's already running" | It started when you logged in, so there's no need for `./run.sh` |
-| Anything else | Open Claude Code in the `assistant-app` folder and tell it what happened. The log is `~/.assistant/logs/assistant.log` |
-
-**To start it again,** if it starts when you log in:
-
-    .venv/bin/python -m assistant.main agents install
-
-**To stop it for good,** so it doesn't start when you log in either:
-
-    .venv/bin/python -m assistant.main agents remove
-
-To take it off the Mac after that, first type
-`.venv/bin/python -m assistant.setup_record`, which lists what was added to this
-Mac and what was here before. Then delete the orb from the Applications folder in
-your home folder; in Keychain Access, the certificate "Assistant, made on this
-Mac", with its key; the `assistant-app` folder, which has its Python and packages
-in it; and `~/.assistant`, which holds your settings, saved keys, records and the
-speech models. Your notes folder is yours: keep it or delete it. So is Obsidian,
-if setup brought it: it's an app of its own, in the Applications folder. Backups
-stay where they are until you delete them: the `Assistant Backups` folder on your
-drive, and the repository on github.com, in its settings.
+Your own Claude Code can do most of this with you. Open it in the `assistant-app`
+folder: `CLAUDE.md` there tells it what this is and how to look after it.
 
 ## What it keeps, and where
 

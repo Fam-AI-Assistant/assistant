@@ -28,7 +28,7 @@ A backup counts once it has been opened again and is the same. The drive's is
 opened each time and every file compared. GitHub's is asked each time for what
 it has last, and once a month all of it is downloaded into a spare folder and
 compared. Nothing is ever put back over what's in use: putting one back is the
-owner's to do (README.md, "Getting it back").
+owner's to do (docs/guide.md, "Backups, and getting it back").
 
 The drive is known by a small file on it, never by where it's plugged in: a
 folder under /Volumes with no drive behind it would be on this Mac's own disk.
