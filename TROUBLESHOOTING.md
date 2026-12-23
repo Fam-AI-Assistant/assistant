@@ -27,6 +27,8 @@ happened. `CLAUDE.md` here tells it how to go about it.
 | The install stopped, or seems stuck | The card beside the orb says why; press Go on. With no orb, `./start.sh status` says where, and `./start.sh` goes on from there |
 | You closed the install's card | Right-click the orb; it's in the menu |
 | You clicked Always Allow when macOS asked for the password | In Keychain Access, delete the certificate "Assistant, made on this Mac" with its key. Then `./start.sh` |
+| It says a package is missing or damaged | `./start.sh` puts back only what's wrong |
+| An update or setup says the orb wasn't signed | The one from before stays. Sit at the Mac, type `./start.sh` in Terminal, and answer both password boxes with Allow |
 | Setup's window doesn't open, or says it stopped | Press Try again, or type `./setup.sh`: it's the same questions |
 | Setup says it only runs in a Terminal window | It was started from Claude Code. Open Terminal yourself and type it there |
 | `./update.sh` says files here have been changed | You or your Claude Code changed the program, and it won't write over that. Open Claude Code in this folder and say, "Bring in the new release and keep my changes" |
@@ -61,7 +63,7 @@ happened. `CLAUDE.md` here tells it how to go about it.
 
 | What you see | What to try |
 |---|---|
-| The orb is gone | It was quit. Open it from the Applications folder in your home folder |
+| The orb is gone | Just after a restart, give it a minute. Otherwise it was quit: open it from the Applications folder in your home folder |
 | The orb says the assistant isn't running | If it should start with the Mac: `.venv/bin/python -m assistant.main agents install`. If you start it yourself: `./run.sh` |
 | "It's already running" | It started when you logged in, so there's no need for `./run.sh` |
 | Something didn't come back after a restart | `./setup.sh open last check` says what isn't running |
@@ -82,6 +84,7 @@ happened. `CLAUDE.md` here tells it how to go about it.
 | What you see | What to try |
 |---|---|
 | A backup isn't working | `.venv/bin/python -m assistant.backups` says why. Is the drive plugged in? If macOS keeps it out: System Settings, Privacy & Security, Files & Folders, Removable Volumes |
+| You got it back from a backup, and the drive's backup isn't working | A backup never has its own password in it. `./setup.sh open backups`, and type it again |
 | GitHub's says it isn't signed in | In Terminal, `gh auth login`, as yourself |
 | Something wasn't sent to GitHub | It looked like it had a password in it. `.venv/bin/python -m assistant.backups` says which. If there really is one, move it to your password manager |
 | You need to get something back | `docs/guide.md`, "Backups, and getting it back" |

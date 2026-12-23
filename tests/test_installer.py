@@ -442,6 +442,7 @@ case "$*" in
   "-m assistant.models") [ ! -e "$WORLD/offline" ] ;;
   "-m assistant.install_steps run") exec ./install.sh --with-orb ;;
   "-m assistant.install_steps set-up") [ -e "$WORLD/set-up" ] ;;
+  "-m assistant.install_steps damaged") [ ! -e "$WORLD/damaged" ] || cat "$WORLD/damaged" ;;
   "-m assistant.line_quiet") [ ! -e "$WORLD/busy" ] ;;
   "-m assistant.release_update") if [ -e "$WORLD/newer" ]; then cp "$WORLD/newer" release.json; fi ;;
   *ASKS_TWICE*) echo "ASKS TWICE" ;;
@@ -455,6 +456,8 @@ STAND_INS = {
     "df": 'echo head; echo "disk 500 1 ${FREE:-100} 1%"',
     "claude": 'echo "claude $* key=${ANTHROPIC_API_KEY:-none}" >> "$SAID"; echo "{\\"loggedIn\\": ${SIGNED:-true}}"',
     "caffeinate": 'shift; exec "$@"',
+    "xcode-select": '[ -e "$WORLD/apples-tools" ]',
+    "install_name_tool": 'echo "APPLE ASKS" >> "$SAID"',
     "launchctl": '[ -e "$WORLD/started" ]',
     "curl": 'echo "curl $*" >> "$SAID"; [ ! -e "$WORLD/offline" ] || exit 6\n'
             'while [ $# -gt 0 ]; do if [ "$1" = -o ]; then cp "$WORLD/uv.tar.gz" "$2"; fi; shift; done',
@@ -467,7 +470,7 @@ UV = r'''#!/bin/bash
 echo "uv $*" >> "$SAID"
 echo "uv keeps things in $UV_CACHE_DIR and $UV_PYTHON_INSTALL_DIR" >> "$SAID"
 case "$1" in
-  venv) mkdir -p .venv/bin; cp "$WORLD/python" .venv/bin/python ;;
+  venv) mkdir -p .venv/bin; cp "$WORLD/python" .venv/bin/python; install_name_tool -id x y ;;
   pip) while [ -e "$WORLD/slow" ]; do sleep 0.05; done; [ ! -e "$WORLD/offline" ] ;;
 esac
 '''
@@ -546,6 +549,26 @@ class Scripts(unittest.TestCase):
         self.assertEqual(self.run_it("start.sh")[0], 0)
         self.until(0)
         self.assertEqual(self.ran().count("curl "), 1)
+
+    def test_a_damaged_package_is_put_in_again(self):
+        """uv alone takes one for whole as long as its own list is there, so ./start.sh never mended it."""
+        self.assertEqual(self.run_it("install.sh")[0], 0)
+        self.assertNotIn("--reinstall-package", self.ran())
+        (self.world / "damaged").write_text("kokoro\ntorch\n")
+        self.assertEqual(self.run_it("install.sh")[0], 0)
+        self.assertRegex(self.ran(), r"uv pip sync .*--require-hashes .*--reinstall-package kokoro --reinstall-package torch requirements\.txt")
+        (self.world / "damaged").unlink()
+        (self.world / "damaged").mkdir()                                    # looking for them fails, so it isn't said to be all here
+        code, said = self.run_it("install.sh")
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("== Installed", said)
+
+    def test_a_mac_without_apples_developer_tools_isnt_asked_for_them(self):
+        self.assertEqual(self.run_it("install.sh", "--tools")[0], 0)
+        self.assertNotIn("APPLE ASKS", self.ran())
+        self.now("apples-tools")
+        self.assertEqual(self.run_it("install.sh", "--tools")[0], 0)
+        self.assertIn("APPLE ASKS", self.ran())
 
     def test_nothing_is_changed_on_a_mac_it_cant_live_on(self):
         for env, why in (({"CHIP": "x86_64"}, "Apple silicon"), ({"MACOS": "14.7"}, "macOS 15"),
@@ -928,7 +951,7 @@ class Watched(unittest.TestCase):
     def test_always_allow_is_passed_on(self):
         self.script("install.sh", INSTALL.replace("The orb is built: x", orb_build.ALWAYS_ALLOWED))
         self.go()
-        self.assertEqual(steps.record()["trouble"], orb_build.ALWAYS_ALLOWED)
+        self.assertIn(orb_build.ALWAYS_ALLOWED, steps.record()["trouble"])
 
     def test_one_that_nobody_was_watching_is_picked_up(self):
         (self.app / "wait-packages").touch()
@@ -984,6 +1007,26 @@ class Watched(unittest.TestCase):
         with mock.patch.object(steps.json_state, "write", side_effect=OSError(28, "full")), contextlib.redirect_stdout(out):
             self.assertEqual(self.go(), 0)
         self.assertEqual(out.getvalue().count("couldn't be saved for the orb"), 1)
+
+    def test_a_package_with_a_file_gone_or_cut_short_is_damaged(self):
+        at = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, at)
+        for name in ("whole", "gone", "short", "unlisted", "unnamed"):
+            (at / f"{name}-1.0.dist-info").mkdir()
+            (at / f"{name}-1.0.dist-info" / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n")
+            (at / f"{name}-1.0.dist-info" / "RECORD").write_text(
+                f"{name}.py,sha256=x,5\n__pycache__/{name}.cpython-312.pyc,,\n{name}-1.0.dist-info/RECORD,,\n")
+            (at / f"{name}.py").write_text("x = 1")
+        (at / "gone.py").unlink()
+        (at / "short.py").write_text("x")
+        (at / "unlisted-1.0.dist-info" / "RECORD").write_text("")           # a power cut can leave either one empty
+        (at / "unnamed-1.0.dist-info" / "METADATA").write_text("")
+        (at / "unnamed.py").unlink()
+        with mock.patch.object(steps.sysconfig, "get_path", return_value=str(at)):
+            self.assertEqual(steps.damaged(), ["gone", "short", "unlisted", "unnamed"])
+            (self.app / "requirements.txt").write_text("")
+            with mock.patch.object(models, "missing", return_value=False), mock.patch.object(orb_build, "ORB_APP", self.app / "no"):
+                self.assertIn("4 of its Python packages are missing, damaged", steps.problems()[0])
 
     def test_whats_missing_is_said(self):
         with (mock.patch.object(models, "missing", return_value=False),
@@ -1082,7 +1125,7 @@ class Kept(unittest.TestCase):
     def test_nothing_asks_and_nothing_is_piped_into_a_shell(self):
         for name in ("start.sh", "install.sh", "update.sh"):
             text = "\n".join(line for line in (REPO / name).read_text().splitlines() if not line.startswith("#"))
-            self.assertNotRegex(text, r"\bread -|\bselect\b|\|\s*(ba|z)?sh\b", name)
+            self.assertNotRegex(text, r"\bread -|(?<!-)\bselect\b|\|\s*(ba|z)?sh\b", name)
         install = (REPO / "install.sh").read_text()
         self.assertRegex(install, r'UV_SHA256="[0-9a-f]{64}"')
         self.assertRegex(install, r"uv-aarch64-apple-darwin\.tar\.gz")

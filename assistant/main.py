@@ -868,6 +868,8 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
             f.write(plistlib.dumps(plist))
         os.replace(tmp, path)
         setup_record.note("service", plist["Label"], f"{what}, from {path}")
+        with contextlib.suppress(OSError):    # a link somebody put there, say: it still starts
+            private_logs.make(plist["StandardOutPath"])      # macOS would make it open to others
         ok = False
         for attempt in range(3):
             if launchctl(["bootstrap", _target(), str(path)]):
@@ -880,12 +882,14 @@ def install_agents(folder: Path = AGENTS, launchctl=_launchctl, python: str | No
     return said
 
 
-def remove_agents(folder: Path = AGENTS, launchctl=_launchctl) -> list[str]:
-    """Stops the watch, then the orb and the program, and takes them all out."""
+def remove_agents(folder: Path = AGENTS, launchctl=_launchctl, sleep=time.sleep) -> list[str]:
+    """Stops the watch, then the orb and the program, and takes them all out.
+    It waits until they've ended: what comes next may be putting their folder away."""
     said = []
     for kind in reversed(AGENT_KINDS):        # the watch first, so it doesn't start the others again
         label = line_watchdog.label(kind)
         launchctl(["bootout", _target(label)])
+        _gone(launchctl, label, sleep)
         path = folder / f"{label}.plist"
         gone = path.exists()
         path.unlink(missing_ok=True)

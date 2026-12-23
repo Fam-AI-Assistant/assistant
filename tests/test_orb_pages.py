@@ -1691,6 +1691,62 @@ class TheSetupWindow(Orb):
         self.open()                           # it's open already
         self.assertEqual(self.do("return [spawned.length, theSetups.length];"), [1, 1])
 
+    def test_it_gets_the_keyboard_even_when_macos_holds_it_back(self):
+        self.do("app.stuck = true;")
+        self.open()
+        self.assertFalse(self.do("return setupNow().focused;"))
+        self.assertEqual(self.do("pass(600); return [app.hides, app.shows, setupNow().focused];"), [1, 1, True])
+        self.do("pass(5000);")
+        self.open()                           # and one that has it is left where it is
+        self.assertEqual(self.do("pass(600); return [app.hides, theSetups.length];"), [1, 1])
+
+    def test_an_alert_never_covers_its_buttons(self):
+        self.do("area.width = 1024; area.height = 713;")                     # a small screen, with room for no two of them
+        for orb in ((742, 350), (700, 440), (0, 300), (440, 40)):
+            self.do(f"theWindow.bounds.x = {orb[0]}; theWindow.bounds.y = {orb[1]};")
+            self.open()
+            self.do('put("orb/alerts/aaaaaaaaaaaa.json", {go: "g1", at: clock.now / 1000, title: "x", text: "y"}); pass(900);')
+            self.do("cardsNow().high = 340; put('orb/alerts/bbbbbbbbbbbb.json', {go: 'g2', at: clock.now / 1000, title: 'x', text: 'z'}); pass(900);")
+            card, setup = self.do("return [theCards.at(-1).bounds, setupNow().bounds];")
+            across = min(card["x"] + card["width"], setup["x"] + setup["width"]) - max(card["x"], setup["x"])
+            foot = setup["y"] + setup["height"]
+            down = min(card["y"] + card["height"], foot) - max(card["y"], foot - 70)
+            self.assertFalse(across > 0 and down > 0, (orb, card, setup))
+            self.assertGreaterEqual(card["x"], 0)
+            self.assertLessEqual(card["x"] + card["width"], 1024)
+            self.do('for (const it of ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]) files.delete(`${HOME}/orb/alerts/${it}.json`); setupNow().close(); pass(900);')
+
+    def test_nor_does_the_installs_card_and_making_it_bigger_counts(self):
+        over = """pass(50); const s = setupNow().bounds, foot = {...s, y: s.y + s.height - 70, height: 70};
+                  return [theCards.at(-1), installNow()].map(({bounds: o}) =>
+                    Math.min(o.x + o.width, foot.x + foot.width) > Math.max(o.x, foot.x)
+                    && Math.min(o.y + o.height, foot.y + foot.height) > Math.max(o.y, foot.y));"""
+        self.do("area.width = 1024; area.height = 713; theWindow.bounds = {...theWindow.bounds, x: 720, y: 205};")
+        self.open()
+        self.do("""put("orb/alerts/aaaaaaaaaaaa.json", {go: "g1", at: clock.now / 1000, title: "x", text: "y"});
+                   put("orb/install.json", {go: "g1", what: "wake", state: "working", at: clock.now / 1000, pid: 77, title: "Learning it",
+                     steps: [{name: "One", state: "now"}], words: "", ask: "", trouble: "", type: "", amount: 0.25}); pass(900);""")
+        self.assertEqual(self.do("Object.assign(setupNow().bounds, {width: 700, height: 600}); setupNow().say('resized');" + over), [False, False])
+        self.do("""cardsNow().high = 540; Object.assign(setupNow().bounds, {width: 560, height: 640});
+                   put("orb/alerts/bbbbbbbbbbbb.json", {go: "g2", at: clock.now / 1000, title: "x", text: "z"}); pass(900);""")
+        for orb, setup in ((0, 460), (720, 0)):
+            self.assertEqual(self.do(f"Object.assign(theWindow.bounds, {{x: {orb}, y: 145}}); Object.assign(setupNow().bounds, {{x: {setup}, y: 25}});"
+                                     "setupNow().say('moved');" + over), [False, False], (orb, setup))
+
+    def test_a_click_that_didnt_count_brings_it_the_keyboard(self):
+        self.open()
+        self.do(f"""pass(600); asks({self.ASKING}); setupNow().focused = false; app.stuck = true;
+                    clickSetup("Go on"); clickSetup("Go on"); pass(600);""")
+        self.assertEqual(self.answers(), [])
+        self.assertEqual(self.do("return [app.hides, app.shows, setupNow().focused];"), [1, 1, True])
+        self.do('clickSetup("Go on");')
+        self.assertEqual(len(self.answers()), 1)
+
+    def test_closed_while_its_out_of_sight_the_orb_still_comes_back(self):
+        self.do("app.stuck = true;")
+        self.open()
+        self.assertEqual(self.do("pass(300); setupNow().close(); pass(600); return [app.hides, app.shows];"), [1, 1])
+
     def test_it_opens_where_the_orb_doesnt_cover_it(self):
         for orb, x in ((1108, 440), (0, 440), (700, 132), (440, 748), (560, 868), (600, 32)):
             self.do(f"theWindow.bounds.x = {orb};")

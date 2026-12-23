@@ -324,6 +324,13 @@ class Setup(Typed):
         program.install_agents.assert_called_once()
         program.remove_agents.assert_called_once()                         # nothing there to take out
 
+    def test_return_keeps_the_yes_a_backup_brought_back(self):
+        self.run_it(self.HOUSEHOLD, keys=["", "", ""])
+        self.agents.clear()                                                # stopped first, as the guide says to
+        undo("start")
+        self.run_it([""])
+        self.assertEqual(self.agents, ["main", "watchdog"])
+
     def test_changing_who_is_listed_asks_the_mac_question_again(self):
         typed = self.alone(["no", "read", "read", *[""] * 8], start=["no"])
         self.run_it(typed, keys=["", "", ""])

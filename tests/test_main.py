@@ -958,7 +958,14 @@ class Launch(Case):
         got = plistlib.loads((self.folder / f"{main_label}.plist").read_bytes())
         self.assertEqual(got["Label"], main_label)
         self.assertEqual((self.folder / f"{main_label}.plist").stat().st_mode & 0o777, 0o644)
+        self.assertEqual(Path(got["StandardOutPath"]).stat().st_mode & 0o777, 0o600)       # before macOS writes to it
         self.assertEqual([p.name for p in self.folder.iterdir() if p.name.startswith(".")], [])
+
+    def test_a_log_somebody_linked_elsewhere_doesnt_leave_it_stopped(self):
+        logs = main.private_logs.owner_only(main.private_logs.HOME / "logs")
+        (logs / "main.out").symlink_to("elsewhere.out")
+        self.addCleanup((logs / "main.out").unlink)
+        self.assertIn("and started", self.install()[0])
 
     def test_starting_again_waits_for_macos_to_let_go(self):
         still = {"n": 3}
@@ -1009,7 +1016,7 @@ class Launch(Case):
         self.assertEqual(pid, 515)
         self.assertFalse(any(c[0] == "bootstrap" for c in self.calls[:after]))       # before the new one starts
         self.ended.clear()
-        main.remove_agents(self.folder, launchctl=lambda args: True)
+        main.remove_agents(self.folder, launchctl=lambda args: args[0] != "print")
         self.assertEqual(len(self.ended), 1)
 
     def test_an_orb_with_something_wrong_starts_nothing(self):
@@ -1027,8 +1034,8 @@ class Launch(Case):
         self.assertEqual(main.agents_set(self.folder), ["main", "watchdog"])
         self.calls.clear()
         said = main.remove_agents(self.folder, self.launchctl)
-        self.assertEqual([c[1].rsplit("/", 1)[1] for c in self.calls],
-                         [line_watchdog.label(k) for k in ("watchdog", "orb", "main")])
+        self.assertEqual([(c[0], c[1].rsplit("/", 1)[1]) for c in self.calls],           # each has ended before the next
+                         [(what, line_watchdog.label(k)) for k in ("watchdog", "orb", "main") for what in ("bootout", "print")])
         self.assertFalse(any(p.suffix == ".plist" for p in self.folder.iterdir()))
         self.assertEqual(["taken out" in s for s in said], [True, False, True])
         self.assertTrue(all("not set up" in s for s in main.remove_agents(self.folder, self.launchctl)))

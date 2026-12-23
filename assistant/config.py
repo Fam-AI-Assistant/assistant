@@ -41,6 +41,8 @@ from assistant import json_state, private_logs
 
 REPO = Path(__file__).resolve().parent.parent
 HOME = private_logs.HOME
+# Where Claude Code's own installer and Homebrew put it: not every Terminal looks there.
+TOOLS_ARE_IN = f"{Path.home()}/.local/bin:/opt/homebrew/bin:/usr/local/bin"
 # The orb, the app orb_build.py makes on this Mac. Its file name stays the
 # same whatever the assistant is called; a second assistant here has its own.
 ORB_APP = Path.home() / "Applications" / (
@@ -316,7 +318,7 @@ def load() -> dict:
             problems.append(f"{k} has a value that doesn't fit")
             cfg[k] = DEFAULTS[k]
         cfg[k] = os.path.expanduser(cfg[k])
-    cfg["cli_path"] = cfg["cli_path"] or shutil.which("claude") or ""
+    cfg["cli_path"] = cfg["cli_path"] or shutil.which("claude") or shutil.which("claude", path=TOOLS_ARE_IN) or ""
     sound = cfg["thinking_sound"]
     cfg["thinking_sound"] = str(REPO / sound) if sound and not os.path.isabs(sound) else sound
     return cfg

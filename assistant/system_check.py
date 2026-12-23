@@ -201,7 +201,8 @@ def privacy(now: float | None = None) -> tuple[list[str], list[str]]:
     if not private_logs.is_private(home):
         return ["the assistant's own folder can be opened by other accounts on this Mac. Running "
                 "python -m assistant.system_check tighten closes it"], []
-    opened = private_logs.open_entries(home)
+    window = home / "orb" / "window"          # in folders in here the orb's browser keeps its things, with modes of its own
+    opened = [p for p in private_logs.open_entries(home) if window not in p.parent.parents]
     if opened:
         return [f"{len(opened)} thing{'s' if len(opened) != 1 else ''} inside the assistant's own folder can be "
                 "opened by other accounts on this Mac. Running python -m assistant.system_check tighten closes "

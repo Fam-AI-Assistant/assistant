@@ -184,9 +184,9 @@ Terminal (in Applications, Utilities) and type each command.
    "Assistant, made on this Mac" with its key, then run `./start.sh` again.
 3. **Set it up.** Press **Set it up** on the card beside the orb. A window asks
    one question at a time, and only your own clicks and typing in it count. Close
-   it any time: what's finished is kept, and it picks up from there. Later,
-   right-click the orb and choose "Change how it's set up..." to change just one
-   thing.
+   it any time: what's finished is kept. To go on, right-click the orb and choose
+   "Set it up...", and it picks up from there. Once it's all done, that line says
+   "Change how it's set up...", to change just one thing.
 
    Would you rather type? `./setup.sh` in Terminal asks the same questions. It
    won't run from Claude Code.

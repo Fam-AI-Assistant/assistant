@@ -527,13 +527,13 @@ def recap(s: Session, part: str) -> Asking:
         s.say("There's no way for a morning recap to reach you yet, so it's off. It takes the morning briefing opened at the "
               "Mac (the Mac step), or email alerts that work (the step before). Once there's one, setup asks about this.")
         return True
-    where = " and ".join(x for x in ("in the Mac's Messages" if lines else "", "by email" if by_email else "") if x)
+    where = " and ".join(x for x in ("in its own messages at the Mac (not Apple's Messages)" if lines else "", "by email" if by_email else "") if x)
     if not (yield yes_no("morning recap", "Send you one each morning?", bool(now["on"]), title="A morning recap", card=card(
             "Once a day, a few sentences: the weather, what it did overnight, what's waiting for you, and today's reminders. "
             "If you opened the morning briefing at the Mac, that's made with it.",
             "This Mac awake at the time, and the briefing opened at the Mac, or alert email that works.",
             "yes, if you like to start the day that way.",
-            "When it goes in the Mac's Messages, anyone at the Mac can read it."),
+            "In its messages at the Mac, anyone at the Mac can read it."),
             about=(Now(f"Yours would come {where}."),))):
         config.apply(morning={"on": False})
         return True
@@ -676,6 +676,8 @@ def _drive(s: Session) -> Asking:
         there = same and saved(backups.SECRET)
         password = yield from _drive_password(there)
         if password is None:
+            if now["on"] and not saved(backups.SECRET):          # what a backup brought back never has it
+                s.say("No backup is made until it has its password. ./setup.sh open backups asks for it again.")
             return bool(now["on"])
         s.say("Making the first one. macOS may ask whether it may use the drive: click Allow. This can take a few minutes...")
         try:

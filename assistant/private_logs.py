@@ -85,6 +85,15 @@ def append(path: Path | str, line: str) -> None:
         f.write(line.rstrip("\n") + "\n")
 
 
+def make(path: Path | str) -> None:
+    """An empty file if there's none, closed either way: for what something else writes to."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+
+
 def is_private(path: Path | str) -> bool:
     """A plain file or folder of ours that nobody else has any access to."""
     try:

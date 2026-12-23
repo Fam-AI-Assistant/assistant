@@ -936,6 +936,17 @@ class SelfCheck(UpCase):
             system_check.main(["tighten"])
         self.assertEqual(system_check.privacy()[0], [])
 
+    def test_what_the_orbs_browser_keeps_isnt_a_fault(self):
+        window = private_logs.owner_only(private_logs.HOME / "orb" / "window")
+        (window / "Code Cache").mkdir(mode=0o700)
+        (window / "Code Cache" / "x.cache").write_text("")
+        os.chmod(window / "Code Cache" / "x.cache", 0o644)
+        self.assertEqual(system_check.privacy()[0], [])
+        (window / "setup.key").write_text("")                             # ours, so it counts
+        os.chmod(window / "setup.key", 0o644)
+        self.assertIn("1 thing inside", system_check.privacy()[0][0])
+        os.unlink(window / "setup.key")
+
     def test_low_space_and_stopped_parts_are_needs_doing(self):
         all_beating(but=("panels",))
         with mock.patch.object(system_check, "_free_gb", return_value=5.0):

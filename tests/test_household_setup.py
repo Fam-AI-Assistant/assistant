@@ -238,6 +238,21 @@ class TheStep(Asked):
             self.go({"who": [who, ""]})
         self.assertEqual((before, self.told), (all_of_it(), []))
 
+    def test_somebody_is_picked_by_their_name_too(self):
+        """It's what anybody would type. It's never in what's put in a file for the screen."""
+        them = sp._others()
+        for n, p in enumerate(them, 1):
+            for typed in (p.name, p.name.split()[0].lower(), str(n)):
+                asked = next(sp._which("Who changes?"))
+                self.assertEqual(asked.read(typed), p.id)
+                self.assertNotIn(p.name.split()[0], str(asked.shown()["picks"][n]["word"]))
+        twins = [hh.Person("a", "Pat Example", hh.ADULT), hh.Person("b", "Pat Other", hh.ADULT)]
+        self.assertEqual(sp.called(1, twins[0], twins), ("1", "pat example"))        # which Pat? so it isn't taken
+        twins[1] = hh.Person("b", "Pat  example", hh.KID)
+        self.assertEqual(sp.called(1, twins[0], twins), ("1",))                      # nor a whole name two of them have
+        junior = hh.Person("c", "Pat Example Jr.", hh.ADULT)
+        self.assertIn("pat example jr", sp.called(1, junior, [junior, *twins]))     # as it's read when typed
+
     def test_one_of_them_changes_only_that(self):
         APhone("Alex's phone", "alex@example.com").paired("alex-phone")
         before = vars(self.given("alex"))

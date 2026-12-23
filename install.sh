@@ -27,6 +27,8 @@
 # is kept in this folder with the Python it brings, every download is checked,
 # it can build the orb, and it can be run again wherever it stopped.
 # Changed 2026-12-22: it says when it got to its end, for the orb's card.
+# Changed 2026-12-23: a Mac without Apple's developer tools isn't asked for them,
+# and a package with files missing or cut short is put in again.
 #
 # Brings everything the assistant needs to this Mac. ./start.sh is the usual way
 # in: it looks the Mac over first, then runs this in the background. Running it
@@ -111,7 +113,18 @@ fi
 export UV_CACHE_DIR="$PWD/.tools/cache" UV_PYTHON_INSTALL_DIR="$PWD/.tools/python"
 export UV_PYTHON_PREFERENCE="only-managed" UV_NO_CONFIG=1
 step "Python (about 25 MB)"
-"$uv" venv --quiet --allow-existing --python "$PYTHON_VERSION" .venv      # uv checks what it brings
+# uv ends by running install_name_tool, one of Apple's developer tools, on the
+# Python it brought. A Mac without those puts up a window that offers them. It's
+# only for building programs against this Python, which nothing here does, so
+# there uv gets one that does nothing.
+without=""
+if ! xcode-select -p >/dev/null 2>&1; then
+  without="$PWD/.tools/without:"
+  mkdir -p .tools/without
+  printf '#!/bin/sh\nexit 0\n' > .tools/without/install_name_tool
+  chmod 755 .tools/without/install_name_tool
+fi
+PATH="$without$PATH" "$uv" venv --quiet --allow-existing --python "$PYTHON_VERSION" .venv      # uv checks what it brings
 PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin" .venv/bin/python -m assistant.setup_record installed
 if [ -n "$tools_only" ]; then
   exit 0
@@ -129,13 +142,21 @@ fi
 # Ready-made packages only, each at its checksum. docopt has none, so it's put
 # together here, by the setuptools requirements.txt lists, checked the same way.
 step "every Python package (about 2 GB)"
-"$uv" pip sync --quiet --python .venv/bin/python --require-hashes --only-binary :all: --no-binary docopt \
-  --build-constraints requirements.txt requirements.txt
+packages() {
+  "$uv" pip sync --quiet --python .venv/bin/python --require-hashes --only-binary :all: --no-binary docopt \
+    --build-constraints requirements.txt "$@" requirements.txt
+}
+packages
+# uv takes a package for whole if its own list is there, whatever became of its files since.
+damaged="$(.venv/bin/python -m assistant.install_steps damaged)"
+again=()
+for name in $damaged; do again+=(--reinstall-package "$name"); done
+if [ "${#again[@]}" -gt 0 ]; then packages "${again[@]}"; fi
 
 if [ -n "$models" ]; then
   step "the speech models (about 800 MB)"
   .venv/bin/python -m assistant.models
-  .venv/bin/python -c 'from assistant import ears, mouth; ears.warm(); mouth.warm()'
+  .venv/bin/python -W ignore -c 'from assistant import ears, mouth; ears.warm(); mouth.warm()'      # its libraries warn their own makers
 fi
 
 rm -f .tools/unfinished
@@ -148,4 +169,5 @@ if [ -n "$orb" ]; then
   exit 4
 fi
 echo "== Installed =="
+if .venv/bin/python -m assistant.install_steps set-up; then exit 0; fi
 echo "Next, set it up: press Set it up on the card beside the orb, or type ./setup.sh in a Terminal window in this folder."

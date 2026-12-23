@@ -36,6 +36,7 @@ package is here.
 from __future__ import annotations
 
 import contextlib
+import csv
 import fcntl
 import importlib.metadata
 import json
@@ -45,6 +46,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 from pathlib import Path
@@ -392,7 +394,7 @@ def _watch(shown: Shown, child: subprocess.Popen | None, orb_was: int, sleep) ->
 def _finish(shown: Shown, code: int) -> None:
     log = _read("install.log")
     if code == 0:
-        warned = orb_build.ALWAYS_ALLOWED if orb_build.ALWAYS_ALLOWED in log else ""
+        warned = f"{orb_build.ALWAYS_ALLOWED} TROUBLESHOOTING.md says how to undo that." if orb_build.ALWAYS_ALLOWED in log else ""
         if set_up():
             shown.done("Everything is here, and as it should be.", trouble=warned)
         else:
@@ -572,18 +574,48 @@ def _make_wake() -> tuple[Aside, int]:
 
 # ---- what's here and what isn't ---------------------------------------------------------------------------------
 
+def _whole(package: importlib.metadata.Distribution) -> bool:
+    """Whether every file it came with is here, at its size. What Python makes
+    of them itself (__pycache__) comes and goes. With no list of them, or an
+    empty one, there's no telling, so it isn't."""
+    listed = (package.read_text("RECORD") or "").splitlines()
+    for name, _, size in csv.reader(listed):
+        if "__pycache__" in name:
+            continue
+        try:
+            now = os.stat(package.locate_file(name)).st_size
+        except OSError:
+            return False
+        if size and int(size) != now:
+            return False
+    return bool(listed)
+
+
+def damaged() -> list[str]:
+    """The packages that are here at the right version with files of theirs missing or cut short. uv goes by each
+    one's own list, so it takes those for whole: install.sh has it put them in again."""
+    out = []
+    for folder in Path(sysconfig.get_path("purelib")).glob("*.dist-info"):
+        with contextlib.suppress(ValueError):
+            if _whole(importlib.metadata.Distribution.at(folder)):
+                continue
+        out.append(folder.name.partition("-")[0])       # what's in it may be gone too
+    return sorted(out)
+
+
 def _packages_wrong() -> int:
-    """How many of the packages requirements.txt lists are missing, or aren't that version."""
+    """How many of the packages requirements.txt lists are missing, damaged, or aren't that version."""
     listed = re.findall(r"^([A-Za-z0-9._-]+)==(\S+)(.*)", (REPO / "requirements.txt").read_text(encoding="utf-8"), re.M)
-    wrong = 0
+    wrong = set(damaged())
     for name, version, where in listed:
         if "'linux' in" in where:             # never put on a Mac
             continue
         try:
-            wrong += importlib.metadata.version(name) != version
+            if importlib.metadata.version(name) != version:
+                wrong.add(name)
         except importlib.metadata.PackageNotFoundError:
-            wrong += 1
-    return wrong
+            wrong.add(name)
+    return len({re.sub(r"[-_.]+", "-", name).lower() for name in wrong})
 
 
 def problems() -> list[str]:
@@ -598,7 +630,7 @@ def problems() -> list[str]:
     out = []
     wrong = _packages_wrong()
     if wrong:
-        out.append(f"{wrong} of its Python packages {'is' if wrong == 1 else 'are'} missing, or not the version it was "
+        out.append(f"{wrong} of its Python packages {'is' if wrong == 1 else 'are'} missing, damaged, or not the version it was "
                    "tested with. ./start.sh brings the right ones")
     if models.missing():
         out.append("its listening or voice files aren't all here. ./start.sh brings them")
@@ -614,6 +646,9 @@ def main(argv: list[str]) -> int:
         return ways[tuple(argv)]()
     if argv == ["set-up"]:                    # start.sh
         return 0 if set_up() else 1
+    if argv == ["damaged"]:                   # install.sh
+        print("\n".join(damaged()))
+        return 0
     if argv == ["finished"]:                  # install.sh
         finished()
         return 0

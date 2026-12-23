@@ -12,8 +12,11 @@ on.
 **These are suggestions, not rules.** It's your Mac and your code. Where a choice
 has a risk, it's said once, and then it's yours.
 
-**Nobody has followed this guide from the first line to the last yet.**
-[Tested versions](tested-versions.md) says what has been tried, and on what.
+**No person has followed this guide from the first line to the last yet.** The Claude
+Code that helped write it went through installing, setup, changing answers, repair,
+updating, getting it back and taking it off, on a new virtual Mac, with a stand-in
+answering for Claude. [Tested versions](tested-versions.md) says what that covered and
+what it couldn't.
 
 1. [Before you install](#1-before-you-install)
 2. [Putting it on the Mac](#2-putting-it-on-the-mac)
@@ -508,7 +511,9 @@ delete nothing before step 6.
   LiveKit. Delete the app password for the alert email at your mail service.
 - **Gmail and Google Calendar,** at claude.ai, under Settings, Connectors.
 - **What macOS remembers.** The assistant's name can stay in the lists under
-  Privacy & Security. With the app gone it does nothing.
+  Privacy & Security. In the Library folder of your home folder there's a small
+  settings file, `Preferences/local.assistant.orb.plist`, and an empty folder,
+  `Logs/Assistant`. With the app gone they do nothing, and you can delete both.
 - **Tailscale and Xcode,** if you got them only for this.
 
 **Check:** restart the Mac. There's no orb, nothing of its in the menu bar, and

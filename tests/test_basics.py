@@ -7,8 +7,11 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -36,6 +39,16 @@ class Settings(unittest.TestCase):
         c = config.load()
         self.assertEqual((c["permission_mode"], c["mic_mode"], c["problems"]), ("ask", "ptt", []))
         self.assertTrue(c["agent_dir"].startswith("/"))
+
+    def test_claude_code_is_found_where_its_installer_puts_it(self):
+        """A Terminal that doesn't look there isn't told it's missing."""
+        where = Path(tempfile.mkdtemp()) / "claude"
+        self.addCleanup(shutil.rmtree, where.parent)
+        where.write_text("#!/bin/sh\n")
+        where.chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                mock.patch.object(config, "TOOLS_ARE_IN", str(where.parent)):
+            self.assertEqual(config.load()["cli_path"], str(where))
 
     def test_a_wrong_value_falls_back_alone(self):
         private_logs.write(self.f, json.dumps({

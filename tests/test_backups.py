@@ -663,6 +663,12 @@ class InSetup(World):
         self.assertEqual(s.question.key, "backups.github")
         self.assertEqual(config.load()["backups"]["drive"]["name"], "Stick")
 
+    def test_what_a_backup_brought_back_needs_its_password_again(self):
+        self.through("backups", "yes", "Stick", WORDS, WORDS, "no")
+        credentials.forget(backups.SECRET)
+        self.through("backups", "", "", "", "")
+        self.assertIn("No backup is made until it has its password", " ".join(self.said))
+
     def test_github(self):
         s = self.through("backups", "no", "yes", "")
         now = config.load()["backups"]["github"]

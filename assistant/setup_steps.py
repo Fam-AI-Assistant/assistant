@@ -480,7 +480,8 @@ def _memory(s: Session, part: str) -> Asking:
         "Obsidian isn't here yet, and it's how you see what your assistant remembers. Setup can bring it from its makers "
         "(about 230 MB, from their releases on GitHub), check that it's really theirs and put it in Applications.",
         "It's free, it's an app of its own with its own terms (obsidian.md/terms), and it keeps itself up to date.",
-        "Then it opens on your notes, in front of this. Setup is still here behind it: move Obsidian aside to go on.")))
+        "Then it opens on your notes, in front of this. Setup is still here behind it: move Obsidian aside to go on, or "
+        "right-click the orb and choose the setup line.")))
     moved = folder != Path(was)
     if moved:
         config.apply(agent_dir=_short(str(folder)))
@@ -703,8 +704,8 @@ def _start(s: Session, part: str) -> Asking:
     if already:
         yes = yield yes_no("start", "Start the assistant whenever you log in to this Mac?", True, about=(
             Now("It does that now. No takes that out, and stops it."),))
-    else:                                     # no answer keeps an earlier no
-        yes = yield yes_no("start", "Start the assistant whenever you log in to this Mac?", "start" not in s.answers)
+    else:                                     # no answer keeps the one from before, also in what a backup brought back
+        yes = yield yes_no("start", "Start the assistant whenever you log in to this Mac?", s.answers.get("start") != "off")
     s.answers["start"] = "on" if yes else "off"
     renamed = name_the_orb(s.say)
     if yes:

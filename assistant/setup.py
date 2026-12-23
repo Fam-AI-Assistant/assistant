@@ -199,7 +199,7 @@ def what_next(where: str = "in this window") -> str:
         return ("It's set to start when you log in, but it isn't running right now. python -m assistant.main agents "
                 "install starts it")
     cfg = config.load()
-    talk = "just talk" if cfg["mic_mode"] == "open" else f"hold your talk key ({cfg['ptt_key']}) and talk"
+    talk = "just talk" if cfg["mic_mode"] == "open" else f"hold your talk key ({cfg['ptt_key'].replace('_', ' ')}) and talk"
     return (f"It's running already, so there's nothing to start. Type to it at "
             f"http://127.0.0.1:{cfg['text_chat']['port']}/ or {talk}")
 

@@ -87,6 +87,7 @@ const PANELS = {
 };
 const PANEL_LEAST = { width: 300, height: 240 };
 const SCALES = [0.85, 1, 1.2, 1.45, 1.75];    // how big its words are; the window goes with them
+const SETUP_BUTTONS = 70;                     // how high the row of buttons at its foot is (setup.css)
 const SETUP_SIZE = { width: 560, height: 640 };
 const SETUP_PAGE = "orb://app/setup.html";
 const PAGES = {                               // everything a page may load, and what each one is
@@ -136,6 +137,7 @@ const MOST_COPIED = 100000;
 const MOST_ABOUT = 120;                       // which document or line a reply is about
 const DRAFT_KEPT_MS = 60 * 60 * 1000;         // how long words typed in a panel that went away are kept for the next one
 const MOST_SAID = 1024 * 1024;                // from setup's program at once; one screen of it is a few thousand
+const UNSTUCK_MS = 250;                       // how long setup's window has to get the keyboard, and how long it's away if it didn't
 const STARTING_MS = 15000;                    // how long its button rests; by then the card says how it went
 const WOKE_MS = 15000;                        // after a sleep, everything the assistant left is old
 const BEAT_MS = 10000;                        // orb_controls.py takes one 30 seconds old for a stopped orb
@@ -443,6 +445,21 @@ function lookForAlerts() {
   }
 }
 
+// Where the alerts go while setup is open, and the install's card: where they
+// cover the least of it and of the others there, and its row of buttons last of
+// all, or nothing more could be answered.
+function clearOfSetup(x, y, height, others, a) {
+  const s = setup.win.getBounds();
+  const h = Math.min(height, a.height);
+  const shared = (X, Y, o) => Math.max(0, Math.min(X + CARDS_WIDTH, o.x + o.width) - Math.max(X, o.x))
+    * Math.max(0, Math.min(Y + h, o.y + o.height) - Math.max(Y, o.y));
+  const covers = ([X, Y]) => [s, ...others].reduce((sum, o) => sum + shared(X, Y, o), 0)
+    + 100 * shared(X, Y, { ...s, y: s.y + s.height - SETUP_BUTTONS, height: SETUP_BUTTONS });
+  const on = (Y) => Math.round(Math.max(a.y, Math.min(Y, a.y + a.height - h)));
+  const places = [y, a.y, a.y + a.height - h].flatMap((Y) => [x, a.x + a.width - CARDS_WIDTH, a.x].map((X) => [Math.round(X), on(Y)]));
+  return places.reduce((best, one) => (covers(one) < covers(best) ? one : best));
+}
+
 // Beside the orb, on the side with room for it. The install's goes under the
 // alerts, or past them if it wouldn't fit there and there's room.
 function placeCards() {
@@ -457,6 +474,7 @@ function placeCards() {
     which.setBounds({ x: Math.round(x), y: Math.round(y), width: CARDS_WIDTH, height });
     return y + height + CARDS_GAP;
   };
+  if (cards && setup) [x, top] = clearOfSetup(x, top, cardsHeight, [b], a);
   if (cards) top = set(cards, cardsHeight);
   if (!install) return placePanels();
   if (cards && top + installHeight > a.y + a.height) {
@@ -464,6 +482,7 @@ function placeCards() {
     const room = past.find((at) => at >= a.x && at + CARDS_WIDTH <= a.x + a.width);
     if (room !== undefined) [x, top] = [room, b.y];
   }
+  if (setup) [x, top] = clearOfSetup(x, top, installHeight, cards ? [b, cards.getBounds()] : [b], a);
   set(install, installHeight);
   placePanels();
 }
@@ -927,13 +946,34 @@ function besideTheOrb(b, a, width) {
     : Math.min(a.x + a.width - width, b.x + b.width + CARDS_GAP));
 }
 
+// Setup's window in front, and typed in. The click that opened it was on the
+// orb, its menu or a card, none of which take the keyboard: macOS (26.6, seen
+// on a new Mac) then has this app down as the one in front while the app isn't,
+// so asking for that changes nothing, and no click in the window counts. Out of
+// sight for a moment, orb and all, and back again is what puts it right.
+function bringUp() {
+  const mine = setup;
+  const up = () => { mine.win.show(); app.focus({ steal: true }); };
+  up();
+  if (mine.raising) return;
+  mine.raising = true;
+  setTimeout(() => {
+    if (setup !== mine || mine.win.isFocused() || resting.size) { mine.raising = false; return; }
+    app.hide();
+    setTimeout(() => {
+      app.show();
+      mine.raising = false;
+      if (setup === mine) up();
+    }, UNSTUCK_MS);
+  }, UNSTUCK_MS);
+}
+
 // `want`: "go" for setup itself, "list" for what can be changed. Only ever
 // from a click: on the card, on the menu, or on this window's own Try again.
 function openSetup(want) {
   if (resting.size || !win) return;
   if (setup) {
-    setup.win.show();
-    app.focus({ steal: true });
+    bringUp();
     return;
   }
   const b = win.getBounds();
@@ -959,16 +999,20 @@ function openSetup(want) {
     hangUp(mine);
     if (setup === mine) setup = null;
     float();
+    placeCards();
     Menu.setApplicationMenu(null);
     lookAtTheInstall();
   });
-  mine.win.once("ready-to-show", () => { mine.win.show(); app.focus({ steal: true }); });
+  mine.win.once("ready-to-show", () => { if (setup === mine) bringUp(); });
   // Pasting takes a menu that has it, even where no menu shows.
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: BUILT.name, submenu: [{ label: "Close setup", accelerator: "Command+W", click: () => mine.win.close() }] },
     { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" },
       { role: "paste" }, { role: "selectAll" }] },
   ]));
+  mine.win.on("moved", placeCards);
+  mine.win.on("resized", placeCards);
+  placeCards();                               // an alert that's up makes room
   loadIt();
   askSetup(mine);
   lookAtTheInstall();
@@ -1283,6 +1327,7 @@ ipcMain.on("setup-do", (e, n, what, words) => {
     tellSetup({ n, do: what, words: words.slice(0, MOST_TYPED) });
   } else {
     if (used && stopped && n === -1 && what === "again") askSetup(setup);
+    if (!setup.win.isFocused() && !resting.size) bringUp();      // not counted, but the next one will be
     showSetup();                              // or the page would wait for a screen that isn't coming
   }
 });

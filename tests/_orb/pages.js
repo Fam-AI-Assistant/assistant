@@ -90,7 +90,9 @@ const menus = [];
 const page = hears();                         // the page's end of what main.js sends
 const world = {};                             // what the page was given
 const app = { ...hears(), setPath() {}, setName() {}, enableSandbox() {}, requestSingleInstanceLock: () => true,
-  whenReady: () => ({ then: (fn) => fn() }), quit: () => app.say("before-quit"), focus() {} };
+  whenReady: () => ({ then: (fn) => fn() }), quit: () => app.say("before-quit"), focus() {},
+  hides: 0, stuck: false,                     // stuck: it's in front, and no window of its gets the keyboard until it's been out of sight
+  hide() { this.hides += 1; this.stuck = false; }, show() { this.shows = (this.shows || 0) + 1; } };
 const powerMonitor = { ...hears(), now: "active", getSystemIdleState: () => powerMonitor.now };
 const ipcMain = hears();
 let theWindow = null;                         // the orb's
@@ -139,7 +141,7 @@ class BrowserWindow {
   isVisible() { return this.shown; }
   destroy() { if (!this.gone) { this.gone = true; this.say("closed"); } }
   close() { this.destroy(); }
-  show() { this.shown = this.focused = true; this.say("focus"); }
+  show() { this.shown = true; this.focused = !app.stuck; this.say("focus"); }
   moveTop() { this.tops = (this.tops || 0) + 1; }
   isFocused() { return this.focused && this.how.type !== "panel"; }      // macOS never says one of those is
   setAlwaysOnTop(on) { this.over = on; }

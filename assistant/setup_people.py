@@ -672,6 +672,18 @@ def numbers(s: Session) -> Asking:
 
 # ---- the step ----------------------------------------------------------------------------------------------------------
 
+def called(n: int, person, them) -> tuple[str, ...]:
+    """What picks them besides the word shown: their number, and their name or the first of it if nobody else has that.
+    They're only taken, never listed: a question goes in a file, and nobody's name does."""
+    def full(p) -> str:
+        return " ".join(p.name.lower().split()).rstrip(".!")         # the way a typed answer is read
+
+    def first(p) -> str:
+        return full(p).partition(" ")[0]
+    return (str(n), *(of(person) for of in (full, first) if [of(p) for p in them].count(of(person)) == 1 and of(person) not in (
+        "", "nobody", "none", "no", "done", "yours", "mine")))
+
+
 def _which(ask: str) -> Asking:
     """One of the others, or None."""
     them = _others()
@@ -679,7 +691,7 @@ def _which(ask: str) -> Asking:
         return None
     got = yield Question("people.who", ask, ONE_OF, keep="nobody", no=FROM_THE_LIST, picks=(
         Pick("nobody", "nobody", also=("none", "no", "done")), *(Pick(p.id, f"{A[p.tier].partition(' ')[2]} {n}", Now(
-            f"{p.name}. {'Answered.' if p.answers.given_as else 'Not answered for yet.'}"), (str(n),)) for n, p in enumerate(them, 1))))
+            f"{p.name}. {'Answered.' if p.answers.given_as else 'Not answered for yet.'}"), called(n, p, them)) for n, p in enumerate(them, 1))))
     return None if got == "nobody" else got
 
 

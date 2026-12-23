@@ -559,8 +559,8 @@ def _whose(s: Session) -> Asking:
     if not them or not devices.of(household.owner().id):
         return ""
     got = yield Question("phone.whose", "Whose phone is it?", ONE_OF, keep="yours", no=setup_extras.FROM_THE_LIST, picks=(
-        Pick("yours", "yours", also=("mine", "my phone")), *(Pick(p.id, f"{phone_pair.KINDS[p.tier].partition(' ')[2]} {n}", Now(f"{p.name}'s."), (str(n),))
-                                                             for n, p in enumerate(them, 1))))
+        Pick("yours", "yours", also=("mine", "my phone")), *(Pick(p.id, f"{phone_pair.KINDS[p.tier].partition(' ')[2]} {n}", Now(f"{p.name}'s."),
+                                                                  setup_people.called(n, p, them)) for n, p in enumerate(them, 1))))
     return "" if got == "yours" else got
 
 
