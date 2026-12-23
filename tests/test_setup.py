@@ -70,6 +70,7 @@ class Typed(unittest.TestCase):
                   mock.patch.object(permissions, "asked_macos", False),
                   mock.patch.object(what_they_have, "mac", return_value=what_they_have.Mac(False, True, 16)),
                   mock.patch.object(what_they_have, "home_assistant", side_effect=AssertionError),
+                  mock.patch.object(what_they_have, "home_assistant_address", side_effect=AssertionError),
                   mock.patch.object(voice_samples, "play", side_effect=AssertionError),       # nothing makes a sound
                   mock.patch.object(signin_expiry, "read", return_value=("in", __import__("datetime").datetime(
                       2027, 1, 15).astimezone(), "")),
@@ -121,7 +122,8 @@ class Typed(unittest.TestCase):
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
         "looks": ["", ""], "backups": ["", ""], "start": ["yes"],
-        "phone": ["no"], "wake name": [],               # with no app that listens, it asks nothing
+        "phone": ["no"], "Home Assistant": [],          # with none here, it asks nothing
+        "wake name": [],                                # nor with no app that listens
         "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())
 
@@ -401,7 +403,7 @@ class Setup(Typed):
                     "python3 assistant/setup.py", "python -c 'import assistant.setup'", "./setup.sh open keys",
                     "python -c 'from assistant import setup_steps'", "python -m assistant.setup_engine",
                     "python3 -c 'from assistant.setup_steps import STEPS'", "python assistant/setup_steps.py",
-                    "python -m assistant.setup_window", "python -m assistant.setup_phone",
+                    "python -m assistant.setup_window", "python -m assistant.setup_phone", "python -m assistant.setup_home",
                     "python -c 'from assistant import setup_phone'", "python -c 'import assistant.setup_window'",
                     "python3 assistant/setup_window.py"):
             self.assertEqual(hooks.check("Bash", {"command": cmd}, notes), hooks.SETUP, cmd)

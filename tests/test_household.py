@@ -86,7 +86,7 @@ class AGoodFile(Case):
         for entry in d["lines"].values():
             entry["on"] = sorted(hh.CEILING)
         hh.save(d)
-        everyones = {"reminders", "weather", "shared_lists", "web_search", "screen"}
+        everyones = {"reminders", "weather", "shared_lists", "web_search", "screen", "house"}
         for lid in LINES:
             self.assertEqual({f for f in hh.CEILING if hh.may(lid, f)},
                              set(hh.CEILING) - {"files", "settings"} if lid == "sam-phone" else everyones, lid)
@@ -107,6 +107,22 @@ class AGoodFile(Case):
         hh.save(change(["lines", "sam-phone", "person"], "robin"))
         with self.assertRaises(hh.Problem):
             hh.phone_line("sam")
+
+    def test_the_house_is_apart_from_the_phones_menu(self):
+        hh.save(copy.deepcopy(GOOD))
+        self.assertFalse({hh.HOUSE} & (set(hh.PHONE_ITEMS) | hh.ALWAYS_ON))
+        self.assertEqual(hh.house_lines(), [])                          # off on every line until the owner says
+        self.assertFalse(any(hh.may(lid, "house") for lid in LINES))
+        hh.set_house_lines(["sam-phone", "mac"])
+        self.assertEqual(hh.house_lines(), ["mac", "sam-phone"])
+        hh.phone_line("sam", ["mail"])                                  # answering the menu again leaves it
+        self.assertEqual({f for f in hh.CEILING if hh.may("sam-phone", f)} - hh.ALWAYS_ON, {"mail", "house"})
+        hh.set_house_lines(["mac"])
+        hh.phone_line("sam", ["mail", "house"])                         # and the menu can't switch it on
+        self.assertEqual(hh.house_lines(), ["mac"])
+        with self.assertRaises(hh.Problem):
+            hh.set_house_lines(["mac", "nobody-there"])
+        self.assertEqual(hh.house_lines(), ["mac"])
 
     def test_only_what_a_phone_can_ever_have_is_switched_on_for_one(self):
         """Whatever is handed in, only the menu's own items get in, and pairing again changes none of it."""

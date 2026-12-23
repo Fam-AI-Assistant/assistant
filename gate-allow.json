@@ -1,4 +1,6 @@
 {
   "1.79284291400159 - 0.85373472095314": "the noise's own arithmetic (webgl-noise's taylorInvSqrt, orb/noise.js), kept letter for letter; not a place",
-  "made-up.ts.net": "a made-up Tailscale network, for the iPhone app's tests: the app takes no other kind of address"
+  "made-up.ts.net": "a made-up Tailscale network, for the iPhone app's tests: the app takes no other kind of address",
+  "100.64.0.0": "the start of the address range every Tailscale network uses (100.64.0.0/10), public knowledge; nobody's own address",
+  "10.0.0.2": "a made-up address on a home network, to test that http only goes to one"
 }

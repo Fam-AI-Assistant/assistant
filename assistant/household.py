@@ -24,6 +24,11 @@ mail.
 The shell, the Mac's files and the settings are never a phone's, whatever the
 file says.
 
+"house" is apart from that menu, and the same for every line, the Mac's
+included: whether what's connected through Home Assistant can be worked from
+there. Nobody is kept from it here, because who may is the owner's to say: it's
+off on every line until they switch it on for that one (setup_home.py).
+
 "mac_use" is the owner's own answer to how the Mac is used and what of
 theirs it may open there, item by item (mac_use.py asks it at the Mac's
 keyboard). It sits apart from the Mac's line on purpose: that line always
@@ -87,6 +92,7 @@ CEILING = {
     "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
     "settings": ONLY_OWNER,
     "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
+    "house": EVERYONE,                        # the owner's own answer for each line; off until they give it
     "hands_free": ONLY_OWNER,                 # talking to a phone without touching it (handsfree.py)
 }
 ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
@@ -99,6 +105,7 @@ PHONE_ITEMS = {
     "other_services": False, "paid": False,
     "hands_free": False,                      # only offered once the app can listen (wake_word.items)
 }
+HOUSE = "house"                               # switched line by line (set_house_lines), never by the menu
 NEVER_BY_PHONE = frozenset({"files", "settings"})   # no person's line can have these, whatever its file says
 OFF, READ, CHANGE, ON = "off", "read", "change", "on"
 # Everything of the owner's their answer about the Mac can ever open there,
@@ -433,12 +440,31 @@ def phone_line(person: str, on: list[str] | None = None) -> str:
         had = lines.get(lid)
         if had is not None:
             _need(isinstance(had, dict) and had.get("person") == person, "that phone's line belongs to somebody else")
-            return data if on is None else {**data, "lines": {**lines, lid: {**had, "on": picked}}}
+            kept = [HOUSE] if HOUSE in (had.get("on") or ()) else []      # that isn't the menu's to change
+            return data if on is None else {**data, "lines": {**lines, lid: {**had, "on": picked + kept}}}
         # "their phone" on purpose: the assistant is told this, and never what the phone is called.
         new = {"person": person, "device": "their phone", "on": picked}
         return {**data, "lines": {**lines, lid: new}}
     change(with_it)
     return lid
+
+
+def house_lines() -> list[str]:
+    """The lines the house can be worked from."""
+    return sorted(lid for lid, here in load().lines.items() if HOUSE in here.on)
+
+
+def set_house_lines(wanted) -> None:
+    """The owner's answer, from setup: the house can be worked from these lines
+    and no others. One that isn't there is a Problem."""
+    wanted = set(wanted)
+
+    def with_it(data: dict) -> dict:
+        lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
+        _need(wanted <= set(lines), "that line isn't there")
+        return {**data, "lines": {lid: {**d, "on": [f for f in d.get("on", []) if f != HOUSE] + [HOUSE] * (lid in wanted)}
+                                  for lid, d in lines.items()}}
+    change(with_it)
 
 
 def assistant_name() -> str:

@@ -204,6 +204,12 @@ DEFAULTS = {
     # (python -m assistant.dashboards find nfl <name> gives the id), news
     # topics (top, world, business, tech, science) and stock tickers.
     "follow": {"teams": [], "topics": ["top", "world"], "tickers": []},
+    # The house (home_assistant.py): whether Home Assistant is connected, and
+    # the one light the owner picked, by Home Assistant's own name for it. Where
+    # it is and the sign-in are the saved secret "home-assistant", never here,
+    # so changing a setting can't send the sign-in anywhere else. Setup's Home
+    # Assistant step fills these in.
+    "home_assistant": {"on": False, "light": ""},
     # Backups, once a day (backups.py): to a drive, known by the id in a small
     # file on it, and to a private GitHub repository, known by GitHub's own
     # number for it. Setup fills these in once the first one has worked. The

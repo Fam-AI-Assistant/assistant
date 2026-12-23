@@ -11,8 +11,10 @@ The one thing not on a list: a connector the owner added to their own Claude
 account. A bank or anything else can be one, so it works on the owner's own
 line only while they've switched on "other_services" there, and nowhere else.
 What it hands back is treated as written by a stranger (web_guard.py). One for
-Home Assistant is refused everywhere: the smart home has rules of its own, and
-they aren't built. The owner's mail and calendar connectors are listed below,
+Home Assistant is refused on every line, for good: it hands over the whole
+house, and goes around what the owner answered about it. The house is worked
+through this program's own link instead (home_basics.py), on the lines the
+owner switched it on for, and never by a background job, not even to look. The owner's mail and calendar connectors are listed below,
 and at the Mac they follow the owner's own answer (household.mac_level):
 reading only or reading and changing, as they chose.
 
@@ -91,6 +93,8 @@ SERVERS = {
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),
+    # home_basics.py. What it hands back is this program's own words, with a cleaned name in them.
+    "house": Server("house", outside=False, acts="house", looks=re.compile(r"look_at_light")),
     # notes_tool.py, at the Mac and on the owner's phone. Every note counts as somebody else's words when it's read: a job, or
     # anyone at the Mac, may have written it.
     "notes": Server("notes", outside=True, acts="notes", looks=re.compile(r"list_notes|read_note|search_notes")),
@@ -164,6 +168,8 @@ def at_mac(what: str, job: bool = False, then: str | None = None) -> str:
 
 def has(line: str | None, feature: str, job: bool = False, then: str | None = None) -> bool:
     """Whether a conversation on this line has this at all right now."""
+    if job and feature == household.HOUSE:
+        return False
     if line == household.MAC and feature in household.AT_THE_MAC:
         return at_mac(feature, job, then) != household.OFF
     return household.may(line, feature)
@@ -196,7 +202,9 @@ DESK_ON_A_PHONE = ("Neither the front desk nor a background job has that on a ph
                    "they're here; for anything else, say it takes the Mac itself.")
 
 
-SMART_HOME = "The smart home isn't connected to the assistant yet. Say so plainly and don't look for another way to it."
+SMART_HOME = ("That's a connector for the whole house, and it's closed to the assistant on every line. What the owner connected "
+              "in setup, if anything, is worked with this program's own tools. Say so plainly and don't look for another way to it.")
+NO_JOBS = "Background jobs never work or look at anything in the house. Say what's wanted, and the person asks for it themselves."
 
 
 def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, then: str | None = None) -> str:
@@ -210,6 +218,8 @@ def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, 
         ok = tool in builtins(line, desk, job, then)
     elif server is ADDED and HOUSE.search(tool):
         return SMART_HOME
+    elif job and server.feature == household.HOUSE:
+        return NO_JOBS
     elif line == household.MAC and server.feature in household.AT_THE_MAC:
         level = at_mac(server.feature, job, then)
         ok = level in (household.CHANGE, household.ON) or level == household.READ and only_looks(tool)

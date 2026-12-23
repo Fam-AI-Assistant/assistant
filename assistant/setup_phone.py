@@ -50,7 +50,7 @@ from pathlib import Path
 
 from assistant import (
     alerts, apns, app_versions, config, devices, handsfree, heartbeat, household, json_state, packets, phone_door, phone_pair,
-    private_logs, setup_extras, tailnet, tailscale_watch, wake_word, what_they_have)
+    private_logs, setup_extras, setup_home, tailnet, tailscale_watch, wake_word, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 ADMIN = tailscale_watch.ADMIN
@@ -535,6 +535,8 @@ def _with_the_door(s: Session) -> Asking:
             added = got == "in"
             if not added and not (yield yes_no("phone.new code", "Try again with a new code?", True)):
                 return False
+        if setup_home.unasked():
+            s.undo(setup_home.STEP)           # whether the light can be asked for from it is asked right after
         s.say("Your phone is in. If you ever lose it or sell it, take it off here first. " + phone_pair.THEN)
         return True
     finally:                                  # however it ends, the window being closed included

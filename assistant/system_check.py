@@ -25,7 +25,7 @@ import sys
 import time
 
 from assistant import (
-    alerts, backups, choices, config, credentials, heartbeat, household, install_steps, line_watchdog, orb_controls,
+    alerts, backups, choices, config, credentials, heartbeat, home_assistant, household, install_steps, line_watchdog, orb_controls,
     phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
@@ -151,6 +151,12 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
             "answered by the owner (python -m assistant.mac_use show says what's open)." if household.mac_answered()
             else "not answered yet, so nothing private to the owner is open at the Mac (the owner answers with "
                  "python -m assistant.mac_use, typed at the Mac)."))
+    at = home_assistant.state()               # it isn't asked anything: only whether the owner has something to do
+    if at == home_assistant.NEEDS_SIGN_IN:
+        probs.append("Home Assistant turned down the assistant's sign-in, so the light can't be worked until the owner signs in "
+                     "again (./setup.sh open Home Assistant)")
+    else:
+        fine.append("Home Assistant: " + ("not connected." if at == home_assistant.OFF else "signed in."))
     return probs, fine
 
 

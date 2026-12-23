@@ -43,7 +43,7 @@ import time
 
 from assistant import brain as brain_mod
 from assistant import (
-    compaction, console, deferred, desk_tools, handsfree, household, job_names, json_state, messages, notes_tool, notice_memory, panel_tools,
+    compaction, console, deferred, desk_tools, handsfree, home_basics, household, job_names, json_state, messages, notes_tool, notice_memory, panel_tools,
     reminder_tools, screen_text, screen_tools, system_check, ui_control)
 from assistant.config import CFG
 from assistant.vlog import log
@@ -137,6 +137,9 @@ def instruction(line: str | None) -> str:
         if household.may(line, "paid"):
             said.append("Searches past the free ones cost money. Before one, call ask_to_spend: it puts the question to them "
                         "itself and tells you what they said, so don't ask it yourself as well.")
+    house = home_basics.about(line)
+    if house:
+        said.append(house)
     if line == household.MAC:
         said.append(
             "Setup has a window of its own at the Mac, and the owner opens it: Control and a click on the orb, then the "
@@ -263,13 +266,14 @@ class Desk:
         self.line, self.aloud, self.wake, self.phone = line, aloud, wake, phone
         self._servers, self._ask = dict(servers or {}), ask
         for own in ("desk", "reminders", "messages", "screen", "documents", "drafts", "weather", "briefing", "upkeep",
-                    "notes"):
+                    "notes", "house"):
             # only the desk's own, below
             self._servers.pop(own, None)
         self.brain: brain_mod.Brain | None = None
         self.day = ""
         self.model, self.effort = "", None    # chosen out loud, for the day's conversation (console.py)
         self.bound = ""                       # whose conversation it is (household.binding)
+        self.house = ""                       # what it was told about the house as it began (home_basics.about)
         self.told: list[str] = []             # jobs the last tell_results claimed
         self.told_to = ""                     # ...from whose records
         self._told = messages.NOTHING          # what was sent to the line, in front of this turn
@@ -290,6 +294,7 @@ class Desk:
         servers.update(panel_tools.servers(self.line, self._turn))
         servers.update(system_check.servers(self.line))
         servers.update(notes_tool.servers(self.line))
+        servers.update(home_basics.servers(self.line, self._turn))
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud,
                                model=self.model or CFG["model"], effort=self.effort or "", resume=resume, told=instruction(self.line), desk=True, bound=self.bound)
 
@@ -300,6 +305,7 @@ class Desk:
         if (day, bound) != (self.day, self.bound):
             self.model, self.effort = "", None
         self.day, self.bound = day, bound
+        self.house = home_basics.about(self.line)
         self.brain = self._make(todays_session(self.line, bound=self.bound))
         await self.brain.start()
 
@@ -311,6 +317,8 @@ class Desk:
         now = await asyncio.to_thread(household.binding, self.line)
         if not self.brain or self.day != today() or self.bound != now:
             await self.start()                # a new day, or someone else's line now: a new conversation
+        elif self.house != await asyncio.to_thread(home_basics.about, self.line):
+            await self.start()                # the same one, with the house switched on or off here, or another light
 
     async def _ready(self) -> None:
         await self._open_todays()

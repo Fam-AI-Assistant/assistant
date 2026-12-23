@@ -96,10 +96,15 @@ _SHELL = [(re.compile(rx, re.I | re.S), kind) for rx, kind in (
 _ADDRESS = re.compile(r"(?<![\w@.-])(?:https?://)?(?:[\w-]{1,63}\.){1,8}[a-z]{2,24}(?![\w-])(?::\d+)?(?:[/?][^\s\"'<>\\)\]}]*)?", re.I)
 
 
-def asked_for(kind: str, words: str, tool: str = "") -> bool:
+def asked_for(kind: str, words: str, tool: str = "", named: bool = True) -> bool:
     """The person's own words ask for this kind of thing. For a connector the
-    owner added there's no list: the thing its tool does has to be in them."""
+    owner added there's no list: the thing its tool does has to be in them. The
+    house's own tools go by which thing was named too (home_basics.py); `named`
+    False lets "turn it off" do."""
     words = _WONDERING.sub(" ", " ".join(str(words or "").replace("\u2019", "'").split()))
+    if tool.startswith("mcp__house__"):
+        from assistant import home_basics
+        return home_basics.asked_for(words, named)
     if _ASKS[kind].search(words):
         return True
     if kind != "other":

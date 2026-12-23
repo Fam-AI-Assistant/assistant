@@ -112,11 +112,12 @@ class Lines(Case):
         self.assertIn("Bash", lockdown.denied(OWNER))
         self.assertIn("mcp__claude_ai_Google_Calendar", lockdown.denied(OWNER))
 
-    def test_the_smart_home_waits_for_its_own_rules(self):
+    def test_a_connector_for_the_whole_house_is_closed_to_everyone_for_good(self):
         for tool in ("mcp__claude_ai_Home_Assistant__ha_call_service", "mcp__homeassistant__turn_on", "mcp__ha__get_state",
                      "mcp__my_house__ha_get_state", "mcp__hass-mcp__x", "mcp__my_house__HassTurnOn", "mcp__x__HassLightSet"):
             for line in [OWNER, *OTHERS]:
                 self.assertEqual(lockdown.refused(line, tool), lockdown.SMART_HOME, (line, tool))
+                self.assertEqual(lockdown.refused(line, tool, job=True), lockdown.SMART_HOME, (line, tool))
         for tool in ("mcp__shared_lists__get", "mcp__chart__what_have_i"):
             self.assertEqual(lockdown.refused(OWNER, tool), "", tool)
 

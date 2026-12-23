@@ -46,6 +46,9 @@
   start         whether it starts with the Mac; no takes out a start set before
   phone         the owner's own iPhone, after the start, since a phone is added
                 only while the assistant runs (setup_phone.py)
+  Home Assistant
+                only if they have it: signing in to it, one light, and where
+                that light may be asked for (setup_home.py)
   wake name     waking the phone's app by saying "Hey" and the assistant's name:
                 what's worth knowing about the name, the owner's own LiveKit key,
                 then the making of what listens for it, which goes on by itself
@@ -71,7 +74,8 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_phone, setup_record, signin_expiry, voice_samples, wake_name, what_they_have)
+    orb_build, permissions, private_logs, setup_extras, setup_home, setup_phone, setup_record, signin_expiry, voice_samples, wake_name,
+    what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, card, plain_words, yes_no)
 from assistant.setup_extras import a_time as _a_time, clock_words as _clock_words, saved as _saved
@@ -189,8 +193,8 @@ def _this_mac(s: Session, part: str) -> Asking:
             "What's here does no harm meanwhile, and the README says how to take it out.",))
     here = yield from setup_extras.stay_awake("this Mac.sleep", here)
     before = s.answers.get("has") if isinstance(s.answers.get("has"), dict) else {}
-    got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. This version "
-                          "doesn't use it yet. Setup writes down whether you have one, so a later version knows to ask about it.",)
+    got, about = "look", ("Home Assistant is a free system some homes run their lights, locks and heating with. If you have it, "
+                          "a later step asks whether the assistant may work one light with it.",)
     while got == "look":
         got = yield Question(
             "this Mac.home assistant", "Do you have Home Assistant?", ONE_OF, about=about,
@@ -877,6 +881,7 @@ STEPS = (
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
     Step("start", _start, _start_now),
     Step("phone", setup_phone.phone, setup_phone.phone_now, parts=setup_phone.PARTS, stands=setup_phone.stands),
+    Step(setup_home.STEP, setup_home.home, setup_home.home_now, parts=setup_home.PARTS, stands=setup_home.stands),
     Step("wake name", _wake_name, _wake_now, stands=_wake_stands),
     Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),
          stands=lambda _: not closing_check.not_back()),

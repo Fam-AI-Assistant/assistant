@@ -66,19 +66,36 @@ def other_accounts() -> bool:
                and not p.pw_shell.endswith(("/false", "/nologin")) for p in pwd.getpwall())
 
 
+def _listened(args: list[str], wait_s: float) -> str:
+    """What dns-sd heard in that time. It goes on listening until it's ended,
+    so running out of time is how it always goes."""
+    try:
+        subprocess.run([DNS_SD, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=wait_s)
+        return ""
+    except subprocess.TimeoutExpired as e:
+        return (e.stdout or b"").decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
+
+
+def _their_name(wait_s: float) -> str:
+    found = re.search(r"\sAdd\s.*_home-assistant\._tcp\.\s+(\S.*)$", _listened(["-B", "_home-assistant._tcp", "local."], wait_s), re.M)
+    return found.group(1).strip() if found else ""
+
+
 def home_assistant(wait_s: float = LISTEN_S) -> str:
     """The name of a Home Assistant on this network, or "" if none was heard."""
-    try:
-        # It goes on listening until it's ended, so running out of time is how it always goes.
-        subprocess.run([DNS_SD, "-B", "_home-assistant._tcp", "local."], stdin=subprocess.DEVNULL, capture_output=True,
-                       timeout=wait_s)
-        heard = b""
-    except subprocess.TimeoutExpired as e:
-        heard = e.stdout or b""
-    except OSError:
-        return ""
-    found = re.search(r"\sAdd\s.*_home-assistant\._tcp\.\s+(\S.*)$", heard.decode("utf-8", "replace"), re.M)
-    return "".join(c for c in found.group(1) if c.isprintable()).strip()[:60] if found else ""
+    return "".join(c for c in _their_name(wait_s) if c.isprintable()).strip()[:60]
+
+
+def home_assistant_address(wait_s: float = LISTEN_S) -> str:
+    """Where the one that was heard says it is, or "". Anything on the network
+    could say so, so the owner confirms it before it's used (setup_home.py)."""
+    name = _their_name(wait_s)
+    said = _listened(["-L", name, "_home-assistant._tcp", "local."], wait_s) if name else ""
+    own = re.search(r"\binternal_url=(https?://[^\s\"\\]{1,200})", said)
+    at = re.search(r"can be reached at (\S{1,200}?)\.?:(\d{1,5})\b", said)
+    return own.group(1) if own else f"{at.group(1)}:{at.group(2)}" if at else ""
 
 
 if __name__ == "__main__":

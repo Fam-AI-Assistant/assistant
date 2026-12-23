@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alerts, backups, config, credentials, devices, heartbeat, household, install_steps, json_state, orb_controls, private_logs,
+    alerts, backups, config, credentials, devices, heartbeat, home_assistant, household, install_steps, json_state, orb_controls, private_logs,
     signin_expiry, system_check)
 from assistant.vlog import log
 
@@ -195,6 +195,17 @@ def _phone() -> tuple[list[str], list[str]]:
     return [], ["your phone: " + ("open its app and ask it something" if phones else "none has been added yet")]
 
 
+def _house() -> tuple[list[str], list[str]]:
+    """The light counts once it was worked and read back. Nothing is asked of Home Assistant here."""
+    if home_assistant.state() == home_assistant.OFF:
+        return [], []
+    if home_assistant.state() == home_assistant.NEEDS_SIGN_IN:
+        return [], ["the light: Home Assistant needs signing in again (setup, Home Assistant)"]
+    when = home_assistant.worked()
+    return ([f"The light in Home Assistant: worked and read back on {when}."], []) if when else (
+        [], ["the light in Home Assistant: ask it to turn it on"])
+
+
 def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
     """(what's been seen to work, what hasn't been tried here, what needs doing), a line each."""
     now, cfg = time.time() if now is None else now, config.load()
@@ -213,7 +224,7 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
         tested.append("Alerts by email: a test one arrived.")
     else:
         not_yet.append("alerts by email: they're off, so it can only reach you at this Mac")
-    for did, didnt in (_phone(), _backups(now)):
+    for did, didnt in (_phone(), _house(), _backups(now)):
         tested, not_yet = tested + did, not_yet + didnt
     if _saved("brave-search"):
         not_yet.append("the web search key: ask it to look something up")

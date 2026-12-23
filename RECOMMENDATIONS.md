@@ -155,8 +155,29 @@ your mail, calendar, notes, background jobs, documents, briefing, searching the
 web, the browser and your plan's usage. Off: hands-free, spending, and other
 services connected to your Claude account. That last one can be a bank, or anything else you ever connected, and whoever holds your
 unlocked phone could ask about it. The shell, the Mac's files and the settings
-are never on a phone. A connector for Home Assistant is refused everywhere
-until the smart home has rules of its own.
+are never on a phone.
+
+**The house, one light to begin with** (`home_assistant.py`, `home_basics.py`).
+If you have Home Assistant, setup can connect it. We suggest:
+
+- An account in Home Assistant made just for the assistant, not an
+  administrator's. The sign-in is kept on this Mac, and whoever got hold of it
+  could do whatever that account can.
+- https if you've set Home Assistant up with it. Most homes use http, and then
+  somebody already on your home network could read the sign-in.
+- Pick where the light may be asked for one place at a time: this Mac, and each
+  phone. All of them are off until you do. At the Mac that means anyone in the
+  room.
+
+Some of it isn't a switch. The light is worked only in a turn where somebody
+spoke, never by a background job. If their words didn't ask for it, it asks
+first; only with both "Ask before acting" and "After outside text, acting needs
+fresh words" switched off could something it read work the light. It never says the light changed unless it read that back, and a request that can't
+go through is dropped, not done later. The sign-in goes only to the address and
+the certificate you said yes to. Claude's own connector for Home Assistant is
+refused everywhere, for good: it hands over the whole house, and goes around
+your answers. The rest of the house comes later, with questions of its own about
+who may do what.
 
 **On a locked phone, "Hey" and its name gets plain questions only**
 (`handsfree.py`, `locked_brain.py`). The app can't listen for its name yet, so

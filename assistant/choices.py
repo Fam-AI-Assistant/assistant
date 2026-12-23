@@ -99,7 +99,7 @@ CHOICES = (
            "Nothing: it's a switch.", ON,
            "Off: the same as above, in the same conversation: what it just read could steer what it does next. An "
            "address that came in an email still never opens, and a button that counts on a web page still needs "
-           "words asking for it."),
+           "words asking for it. With \"Ask before acting\" off too, it could work the light in Home Assistant, if there is one."),
     Choice("show_usage", "Plan usage at the Mac",
            "How full your Claude plan's five-hour window and week are: on the Mac's screen, and said out loud when "
            "somebody asks for a usage report. Only how full, never what was asked or who asked it.",

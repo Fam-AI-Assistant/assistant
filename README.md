@@ -56,13 +56,15 @@ above as well.
   goes to them to be spoken.
 - Backups once a day, to a drive you plug in, to a private GitHub repository of
   yours, or both (see "Backups, and getting it back").
+- One light in your house, on, off or dimmer by asking, if you have Home
+  Assistant. It hasn't been tried on a real one yet.
 - An app for your own iPhone, made on your Mac and put on it from there: talk or
   type from anywhere, show it a photo, and see documents, pictures, the panels,
   web pages and your messages. It's off until setup's phone step, and it hasn't
   been tried on a real iPhone yet (`docs/phone.md`, `docs/iphone-app.md`).
 
-**Not here yet:** the smart home, personal reminders, and alerts that ring a
-phone while its app is closed.
+**Not here yet:** the smart home beyond one light, personal reminders, and
+alerts that ring a phone while its app is closed.
 At the Mac everyone talks to the same assistant, and it can't tell who's
 talking. Your phone, if you add one, is the only line that's yours alone.
 
@@ -194,7 +196,7 @@ beside the orb.
 | Notice | The notice above; say "I understand" to go on |
 | Claude | Checks Claude Code is here and signed in |
 | Talk key | Which key you hold to talk (the right Option key is a good choice on a laptop), then a try: hold it, say something, and see what it heard. macOS asks its two questions here |
-| This Mac | Whether this Mac stays awake, and how to set that; and whether you have Home Assistant. This version doesn't use Home Assistant yet: it only writes down that you have it |
+| This Mac | Whether this Mac stays awake, and how to set that; and whether you have Home Assistant |
 | Name | What your assistant is called |
 | Personality | How it talks: warm, butler, cheerful, calm, businesslike, each with an example you can hear, or a sentence of your own |
 | Voice | One of three, each of which you can hear first |
@@ -214,6 +216,7 @@ beside the orb.
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
+| Home Assistant | Only if you have it: an account there for the assistant, signing in with it on Home Assistant's own page, one light it may work, and where that light may be asked for. It hasn't been tried on a real Home Assistant yet |
 | Wake name | Waking the iPhone app by saying "Hey" and its name. The app can't listen for one in this version yet, so this asks nothing for now. `tools/wake_name/README.md` says how one is made |
 | Last check | What was seen to work, what hasn't been tried here, and what needs doing. Then you restart the Mac yourself, and a card beside the orb says whether it all came back. If the start step closed setup's window, the card beside the orb brings you here |
 
