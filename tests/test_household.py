@@ -89,7 +89,8 @@ class AGoodFile(Case):
         everyones = {"reminders", "weather", "shared_lists", "web_search", "screen", "house"}
         for lid in LINES:
             self.assertEqual({f for f in hh.ITEMS if hh.may(lid, f)},
-                             set(hh.ITEMS) - {"files", "settings"} if lid == "sam-phone" else everyones, lid)
+                             set(hh.ITEMS) - {"files", "settings", "my_day", "tell_grown_up"} if lid == "sam-phone" else
+                             everyones | ({"tell_grown_up"} if lid == "robin-tablet" else set()), lid)
 
     def test_the_phones_menu(self):
         d = copy.deepcopy(GOOD)

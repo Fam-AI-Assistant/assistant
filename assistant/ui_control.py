@@ -37,7 +37,7 @@ PLACES = {
     "scores": ("the scores", None, "panels"),
     "news": ("the news", None, "panels"),
     "markets": ("the markets", None, "panels"),
-    "plan": ("the Claude plan's meters", "usage", "panels"),
+    "plan": ("how much it's been used", "usage", "panels"),
     "jobs": ("the background jobs", "jobs", "panels"),
     "documents": ("the list of saved documents", "documents", "documents"),
 }

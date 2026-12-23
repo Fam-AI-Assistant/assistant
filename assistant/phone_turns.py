@@ -379,7 +379,7 @@ class PhoneLine(talk_line.TalkLine):
             return
         if unsure:
             voice.unsure([lambda: reply.add(heard=text)])
-        self.desk.locked = handsfree.counts_as_locked(how)       # the house goes by it (house_rules.py)
+        self.desk.locked = handsfree.counts_as_locked(how, self.line)       # the house goes by it (house_rules.py)
         self._begin(self._command(verb, text, phone.name) if verb else self._turn(
             text, phone.name, about=how.source if unsure else "", photo=photo))
 
@@ -703,7 +703,7 @@ class Phones:
 
     def _said_hands_free(self, asked, message: str, how: handsfree.How, side: str, sound: bool):
         phone = asked.phone
-        if how.locked and not how.ears and not handsfree.settings()["aloud"]:
+        if how.locked and not how.ears and not handsfree.settings(phone.line)["aloud"]:
             sound = False
 
         def words() -> str:
@@ -740,7 +740,7 @@ class Phones:
         if stops == handsfree.OFF:
             self.talks.end(asked.phone)
         words = left or words                 # nothing but that is no yes, so it's a no
-        if waits and handsfree.counts_as_locked(how):
+        if waits and handsfree.counts_as_locked(how, asked.line):
             self._wait(self._on_line(asked.phone, lambda line: setattr(line.desk, "locked", True)))      # a yes counts for no more than who could say it
         got = self._wait(self._answered(asked.phone, question, words))
         if got is None:

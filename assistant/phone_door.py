@@ -121,7 +121,7 @@ def _me(asked: Asked) -> dict:
     """What the app shows about itself."""
     return {"assistant": household.assistant_name(), "person": household.speaker(asked.line), "name": asked.phone.name,
             "menu": {item: household.may(asked.line, item) for item in wake_word.items()},
-            **({"hands_free": wake_word.settings()} if household.may(asked.line, handsfree.ITEM) else {}),
+            **({"hands_free": wake_word.settings(asked.line)} if household.may(asked.line, handsfree.ITEM) else {}),
             **({"push": True} if apns.ready() else {})}      # so the app gives an address (phone_feed.py)
 
 

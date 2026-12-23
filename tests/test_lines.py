@@ -470,12 +470,10 @@ class TheRestOfTheOwners(House):
 
     def test_somebody_elses_usage_report_is_their_own_counts(self):
         hh.answer("alex", on=["usage"])
-        with mock.patch.object(usage_log, "rows", side_effect=lambda lines, days, now: [
-                r for r in ({"line": "alex-phone", "kind": "ask", "dollars": 3.0}, {"line": "sam-phone", "kind": "job", "dollars": 9.0},
-                            {"line": "robin-phone", "kind": "ask", "dollars": 1.0}) if lines is None or r["line"] in lines]):
-            said = console.usage_words("alex-phone")
-            self.assertEqual(said, "In the last 7 days you've asked 1 thing.")
-            self.assertIn("13 dollars", usage_log.report("sam-phone"))
+        for line, kind, dollars in (("alex-phone", "ask", 3.0), ("sam-phone", "job", 9.0), ("robin-phone", "ask", 1.0)):
+            usage_log.record(line, kind, dollars=dollars)
+        self.assertEqual(console.usage_words("alex-phone"), "In the last 7 days you've asked 1 thing.")
+        self.assertIn("13 dollars", usage_log.report("sam-phone"))
         self.assertIn("for the owner", usage_gate.plan_words("alex-phone"))
 
     def test_a_command_cant_give_the_owners_answers(self):

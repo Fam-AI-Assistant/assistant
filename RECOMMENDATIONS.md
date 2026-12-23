@@ -106,6 +106,36 @@ it, and gives the orb only those: the orb itself never goes to a website for
 one. Searches at the Mac are written down for you.
 Without it, whatever comes back is shown to whoever's in the room.
 
+**So many searches a day, and who sees them** (`web_search.py`,
+`pictures.py`). We suggest 40 a day for a child or a guest and as many as they like
+for another adult, so one afternoon can't use up the free ones. A child's and a
+guest's are written down and kept 90 days; another adult's aren't. Each of them
+is told, and all of it is your answer for that person. For a child we also
+suggest no scary pictures: asking for one gets a kind no. It goes by a list of
+words, so one can still slip through.
+
+**The kid rules** (`family_tools.py`). A child's line is told to use plain, kind
+words, to say it's a computer program, never to ask for private things, and to
+tell the truth about who can see what, which the program writes out from your
+answers. If a child may be hurt or in danger, it's told to send them to a
+grown-up or the emergency number first. That's the model's judgment: it can miss it or get it
+wrong, and it isn't a safety service. The bigger model, the effort and the
+plan aren't a child's to choose. Without these, a child gets an adult's assistant.
+
+**A child can always reach their grown-ups** (`family_tools.py`). "Tell my
+grown-ups" sends you, and any adult you named for that child, a message, up to
+six an hour and six more that can't wait, and the child hears who it really reached. No answer turns this off. What shows on a
+locked phone says who it's from, never what it says.
+
+**Asking about a child** (`family_tools.py`). You, and an adult you named for
+that child, can ask about their day's notes, what they looked up, their reminders and how
+much they use it, each only if you let grown-ups see it, and only when you
+name the child. The child is told so. Without the walls, anybody could ask about anybody.
+
+**The shared lists are everybody's** (`family_tools.py`). Anyone in the house, a
+guest and the Mac too, can hear them, add to them and tick things off, without
+being asked yes or no first. Switch it off for anyone you like.
+
 **Anything that costs money asks you first** (`spend_gate.py`). Brave's free
 searches are counted, and past them nothing paid runs until you say yes; at
 the Mac only if you opened spending there. On your phone it's off until you
@@ -128,12 +158,15 @@ background job can use up your plan for the week.
 and "set effort to high" use your plan faster, so at the Mac they work only
 while your answer in setup says nobody else uses it, and only for that day's
 conversation. Anyone there can clear or sum up the conversation, since it's
-everybody's, or go back to the everyday model. Without it, anyone in the room
+everybody's, or go back to the everyday model. On somebody else's phone they're
+off unless you switch them on for that person. Without it, anyone in the room
 can spend your week's plan on the bigger model.
 
 **Your plan's numbers aren't said at the Mac** (`console.py`, `usage_gate.py`)
 unless you turn on "Plan usage at the Mac" above, and then only how full it is,
-never who used it. Without it, whoever is in the room can ask.
+never who used it. On another adult's phone, "usage" is how much they've
+asked themselves, never the plan or what it costs. Without it, whoever is in the
+room can ask.
 
 **Quiet hours: no background jobs overnight** (`household.py`). We
 recommend 9:30 PM to 7 AM. Setup asks, and `./setup.sh open quiet hours` changes

@@ -8,8 +8,16 @@ strictest, and adult sites and wording are dropped. Every result's address is
 checked with Google Safe Browsing on every line, and if that can't be done
 nothing is shown. What comes back is words only.
 
-A search at the shared Mac is written down for the owner, refused ones too. A
-person's own line isn't.
+On a line of their own, everybody but the owner has a number of searches a day,
+pictures too, which is the owner's to say (household.Answers.searches_a_day), so
+one afternoon can't use up the house's. The shared Mac, where nobody can tell
+who's asking, has none yet.
+
+A search at the shared Mac is written down for the owner, refused ones too. So
+are other people's, for as long as the owner said (log_days; 0 is no log). A
+child's is kept with the child's own things, where their grown-ups can ask
+about it (family_tools.py); the others' only the owner can open. Each of them
+is told (family_tools.about). The owner's own never are.
 
 Brave gives a number of searches free each month and bills past it. They're
 counted here, and at the end of the free ones searching stops until the owner
@@ -23,6 +31,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 
@@ -46,6 +55,9 @@ _NOT_HERE = re.compile(
 NOT_HERE = "those words aren't looked up on this line"
 NO_KEY = "web search isn't set up (it needs the owner's own Brave Search key)"
 SPENT = "this month's free searches are used up"
+TODAYS = "today's searches on this line are used up, and there are more tomorrow"
+NONE_A_DAY = "the owner hasn't given this line any searches"
+NOT_COUNTED = "today's searches can't be counted right now"
 
 
 @dataclass
@@ -86,6 +98,35 @@ def _count(add: int = 0) -> int:
         return n + add
 
 
+def _todays(line: str | None) -> None:
+    """One more of this person's searches for today, or Refused. A count that's
+    damaged, or can't be kept, is used up."""
+    me = household.line(line).person
+    most = None if me is None or me.tier == household.OWNER else me.answers.searches_a_day
+    if most is None:
+        return
+    if not most:
+        raise safe_web.Refused(NONE_A_DAY)
+    try:
+        folder = private_logs.owner_only(private_logs.HOME / "web")
+        with open(os.open(folder / "searches.lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            f, day = folder / f"today-{me.id}.json", time.strftime("%Y-%m-%d")
+            try:
+                got = json_state.strict(f.read_text(encoding="utf-8")) if f.exists() else {}
+                n = int(got["count"]) if got.get("day") == day else 0
+            except (ValueError, KeyError, TypeError, AttributeError):
+                log("[web search] somebody's count of searches was damaged; today's count as used")
+                n = household.MOST_SEARCHES
+            if n < most:
+                json_state.write(f, {"day": day, "count": n + 1})
+                return
+            json_state.write(f, {"day": day, "count": n})
+    except OSError:
+        raise safe_web.Refused(NOT_COUNTED) from None
+    raise safe_web.Refused(TODAYS)
+
+
 def _free() -> int:
     return int(config.CFG["free_searches"] * ROOM)
 
@@ -107,6 +148,7 @@ def brave(url: str, params: dict, line: str | None) -> dict:
         key = ""
     if not key:
         raise safe_web.Refused(NO_KEY)
+    _todays(line)
     try:
         past = _count(1) > _free()            # first: a call that can't be counted isn't made, or paid for
         if past:
@@ -179,12 +221,48 @@ def search(words: str, line: str | None, how_many: int = 5) -> Found:
     return found
 
 
-def note(line: str | None, what: str, words: str, shown: list[str], why: str, held_back: int) -> None:
-    """One line in the owner's log of the shared Mac's searches."""
+def kids_log(line: str | None) -> Path:
+    """A child's, with the rest of what's kept for them: it's nobody's once the phone is somebody else's."""
+    return household.folder(line) / "searches.jsonl"
+
+
+def _owners_log(person: str) -> Path:
+    return private_logs.HOME / "logs" / f"searches-{person}.jsonl"
+
+
+def _log_of(line: str | None) -> tuple[Path, int] | None:
+    """Where this line's searches are written down and for how many days, or None."""
     if household.shared(line):
-        json_state.append_log(private_logs.HOME / "logs" / "shared-searches.jsonl", {
+        return private_logs.HOME / "logs" / "shared-searches.jsonl", LOG_DAYS
+    me = household.line(line).person
+    if me is None or me.tier == household.OWNER:
+        return None
+    return kids_log(line) if me.tier == household.KID else _owners_log(me.id), me.answers.log_days
+
+
+def note(line: str | None, what: str, words: str, shown: list[str], why: str, held_back: int) -> None:
+    """One line in the log of this line's searches, if there is one."""
+    kept = _log_of(line)
+    if kept and kept[1]:
+        json_state.append_log(kept[0], {
             "line": str(line)[:40], "what": what, "words": secret_shapes.said(words), "shown": shown, "held_back": held_back,
-            **({"why": why} if why else {})}, LOG_DAYS)
+            **({"why": why} if why else {})}, kept[1])
+
+
+def tidy_logs() -> None:
+    """Drops what's past the days the owner said, for somebody who isn't looking
+    anything up any more too, and all of it once they chose no log."""
+    house = household.load()
+    if house.problem:                         # nobody counts as having a line then
+        return
+    ours = {}
+    for lid in house.lines:
+        if kept := _log_of(lid):
+            ours[kept[0]] = kept[1]
+    for f in (private_logs.HOME / "logs").glob("searches-*.jsonl"):
+        ours.setdefault(f, max(1, int(config.load()["transcript_days"])))     # somebody who isn't here any more, as their other records
+    for f, days in ours.items():
+        json_state.tidy_log(f, days or -1)
 
 
 # ---- the model's side -------------------------------------------------------------------------

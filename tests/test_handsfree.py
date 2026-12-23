@@ -118,11 +118,31 @@ class TheConversation(Case):
         self.t += 500
         self.assertEqual(self.side(), FULL)
 
+    def test_somebody_elses_locked_phone_never_does_more_than_answer(self):
+        """What the owner allowed a locked phone is about their own."""
+        theirs, childs = phone("b" * 20, "alex-phone", "alex", "adult"), phone("c" * 20, "robin-tablet", "robin", "kid")
+        self.set(locked="everything", ears=True)
+        self.assertEqual((self.side(), self.side(ears=True)), (FULL, FULL))
+        for p, want in ((theirs, LOCKED), (childs, UNLOCK)):
+            for ears in (False, True):
+                self.assertEqual(self.side(phone=p, ears=ears), want)
+            self.assertTrue(handsfree.counts_as_locked(How(WAKE, True, 0.0, True), p.line))
+            self.assertEqual(self.side(phone=p, locked=False), FULL)
+        self.set(locked="questions")
+        self.assertEqual((self.side(phone=theirs), self.side(phone=childs)), (LOCKED, UNLOCK))
+        self.set(locked="nothing")
+        self.assertEqual((self.side(), self.side(phone=theirs), self.side(phone=childs)), (UNLOCK, UNLOCK, UNLOCK))
+        self.assertEqual(wake_word.settings("robin-tablet")["locked"], "nothing")
+        self.assertEqual(handsfree.settings("nobody")["ears"], False)
+
+    def test_somebody_in_trouble_is_never_an_aside(self):
+        self.assertIn("hurt, scared or in danger is never talking to someone else", handsfree.FOLLOWS)
+
     def test_what_counts_as_locked_for_the_house(self):
         """An open conversation doesn't make the phone unlocked. Headphones do, if they said so."""
         for ears_count in (False, True):
             config.change(hands_free={"ears": ears_count})
-            self.assertEqual([handsfree.counts_as_locked(h) for h in (
+            self.assertEqual([handsfree.counts_as_locked(h, OWNER) for h in (
                 None, How(WAKE, False), How(WAKE, True), How(FOLLOW, True), How(WAKE, True, 0.0, True), How(WAKE, False, 0.0, True))],
                 [False, False, True, True, not ears_count, False])
 

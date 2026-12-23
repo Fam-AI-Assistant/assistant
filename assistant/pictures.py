@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Pictures from the web, fit to show in a house with children in it.
 
-  1. the words      the same ones that aren't searched aren't pictured either
+  1. the words      the same ones that aren't searched aren't pictured either,
+                    nor scary ones for anybody the owner said that about
+                    (household.Answers.mild_pictures)
   2. the search     Brave's, with its own filter at its strictest for everyone
   3. the addresses  the page and the picture both pass safe_web.py
   4. the copy       made again here as a plain JPEG, so nothing hidden in the
@@ -52,6 +54,13 @@ _RATINGS = {"VERY_UNLIKELY": 0, "UNLIKELY": 1, "POSSIBLE": 2, "LIKELY": 3, "VERY
 # The worst rating let through. Anything unrated isn't.
 _BARS = {True: {"adult": 0, "racy": 0, "violence": 0, "medical": 0}, False: {"adult": 1, "racy": 2, "violence": 2}}
 _ID = re.compile(r"[a-f0-9]{24}")
+# What gives a young child bad dreams. Not every way of asking for it: the conversation is told too (family_tools.py).
+_SCARY = re.compile(
+    r"\b(?:scary|scariest|creepy\w*|spooky|horror|horrif\w+|terrify\w*|nightmares?|haunted|demons?|demonic|possessed|exorcis\w+|"
+    r"zombies?|killer (?!whales?\b|bees?\b)\w+|serial killers?|murder\w*|bloody|bleeding|monsters? under the bed|jump ?scares?|"
+    r"pennywise|chucky|annabelle doll|slender ?m[ae]n|freddy krueger|jason voorhees|michael myers|ghostface|babadook|momo challenge|"
+    r"huggy wuggy|siren ?head|five nights at freddy'?s|fnaf|poppy playtime|jeff the killer|saw movies?)\b", re.I)
+SCARY = "scary pictures aren't shown on this line"
 
 
 @dataclass
@@ -61,6 +70,16 @@ class Found:
     refused: str = ""
     broken: str = ""
     held_back: int = 0
+
+
+def mild(line: str | None) -> bool:
+    """Whether scary pictures stay away from whoever has this line: the owner's answer about them."""
+    me = household.line(line).person
+    return me is not None and me.tier != household.OWNER and me.answers.mild_pictures
+
+
+def scary(words: str) -> bool:
+    return bool(_SCARY.search(re.sub(r"[_+.-]+", " ", words.replace("\u2019", "'"))))
 
 
 # ---- making our own copy -------------------------------------------------------------------
@@ -199,7 +218,7 @@ def tidy_up(line: str) -> None:
 
 # ---- one search ---------------------------------------------------------------------------------------
 
-def _candidates(got: dict, kids: bool) -> tuple[list[dict], int]:
+def _candidates(got: dict, kids: bool, gently: bool = False) -> tuple[list[dict], int]:
     out, dropped, closed = [], 0, safe_web.closed_sites()
     for item in got.get("results") or []:
         title = safe_web.plain(item.get("title"), 80)
@@ -210,7 +229,7 @@ def _candidates(got: dict, kids: bool) -> tuple[list[dict], int]:
             dropped += 1
             continue
         if any(safe_web.under(h, closed) or kids and safe_web.is_adult(h) for h in (at, host)) \
-                or kids and web_search.not_here(title):
+                or kids and web_search.not_here(title) or gently and scary(title):
             dropped += 1
             continue
         out.append({"picture": picture, "page": page, "title": title, "site": safe_web.site(page)})
@@ -227,6 +246,8 @@ def find(words: str, line: str, how_many: int = SHOWN) -> Found:
         found.refused = "there was nothing to look for"
     elif kids and web_search.not_here(found.words):
         found.refused = web_search.NOT_HERE
+    elif mild(line) and scary(found.words):
+        found.refused = SCARY
     else:
         try:
             _find(found, line, kids, max(1, min(how_many, SHOWN)))
@@ -247,7 +268,7 @@ def _find(found: Found, line: str, kids: bool, want: int) -> None:
     if kids and web_search.warned(got):
         found.refused = web_search.NOT_HERE
         return
-    fit, found.held_back = _candidates(got, kids)
+    fit, found.held_back = _candidates(got, kids, mild(line))
     bad = safe_web.flagged([c[k] for c in fit for k in ("picture", "page")])
     clean = [c for c in fit if c["picture"] not in bad and c["page"] not in bad]
     found.held_back += len(fit) - len(clean)

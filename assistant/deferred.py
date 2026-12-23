@@ -342,7 +342,7 @@ def digest(line: str | None, now: float | None = None, standing: dict | None = N
             or now - float(j.get("ended_at") or 0) < 3600]
     if not mine:
         return ""
-    numbers = household.may(line, "usage")
+    numbers = household.sees_plan(line)
     if standing is None and any(j.get("state") == WAITING for j in mine):
         standing = usage_gate.assess(now, look=False)
     rows, ahead = [], 0
@@ -401,11 +401,15 @@ def prompt(job: dict) -> str:
 
 
 def context(line: str | None, now: float | None = None) -> str:
-    """The last part of a line's conversation, for a job made from it."""
+    """The last part of a line's conversation, for a job made from it. Once
+    something of a child's has been told, the assistant's side stops there: no job
+    reaches that (vault_scope.py)."""
     from assistant import transcript
     now = time.time() if now is None else now
+    private = transcript.about_a_child_since(line, now - CONTEXT_S - 60)
     said = [f"{'You' if e.get('from_assistant') else 'They'}: {e.get('text', '')}"
-            for e in transcript.recent(line, 12) if now - e["at"] <= CONTEXT_S]
+            for e in transcript.recent(line, 12) if now - e["at"] <= CONTEXT_S
+            and not (private is not None and e.get("from_assistant") and e["at"] >= private)]
     return "\n".join(said)[-CONTEXT_MAX:]
 
 
@@ -730,7 +734,7 @@ class Runner:
             return "quiet"
         standing = await asyncio.to_thread(usage_gate.assess, now)
         if not usage_gate.may_start(standing, job.get("said_now_at"), now, job.get("model") or ""):
-            numbers = await asyncio.to_thread(household.may, line, "usage")
+            numbers = await asyncio.to_thread(household.sees_plan, line)
             why = await asyncio.to_thread(waits_because, job, standing, numbers, now)
             await self._notice(line, f"held:{job['id']}:{standing.get('level')}",
                                f"{job_names.label(job)} is waiting: {why or 'the plan is running low'}.")

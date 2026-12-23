@@ -75,7 +75,8 @@ CHOICES = (
            "Off: it may swear, in front of whoever is in the room."),
     Choice("ask_first", "Ask before acting",
            "Before it sends, changes, deletes or runs something, it says what it wants to do and waits for a yes. "
-           "Reading and answering never ask. Background jobs never ask either: they only ever do their short list.",
+           "Reading and answering never ask, nor do small things somebody just asked for: a shared list, a line in their own day, "
+           "a light. Background jobs never ask either: they only ever do their short list.",
            "Nothing: it's a switch.", ON,
            "Off: it sends, changes and runs things without checking, for whoever is talking to it, at the Mac too. "
            "What the Mac may open, the outside-text checks and paid searches (which ask each time) still hold.",

@@ -6,7 +6,8 @@ A few tiles, each a line or two made here from what's already kept: nothing is
 fetched, and no model is asked. In the order they matter: the document that's
 up, documents waiting on an answer, this morning's briefing, messages nobody
 has read, the next reminder, background jobs, the weather, a team, and how
-full the Claude plan is. One with nothing to say isn't there, and neither is
+full the Claude plan is, for the owner; anybody else with that on their menu
+sees how much they've asked instead (usage_view.py). One with nothing to say isn't there, and neither is
 anything the line's menu leaves out.
 
   {"kind", "title", "text", "open": {"what", "id" if it's a document}}
@@ -23,7 +24,7 @@ import json
 import threading
 import time
 
-from assistant import canvas, dashboards, deferred, household, job_names, messages, reminders, usage_gate, usage_meters
+from assistant import canvas, dashboards, deferred, household, job_names, messages, reminders, usage_gate, usage_meters, usage_view
 from assistant.vlog import log
 
 PLAN_OLD_S = 10 * 60                          # then it's read again behind the screen, and the next look has it
@@ -83,6 +84,11 @@ def plan_page(now: float) -> dict:
                  none="The plan's meters haven't been read yet. Look again in a minute.")
 
 
+def own_page(line: str, bound: str, now: float) -> dict:
+    """The same screen for anybody but the owner: their own counts, never the plan's."""
+    return _page("plan", "How much you've asked", usage_view.rows(line, bound, now))
+
+
 def _jobs(line: str, bound: str, now: float) -> list[dict]:
     """Newest first: what's still going, and what ended in the last day."""
     them = [j for j in deferred.jobs(line, bound) if j.get("state") in OPEN_JOBS or now - float(j.get("ended_at") or 0) < ENDED_S]
@@ -95,7 +101,7 @@ def jobs_page(line: str, bound: str, now: float) -> dict:
     rows = []
     for j in them:
         state = j.get("state")
-        why = deferred.waits_because(j, standing, household.may(line, "usage"), now) if state == deferred.WAITING else ""
+        why = deferred.waits_because(j, standing, household.sees_plan(line), now) if state == deferred.WAITING else ""
         how = {deferred.RUNNING: "Running now", deferred.WAITING: "Waiting its turn", deferred.PAUSED: "Paused at the plan's limit",
                deferred.DONE: "Finished", deferred.BLOCKED: "Stopped short", deferred.FAILED: "Didn't finish",
                deferred.CANCELLED: "Stopped, as you asked"}.get(state, "")
@@ -110,7 +116,7 @@ def panel(which: str, line: str, bound: str, now: float | None = None) -> dict |
     if which in dashboards.TITLES:
         return dashboards.page(which, now)
     if which == "plan" and household.may(line, "usage"):
-        return plan_page(now)
+        return plan_page(now) if household.sees_plan(line) else own_page(line, bound, now)
     if which == "jobs" and household.may(line, "jobs"):
         return jobs_page(line, bound, now)
     return None
@@ -169,7 +175,10 @@ def _first_row(which: str, now: float) -> list[dict]:
              "open": {"what": which}}]
 
 
-def _plan(now: float) -> list[dict]:
+def _plan(line: str, bound: str, now: float) -> list[dict]:
+    if not household.sees_plan(line):
+        today = own_page(line, bound, now)["sections"][0]["rows"][0]
+        return [{"kind": "plan", "title": "How much you've asked", "text": f"{today['name']}: {today['text']}", "open": {"what": "plan"}}]
     rows = [r for s in plan_page(now)["sections"] for r in s["rows"]]
     return [{"kind": "plan", "title": "The Claude plan", "text": "; ".join(
         f"{r['name'].lower()} {r['text'].partition(',')[0]}" for r in rows), "open": {"what": "plan"}}] if rows else []
@@ -181,7 +190,7 @@ def home(line: str, person: str, bound: str, now: float | None = None) -> dict:
     wanted = (("documents", lambda: _documents(line, bound, now)), (None, lambda: _messages(line, bound, now)),
               ("reminders", lambda: _reminder(person, now)), ("jobs", lambda: _working(line, bound, now)),
               ("weather", lambda: _first_row("weather", now)), (None, lambda: _first_row("scores", now)),
-              ("usage", lambda: _plan(now)))
+              ("usage", lambda: _plan(line, bound, now)))
     tiles = []
     for item, make in wanted:
         if item and not household.may(line, item):

@@ -29,8 +29,8 @@ KEPT_DAYS = 400
 KINDS = ("ask", "job", "command", "compact", "warm")
 
 
-def path(line: str | None) -> Path:
-    return household.folder(line) / "usage.jsonl"
+def path(line: str | None, bound: str | None = None) -> Path:
+    return household.folder(line, bound) / "usage.jsonl"
 
 
 def size_of(msg) -> int | None:
@@ -179,18 +179,16 @@ def report(line: str | None, days: int = 7) -> str:
     it's the owner's, and nothing else."""
     if not household.may(line, "usage"):
         return "How much the plan is used is for the owner to see."
-    owners = household.tier(line) == household.OWNER
     try:
-        per = summary(days, None if owners else [line])
+        if household.tier(line) != household.OWNER:
+            from assistant import usage_view  # it reads these records
+            return usage_view.words(line, days)
+        per = summary(days)
     except Exception as e:
         log(f"[usage] the records couldn't be read ({type(e).__name__})")
         return "The usage records can't be read right now."
     if not per:
         return f"Nothing has been used in the last {days} days."
-    if not owners:
-        mine = per.get(line) or {"asks": 0, "jobs": 0}
-        return (f"In the last {days} days you've asked {mine['asks']} thing{'s' if mine['asks'] != 1 else ''}"
-                + (f", with {mine['jobs']} background turn{'s' if mine['jobs'] != 1 else ''}" if mine["jobs"] else "") + ".")
     house = household.load()
     parts, total, unknown = [], 0.0, 0
     for name, s in sorted(per.items(), key=lambda kv: -kv[1]["dollars"]):

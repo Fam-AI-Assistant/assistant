@@ -131,7 +131,7 @@ class FanoutGuard:
             self.sized = {**got, "go": ok, "question": question}
             if ok:
                 self.helpers = 0
-        if not household.may(self.line, "usage"):         # the plan's numbers are the owner's to see
+        if not household.sees_plan(self.line):         # the plan's numbers are the owner's to see
             said = "go" if ok else "hold: that many helpers would take more of the plan than it has room for now"
         return said + ("." if ok else ". Don't start them; finish what you can and say so in your report.")
 

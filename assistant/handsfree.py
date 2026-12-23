@@ -29,7 +29,10 @@ turned out not to be meant for the assistant.
 How many minutes, what a locked phone may do outside a conversation, whether
 it answers aloud, and whether headphones in the ears count as unlocked are
 the owner's to say (settings.json's "hands_free", asked by setup's phone
-step). They're read fresh each time.
+step). They're read fresh each time, and what a locked phone may do is about
+the owner's own: outside an open conversation, anybody else's locked phone never
+does more than answer a plain question, headphones or not, and a child's does
+nothing until it's unlocked (`settings`).
 
 All of this is in the program's memory and nowhere else. No file can be
 edited to open a conversation, and after a restart there's none until the
@@ -44,7 +47,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-from assistant import config, devices, wake_name
+from assistant import config, devices, household, wake_name
 
 ITEM = "hands_free"                           # on the phone's menu (household.PHONE_ITEMS)
 FULL, LOCKED, UNLOCK = "full", "locked", "unlock"
@@ -63,6 +66,7 @@ FOLLOWS = (
     f"for you. If it's plainly somebody talking to someone else, a television or half a sentence of nothing, answer with only "
     f"{ASIDE} and use no tool. If it could be "
     f"for you, just answer it, but if it might be meant for someone else and you'd be doing something, ask first. "
+    f"Somebody who may be hurt, scared or in danger is never talking to someone else: answer them. "
     f"If it's a request to clear the conversation, tell them that one needs your name said first.]\n\n")
 _CUE = re.compile(r"(?:(?:okay|ok|please|now|hey) )*(?P<what>stop|pause) listening(?: (?:please|now|for now|to me))*")
 _SECONDS = re.compile(r"\d{1,6}(?:\.\d{1,3})?")
@@ -89,19 +93,25 @@ def how(q: dict) -> How | None:
     return How(source, locked == "1", float(ago), ears == "1")
 
 
-def settings() -> dict:
-    """The owner's answers. While any of them can't be read, a locked phone may
+def settings(line: str | None = None) -> dict:
+    """The owner's answers, as they hold on this line; as they were given without
+    one. While any of them can't be read, a locked phone may
     do nothing: what we'd suggest could be more than they allowed."""
     now = config.load()
     if any(ITEM in p or config.ALL_DEFAULTS in p for p in now["problems"]):
         return {"minutes": 0, "follow_up_s": 0, "locked": NO_MORE, "aloud": False, "ears": False}
-    return now["hands_free"]
+    theirs, tier = dict(now["hands_free"]), household.tier(line)
+    if line is not None and tier != household.OWNER:
+        theirs["ears"] = False
+        if tier == household.KID or theirs["locked"] == EVERYTHING:
+            theirs["locked"] = NO_MORE if tier == household.KID else QUESTIONS
+    return theirs
 
 
-def counts_as_locked(heard: How | None) -> bool:
+def counts_as_locked(heard: How | None, line: str | None) -> bool:
     """Whether this was said to a locked phone, for what differs there: a conversation being open doesn't change
     that. In the owner's own ears it isn't, if they said headphones count as unlocked."""
-    return heard is not None and heard.locked and not (heard.ears and settings()["ears"])
+    return heard is not None and heard.locked and not (heard.ears and settings(line)["ears"])
 
 
 def without_mark(text: str) -> str:
@@ -163,7 +173,7 @@ class Talks:
 
     def _is_open(self, phone: devices.Phone, at: float) -> _Talk | None:
         """The conversation that was open then, if one was."""
-        talk, minutes = self._open.get(phone.id), settings()["minutes"]
+        talk, minutes = self._open.get(phone.id), settings(phone.line)["minutes"]
         if talk is None or not minutes:
             return None
         quiet = at - talk.last
@@ -205,11 +215,11 @@ class Talks:
             talk = self._is_open(phone, now)
             if talk is None:
                 return 0
-            return round(settings()["minutes"] * 60 - (0 if talk.going else now - talk.last))
+            return round(settings(phone.line)["minutes"] * 60 - (0 if talk.going else now - talk.last))
 
     def side(self, phone: devices.Phone, said: How) -> str:
         """Which way this goes. Changes nothing."""
-        theirs = settings()
+        theirs = settings(phone.line)
         if not said.locked or theirs["locked"] == EVERYTHING or said.ears and theirs["ears"]:
             return FULL
         with self._lock:
@@ -222,7 +232,7 @@ class Talks:
         with self._lock:
             talk = self._is_open(phone, self._now() - min(said.ago, AGO_MOST_S))
             if talk is None:
-                if not self._shows_whose(said):
+                if not self._shows_whose(said, phone.line):
                     return                    # a locked phone that may do everything still opens no conversation
                 talk = self._open[phone.id] = _Talk(self._whose(phone))
             talk.going.add(message)
@@ -239,8 +249,8 @@ class Talks:
                 talk.last = self._now()
 
     @staticmethod
-    def _shows_whose(said: How) -> bool:
-        return not said.locked or said.ears and settings()["ears"]
+    def _shows_whose(said: How, line: str) -> bool:
+        return not said.locked or said.ears and settings(line)["ears"]
 
     # ---- "unlock to finish" --------------------------------------------------------------------------
 

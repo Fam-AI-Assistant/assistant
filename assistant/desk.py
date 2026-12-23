@@ -43,8 +43,8 @@ import time
 
 from assistant import brain as brain_mod
 from assistant import (
-    compaction, console, deferred, desk_tools, handsfree, home_basics, household, job_names, json_state, messages, notes_tool, notice_memory, panel_tools,
-    reminder_tools, screen_text, screen_tools, system_check, ui_control, vault_scope)
+    compaction, console, deferred, desk_tools, family_tools, handsfree, home_basics, household, job_names, json_state, messages, notes_tool,
+    notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, ui_control, vault_scope)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -138,9 +138,7 @@ def instruction(line: str | None) -> str:
         if household.may(line, "paid"):
             said.append("Searches past the free ones cost money. Before one, call ask_to_spend: it puts the question to them "
                         "itself and tells you what they said, so don't ask it yourself as well.")
-    house = home_basics.about(line)
-    if house:
-        said.append(house)
+    said += [x for x in (home_basics.about(line), family_tools.about(line)) if x]
     if line == household.MAC:
         said.append(
             "Setup has a window of its own at the Mac, and the owner opens it: Control and a click on the orb, then the "
@@ -267,7 +265,7 @@ class Desk:
         self.line, self.aloud, self.wake, self.phone = line, aloud, wake, phone
         self._servers, self._ask = dict(servers or {}), ask
         for own in ("desk", "reminders", "messages", "screen", "documents", "drafts", "weather", "briefing", "upkeep",
-                    "notes", "house"):
+                    "notes", "house", "lists", "day", "grown_ups", "child"):
             # only the desk's own, below
             self._servers.pop(own, None)
         self.brain: brain_mod.Brain | None = None
@@ -277,6 +275,7 @@ class Desk:
         self.locked = False                   # what's being answered was said to a locked phone (phone_turns.py)
         self.house = ""                       # what it was told about the house as it began (home_basics.about)
         self.notes = ""                       # ...and about whose notes it reaches, and who reaches theirs (vault_scope.about)
+        self.family = ""                      # ...and about the family's own tools, and being a child's (family_tools.about)
         self.told: list[str] = []             # jobs the last tell_results claimed
         self.told_to = ""                     # ...from whose records
         self._told = messages.NOTHING          # what was sent to the line, in front of this turn
@@ -301,6 +300,7 @@ class Desk:
         servers.update(panel_tools.servers(self.line, self._turn))
         servers.update(system_check.servers(self.line))
         servers.update(notes_tool.servers(self.line, self._turn, self._ask, self._asked_to_write))
+        servers.update(family_tools.servers(self.line, self._turn))
         servers.update(home_basics.servers(self.line, self._turn, self._ask, lambda: self.locked))
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud,
                                model=self.model or CFG["model"], effort=self.effort or "", resume=resume,
@@ -314,6 +314,7 @@ class Desk:
             self.model, self.effort = "", None
         self.day, self.bound = day, bound
         self.house, self.notes = home_basics.about(self.line), vault_scope.about(self.line)
+        self.family = family_tools.about(self.line)
         self.brain = self._make(todays_session(self.line, bound=self.bound))
         await self.brain.start()
 
@@ -329,6 +330,8 @@ class Desk:
             await self.start()                # the same one, with the house switched on or off here, or another light
         elif self.notes != await asyncio.to_thread(vault_scope.about, self.line):
             await self.start()                # the same one, told what the owner says now about whose notes open to whom
+        elif self.family != await asyncio.to_thread(family_tools.about, self.line):
+            await self.start()                # the same one, with what the owner answered for them as it is now
 
     async def _ready(self) -> None:
         await self._open_todays()

@@ -238,6 +238,52 @@ class Searching(Web):
         self.assertTrue(web_search.search("something sly", "mac").refused)
         self.assertFalse(web_search.search("something sly", OWNER).refused)
 
+    def test_so_many_a_day_each(self):
+        self.results = [self.result()]
+        household.answer("robin", on=["web_search"], searches_a_day=2)
+        household.answer("alex", on=["web_search"], searches_a_day=None)
+        for _ in range(2):
+            self.assertTrue(web_search.search("trees", "robin-tablet").results)
+        web_search.search("naked", "robin-tablet")                    # never sent, so never counted
+        got = web_search.search("trees", "robin-tablet")
+        self.assertEqual((got.results, got.broken, len(self.sent)), ([], web_search.TODAYS, 2))
+        self.assertIn("more tomorrow", web_search.told(got))
+        for line in ("mac", "alex-phone", OWNER):
+            for _ in range(3):
+                self.assertTrue(web_search.search("trees", line).results, line)
+        household.answer("robin", searches_a_day=3)                          # the owner's to change, from the next one on
+        self.assertTrue(web_search.search("trees", "robin-tablet").results)
+        with mock.patch.object(web_search.time, "strftime", lambda how, *a: {"%Y-%m-%d": "2099-01-02"}.get(how, "2099-01")):
+            self.assertTrue(web_search.search("trees", "robin-tablet").results)
+        household.answer("robin", searches_a_day=0)
+        self.assertEqual(web_search.search("trees", "robin-tablet").broken, web_search.NONE_A_DAY)
+        household.answer("robin", searches_a_day=9)
+        with mock.patch.object(web_search.fcntl, "flock", side_effect=OSError):
+            self.assertEqual(web_search.search("trees", "robin-tablet").broken, web_search.NOT_COUNTED)
+
+    def test_a_persons_count_that_cant_be_read_is_used_up(self):
+        self.results = [self.result()]
+        household.answer("robin", on=["web_search"], searches_a_day=2)
+        web_search.search("trees", "robin-tablet")
+        f = private_logs.HOME / "web" / "today-robin.json"
+        f.write_text("{oops")
+        for _ in range(2):
+            self.assertEqual(web_search.search("trees", "robin-tablet").broken, web_search.TODAYS)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_whose_searches_are_written_down_and_where(self):
+        self.results = [self.result()]
+        household.answer("robin", on=["web_search"])
+        household.answer("alex", on=["web_search"], log_days=0)
+        household.answer("jo", on=["web_search"], log_days=7)
+        for line in ("robin-tablet", "alex-phone", "jo-phone", OWNER):
+            web_search.search(f"trees for {line}", line)
+        web_search.search("naked", "robin-tablet")
+        logs = private_logs.HOME / "logs"
+        self.assertEqual([r["words"] for r in json_state.read_log(web_search.kids_log("robin-tablet"))], ["trees for robin-tablet", "naked"])
+        self.assertEqual([r["words"] for r in json_state.read_log(logs / "searches-jo.jsonl")], ["trees for jo-phone"])
+        self.assertEqual(sorted(f.name for f in logs.glob("*searches*.jsonl")), ["searches-jo.jsonl"])
+
     def test_a_check_that_cant_run_shows_nothing(self):
         self.results, self.google = [self.result()], 500
         for line in ("mac", OWNER):
@@ -330,7 +376,25 @@ class Pictures(Searching):
     test_what_comes_back = test_words_that_arent_looked_up = test_a_check_that_cant_run_shows_nothing = None
     test_off_empty_or_no_key = test_the_shared_macs_searches_are_written_down = test_past_the_free_ones = None
     test_a_count_that_cant_be_read_is_none_left = test_a_new_month = None
+    test_so_many_a_day_each = test_a_persons_count_that_cant_be_read_is_used_up = None
+    test_whose_searches_are_written_down_and_where = None
     test_a_count_that_cant_be_kept_pays_for_nothing = test_a_yes_with_nothing_left_doesnt_hide_the_next_one = None
+
+    def test_scary_ones(self):
+        """Kept away from somebody the owner said that about, whatever they ask for."""
+        household.answer("robin", on=["web_search"], mild_pictures=True)
+        household.answer("jo", on=["web_search"], mild_pictures=False)
+        for words in ("a scary clown", "creepy dolls", "Freddy\u2019s five nights at freddy's", "killer clown", "zombie"):
+            self.assertEqual(pictures.find(words, "robin-tablet").refused, pictures.SCARY, words)
+        self.assertEqual(self.sent, [])
+        for words in ("killer whale", "a kind clown", "bloodhound puppies"):
+            self.assertEqual(pictures.find(words, "robin-tablet").refused, "", words)
+        self.assertEqual(pictures.find("a scary clown", "jo-phone").refused, "")
+        self.assertEqual(pictures.find("a scary clown", OWNER).refused, "")
+        self.results[0]["title"] = "The scariest thing"
+        self.assertNotIn("The scariest thing", self.titles("robin-tablet"))
+        self.assertIn("The scariest thing", self.titles("jo-phone"))
+        self.assertIn("kindly", pictures.told(pictures.find("a scary clown", "robin-tablet"), ""))
 
     def test_only_what_passes_every_step(self):
         self.bad = {"https://page0.example.org/", "https://img.example.org/1"}

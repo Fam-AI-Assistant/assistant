@@ -35,8 +35,10 @@ back on the settings.
 Who may: clearing, compacting, and going back to the everyday model or effort
 are anyone's on their own line and at the Mac, where the conversation is
 everybody's. The deep model and an effort level use up the owner's plan
-faster, so they're the owner's: on their own line, and at the Mac only while
-their answer there says nobody else uses it (household.only_owners_mac). The
+faster, so they're the owner's, and anybody's the owner switched them on for
+("deep_model"); at the Mac only while the owner's answer there says nobody
+else uses it (household.only_owners_mac). A child who hasn't got them isn't
+told about them, and saying one gets a kind no. The
 plan's numbers are the owner's too; the Mac says them only if they switched on
 showing them there ("show_usage"). Both are read fresh each time.
 """
@@ -96,6 +98,7 @@ MAY_DROP = ("compact", "usage")
 OWNERS = "That uses up the Claude plan faster, so it's the owner's to change, on their own line."
 OWNERS_AT_MAC = ("That uses up the Claude plan faster, so at this Mac it only works while the owner is the only one "
                  "who uses it.")
+A_CHILDS = "That one's a setting for your grown-ups. We can carry on just as we are."
 USAGE_OWNERS = ("The plan's numbers are for the owner to see. They can have me say them here by turning on show usage "
                 "in the settings.")
 SORRY = "That didn't work just then. Try it again in a minute."
@@ -138,12 +141,20 @@ def may_spend_more(line: str | None) -> bool:
     """Whether the deep model and an effort level are this line's to choose."""
     if line == household.MAC:
         return household.only_owners_mac()
-    return household.tier(line) == household.OWNER and not household.shared(line)
+    return household.may(line, "deep_model") and not household.shared(line)
+
+
+def _a_childs(line: str | None) -> bool:
+    return household.tier(line) == household.KID and not household.shared(line)
 
 
 def about(line: str | None) -> str:
     """What the conversation is told, so it can say the phrase when asked."""
     more = may_spend_more(line)
+    if _a_childs(line) and not more:
+        return ("A few exact phrases, said on their own, are done by the program before you hear them: \"clear the session\" (starting "
+                "over), \"mute yourself\", \"say that again\". You can't do any of them yourself: if they ask for one another way, "
+                "tell them the phrase, and never say it's done. How the assistant itself is set up is for their grown-ups.")
     return ("A few exact phrases, said on their own, are done by the program before you hear them: \"clear the "
             "session\", \"compact the session\", \"go fast\", \"usage report\", \"mute yourself\", \"say that again\""
             + (", \"go deep\" (the model for harder work), \"set effort to high\" (or low, medium, max, normal)" if more
@@ -201,7 +212,7 @@ async def _run(desk, verb: str) -> str:
                 "nothing": "There's nothing to sum up yet."}.get(await desk.compact(), SORRY)
     what, _, level = verb.partition(":")
     if (verb == "deep" or level) and not await asyncio.to_thread(may_spend_more, line):
-        return OWNERS_AT_MAC if line == household.MAC else OWNERS
+        return OWNERS_AT_MAC if line == household.MAC else A_CHILDS if _a_childs(line) else OWNERS
     if what == "effort":
         await desk.switch(effort=level or config.CFG["effort"])
         return f"Effort is {level} now, for today's conversation." if level else "Effort is back to normal."

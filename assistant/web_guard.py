@@ -57,6 +57,9 @@ KINDS = {
               r"schedule \w+|reschedule|remind|move|change|update|edit|rename|cancel|remove|delete|cross|tick|mark|clear|"
               r"accept|decline|rsvp|invite|set up|book (?:an?|the|it|that|me|us)|make (?:an?|the) (?:new )?(?:event|"
               r"appointment|list|reminder|entry|note)|done with|finished"),
+    # the shared lists: small, and easy to put right, so the way people really say it counts ("we're out of milk", "got it")
+    "lists": ("changing a shared list", r"add|put|need|want|out of|run(?:ning)? (?:out|low)|low on|get|got|gotten|bought|buy|grabbed|"
+              r"picked up|pick up|have|done|finished|cross|tick|check|mark|remove|take|clear|list"),
     "paid": ("spending money", r"pay|spend|buy|purchase|order"),
     "screen": ("putting something on their screen or changing what's on it", r"show|display|see|look at|view|"
                r"put (?:\w+ )?(?:up|on)|pull (?:\w+ )?up|bring (?:\w+ )?up|(?:on|to) (?:the |my |our |your )?screen|"

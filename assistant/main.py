@@ -595,7 +595,9 @@ async def mac_line(stop: asyncio.Event, voice: bool, wake=None) -> None:
 
 def tidy_once() -> tuple[int, int]:
     """What's kept for people who no longer have a line, past the conversation's
-    days, and background jobs told about over a month ago. (files gone, jobs gone)"""
+    days, searches past the days the owner said, and background jobs told about
+    over a month ago. (files gone, jobs gone)"""
+    web_search.tidy_logs()
     return transcript.forget_earlier(), deferred.prune()
 
 

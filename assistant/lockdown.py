@@ -101,12 +101,22 @@ SERVERS = {
     # notes_tool.py, at the Mac and on a phone. Every note counts as somebody else's words when it's read: a job, or
     # anyone at the Mac, may have written it.
     "notes": Server("notes", outside=True, acts="notes", looks=re.compile(r"list_notes|read_note|search_notes")),
+    # family_tools.py. A list and what's known about a child are somebody else's words; the rest hand back only the
+    # program's own. Reaching a grown-up isn't a kind of action, on purpose: a page a child has read, or one that's
+    # open, never holds it back.
+    "lists": Server("shared_lists", outside=True, acts="lists", looks=re.compile(r"read_lists")),
+    "day": Server("my_day", outside=False, acts="notes"),
+    "grown_ups": Server(household.A_CHILDS, outside=False),
+    "child": Server("about_child", outside=True),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
 # What only puts something in front of the person who asked for it. "Can I show you that?" isn't asked first (brain.py).
 SHOWS = frozenset({"mcp__documents__show_document", "mcp__documents__put_up", "mcp__briefing__make_briefing",
                    "mcp__pictures__show_pictures", "mcp__phone__show_on_phone"})
+# Small things that are easy to put right, so they aren't asked about first either. After anything from outside has
+# been read, they still need the person's own words (web_guard.py).
+EVERYDAY = frozenset({"mcp__lists__add_to_list", "mcp__lists__tick_off", "mcp__day__add_to_my_day"})
 ADDED = Server("other_services", outside=True, acts="other")
 # A connector that's plainly for the smart home, by its own name or its tools'.
 HOUSE = re.compile(r"(?i:home[\W_]*assistant|(?<![a-z])(?:hass|ha)(?![a-z]))|Hass(?=[A-Z])")

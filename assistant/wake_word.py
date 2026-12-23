@@ -37,8 +37,8 @@ def items() -> list[str]:
     return [w for w in household.PHONE_ITEMS if w != handsfree.ITEM or wake_name.app_here()]
 
 
-def settings() -> dict:
-    ours = handsfree.settings()
+def settings(line: str | None = None) -> dict:
+    ours = handsfree.settings(line)
     return {"minutes": ours["minutes"], "follow_up_s": ours["follow_up_s"], "locked": ours["locked"], "aloud": ours["aloud"],
             "ears": ours["ears"],
             "listener": str(wake_name.record().get("sha256") or "")[:12] if wake_name.for_the_app() else ""}

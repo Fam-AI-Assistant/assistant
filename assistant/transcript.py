@@ -77,6 +77,19 @@ def catch_up(line: str | None, now: float | None = None, since: float = 0) -> st
             "new request):\n" + "\n".join(reversed(lines)))
 
 
+def told_about_a_child(line: str | None) -> None:
+    """Something of a child's was just read out to a grown-up of theirs. Only
+    when, never what: a background job isn't handed what the assistant says
+    from here on (deferred.context)."""
+    json_state.append_log(household.folder(line) / "about-a-child.jsonl", {}, 1)
+
+
+def about_a_child_since(line: str | None, since: float) -> float | None:
+    """When that first happened since then, or None."""
+    at = [r["at"] for r in json_state.read_log(household.folder(line) / "about-a-child.jsonl") if r["at"] >= since]
+    return min(at, default=None)
+
+
 ROOM = "room"                                 # the empty folder a person's conversations run in, in their own records (brain.py)
 
 

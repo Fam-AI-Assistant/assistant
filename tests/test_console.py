@@ -85,6 +85,21 @@ class WhoMay(Case):
         for line in ("mac", "alex-phone", "robin-tablet", "nobody", None, ""):
             self.assertFalse(console.may_spend_more(line), line)
 
+    def test_an_owner_can_let_somebody_have_them(self):
+        hh.answer("alex", on=["deep_model"])
+        self.assertTrue(console.may_spend_more("alex-phone"))
+        self.assertIn("go deep", console.about("alex-phone"))
+        hh.answer("alex", on=[])
+        self.assertFalse(console.may_spend_more("alex-phone"))
+
+    def test_a_child_isnt_told_about_them(self):
+        got = console.about("robin-tablet")
+        for words in ("deep", "effort", "usage", "go fast"):
+            self.assertNotIn(words, got)
+        self.assertIn("clear the session", got)
+        hh.answer("robin", on=["deep_model"])
+        self.assertIn("go deep", console.about("robin-tablet"))
+
     def test_at_the_mac_only_while_nobody_else_uses_it(self):
         answer(self, False)
         self.assertFalse(console.may_spend_more("mac"))
@@ -150,6 +165,14 @@ class Usage(Case):
 
 
 class OnTheDesk(DeskCase):
+    async def test_a_child_gets_a_kind_no(self):
+        d = await self.desk("robin-tablet")
+        for verb in ("deep", "effort:max"):
+            self.assertEqual(await console.run(d, verb), console.A_CHILDS)
+        self.assertEqual((d.model, d.effort), ("", None))
+        d = await self.desk("alex-phone")
+        self.assertEqual(await console.run(d, "deep"), console.OWNERS)
+
     async def test_clear_starts_over_and_nothing_brings_it_back(self):
         d = await self.desk()
         transcript.append(OWNER, False, "the secret plan", "test")
