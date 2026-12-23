@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pairing a phone at the Mac: the owner's, or another adult's.
+"""Pairing a phone at the Mac: the owner's, or somebody else's here.
 
   1 The owner opens "Add a phone" in setup's window for their own, or types the
     command below. They pick whose it is before there's a code.
@@ -31,11 +31,12 @@ None can be added while alerts couldn't reach the owner away from the Mac:
 today that means the alert email, tested and arrived.
 
 Somebody else's phone, on top of that:
-  * is an adult's. A child's or a guest's is refused here and at the door
-    (MAY_HAVE_ONE);
+  * a child's or a guest's is refused, here and at the door, unless the owner
+    has said that one may have a phone. For a child setup asks it beside
+    Anthropic's own terms (not_theirs);
   * is signed in to Tailscale as them, never as the owner: with one login for
     two people, neither could be told from the other. The owner shares the Mac
-    with that login, and only the phone's door through it (setup_people.SHARING);
+    with that login, and only the phone's door through it (setup_people.sharing);
   * waits for the owner's answers about what they may have (setup_people.py);
   * waits for the wall check, run fresh before the code is shown and again at
     the yes (line_walls_check.py). If it finds anything, there's no phone.
@@ -63,7 +64,8 @@ import time
 from assistant import alerts, config, devices, heartbeat, household, json_state, line_walls_check, packets, private_logs
 from assistant.vlog import log
 
-MAY_HAVE_ONE = (household.OWNER, household.ADULT)      # a change here is a change to the walls: it gets its own review
+MAY_HAVE_ONE = (household.OWNER, household.ADULT, household.KID, household.GUEST)      # a change here is a change to the walls: it gets its own review
+KINDS = {household.ADULT: "an adult", household.KID: "a child", household.GUEST: "a guest"}
 GOOD_S = 600
 WRONG_MOST = 5
 WAITING, IN, NO, CLOSED, ANOTHER = "waiting", "in", "no", "closed", "another phone"
@@ -215,12 +217,13 @@ def asked(code, key: str, name, login: str, macs: str) -> str:
 # ---- the Mac's side ---------------------------------------------------------------------------------------
 
 def not_theirs(person: household.Person | None) -> str:
-    """Why this person can't have a phone here at all, or "". The kind of person and nothing else."""
+    """Why this person can't have a phone here at all, or "". A child's or a guest's needs the owner's own yes, whatever else was answered."""
     if person is None:
         return "there's nobody here by that name"
     if person.tier not in MAY_HAVE_ONE:
-        return (f"a {'child' if person.tier == household.KID else 'guest'}'s phone can't be added yet, only yours and "
-                "another adult's")
+        return "nobody like that can have a phone here"
+    if person.tier in (household.KID, household.GUEST) and not (person.answers.given_as and person.answers.own_phone):
+        return f"you haven't said this {KINDS[person.tier].partition(' ')[2]} may have a phone of their own (./setup.sh open each person)"
     return ""
 
 
@@ -332,7 +335,7 @@ class Window:
 
     def whose(self) -> str:
         """Whose phone is being added, and what they are here."""
-        return "yours" if self.owners else f"{self.person.name}'s, an adult here"
+        return "yours" if self.owners else f"{self.person.name}'s, {KINDS[self.person.tier]} here"
 
     def _for(self) -> str:
         return "" if self.owners else f" for {self.person.name}"
@@ -446,14 +449,11 @@ def _others() -> list[household.Person]:
 
 def _who(ask, which: str = "Whose phone is it?", yours: bool = True) -> str | None:
     """Which person, by a number: their id, "" for the owner, None for nobody. The owner alone here isn't asked."""
-    can = [("", "yours")] * yours + [(p.id, f"{p.name}'s") for p in _others() if not not_theirs(p)]
-    cant = [p.name for p in _others() if not_theirs(p)]
-    if cant:
-        print(f"Not here yet: a phone for a child or a guest ({', '.join(cant)}).")
+    can = [("", "yours")] * yours + [(p.id, f"{p.name}'s, {KINDS[p.tier]}") for p in _others()]
     if yours and len(can) == 1:
         return ""
     if not can:
-        print("There's no other adult in the household, so there's nobody to answer for.")
+        print("There's nobody else in the household, so there's nobody to answer for.")
         return None
     print(which)
     for n, (_, name) in enumerate(can, 1):
@@ -473,7 +473,7 @@ def _add(ask=input, sleep=time.sleep) -> int:
         if why:
             raise CantPair(why)
         if not setup_people.at_the_keyboard(who, for_a_phone=True):
-            print("Nothing was added. What you answered is kept, and this picks up from there next time.")
+            print("No phone was added. What you answered is kept, and this picks up from there next time.")
             return 1
     with Window(who or "") as window:
         print(drawn(window.picture()))

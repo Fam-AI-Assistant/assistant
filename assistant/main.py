@@ -49,9 +49,11 @@ Terminal window). It runs:
                     Finished background work is told when nobody's in the
                     middle of anything. The orb's Stop, Replay and mute are
                     done here too (orb_controls.py).
-  a phone's line    the owner's, from their paired phone (phone_turns.py),
+  a phone's line    one person's, from their paired phone (phone_turns.py),
                     through the phone's door; the Mac's line and voice go on
-                    beside it. What its app draws is phone_screens.py's
+                    beside it. What its app draws is phone_screens.py's. Once
+                    it's gone quiet, a line or two may be kept in that
+                    person's own day (daily_checkpoint.py)
   keeping it ready  the conversation is opened a little after the start,
                     summed up when it grows long and the line is quiet
                     (compaction.py), and kept warm only if the owner turned

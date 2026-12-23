@@ -157,6 +157,12 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
         fine.append("What can be looked up at the Mac: " + (
             "answered by the owner, and shown with the rest." if setup_people.answered(household.MAC) else
             "not answered yet, so it's filtered, with no daily number, and logged for 90 days (python -m assistant.mac_use)."))
+        others = [p for p in house.people.values() if p.tier != household.OWNER]
+        if left := sum(not setup_people.answered(p.id) for p in others):
+            fine.append(f"What the others here may have: not answered yet for {left} of {len(others)}, so nothing private is open to them "
+                        "(./setup.sh open each person).")
+        elif others:
+            fine.append("What the others here may have: answered by the owner (./setup.sh open each person changes it).")
     at = home_assistant.state()               # it isn't asked anything: only whether the owner has something to do
     if at == home_assistant.NEEDS_SIGN_IN:
         probs.append("Home Assistant turned down the assistant's sign-in, so the house can't be worked until the owner signs in "

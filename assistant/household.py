@@ -195,6 +195,7 @@ class Answers:
     phone_reminders: bool = False
     reminded_by: frozenset[str] = frozenset()
     daily_note: bool = False
+    own_phone: bool = False                   # whether they're to have a phone of their own; a child's is never paired without it
     run_now: bool = False                     # letting a job past the plan's hold and quiet hours
     # Which alerts they hear besides the ones every adult does, and where.
     hears: frozenset[str] = frozenset()
@@ -292,7 +293,7 @@ _ANSWERS = {
     "searches_a_day": _a_number(MOST_SEARCHES), "log_days": _a_number(MOST_DAYS), "mild_pictures": _yes_or_no,
     "ask_first": _yes_or_no, "outside_is_data": _yes_or_no, "fresh_words": _yes_or_no,
     "own_reminders": _yes_or_no, "phone_reminders": _yes_or_no, "reminded_by": _some_of(*MAY_REMIND),
-    "daily_note": _yes_or_no, "run_now": _yes_or_no, "hears": _some_of(*CAN_HEAR),
+    "daily_note": _yes_or_no, "own_phone": _yes_or_no, "run_now": _yes_or_no, "hears": _some_of(*CAN_HEAR),
     "email": lambda v: v if isinstance(v, str) and (not v or len(v) <= 200 and _EMAIL.fullmatch(v)) else None}
 
 
@@ -661,8 +662,9 @@ def suggested(who: str) -> tuple[list[str], dict]:
     if who == ADULT:
         return (["shared_lists", "web_search", "notes", "jobs", "documents", "browser", "usage", "my_day", "about_child"],
                 {**alike, "filtered": False, "searches_a_day": None, "log_days": 0, "shared": CHANGE, "owners_notes": OFF,
-                 "own_reminders": True, "phone_reminders": True, "reminded_by": list(MAY_REMIND), "daily_note": True})
-    if who == KID:
+                 "own_reminders": True, "phone_reminders": True, "reminded_by": list(MAY_REMIND), "daily_note": True,
+                 "own_phone": True})
+    if who == KID:                            # a phone of a child's own is never suggested: the owner reads the terms first
         return (["shared_lists", "web_search", "notes", "my_day"],
                 {**alike, "mild_pictures": True, "shared": READ, "owners_notes": OFF, "grown_ups": [],
                  "grown_ups_see": list(CAN_SEE), "own_reminders": False, "phone_reminders": True,
@@ -707,6 +709,61 @@ def answer(who: str, on: list[str] | None = None, then: str = "", **given) -> Ho
             lines = {**lines, lid: {**had, "on": kept + [f for f in on or () if f in ours]}}
         return {**data, "lines": lines, **({} if mac else {"people": {**people, who: entry}})}
     return change(new)
+
+
+def _somebody_else(data: dict, who: str) -> dict:
+    """The people written in this, once it's sure `who` is one of them and isn't the owner."""
+    folk = _folk(data)
+    _need(who in folk, "nobody here by that name")
+    _need(folk[who].get("tier") != OWNER, "the owner can't be changed or taken off here")
+    return folk
+
+
+def _not_looking_after(folk: dict, who: str) -> dict:
+    """These people, with this one no longer named as any child's grown-up."""
+    out = {}
+    for pid, d in folk.items():
+        given = d.get("answers")
+        if isinstance(given, dict) and isinstance(given.get("grown_ups"), list) and who in given["grown_ups"]:
+            d = {**d, "answers": {**given, "grown_ups": [x for x in given["grown_ups"] if x != who]}}
+        out[pid] = d
+    return out
+
+
+def take_off(who: str) -> Household:
+    """Somebody doesn't live here any more: they, their lines and every child's
+    word that they look after them go in one save. What was kept for them stays
+    where it is, closed to every line, and nobody ever gets their id again. Only
+    the owner at the Mac gets here (setup_people.py, which ends the rest)."""
+    def without(data: dict) -> dict:
+        folk = _not_looking_after(_somebody_else(data, who), who)
+        folk.pop(who)
+        lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
+        return {**data, "people": folk,
+                "lines": {lid: d for lid, d in lines.items() if not (isinstance(d, dict) and d.get("person") == who)}}
+    return change(without)
+
+
+def alter(who: str, name: str, called: list[str], tier_: str, then: str) -> Household:
+    """Another name for somebody, or what they are. When that changes they start
+    over (_fresh_starts), and look after nobody until it's answered again. `then`
+    is what they were when it was asked. Only the owner at the Mac gets here."""
+    _need(tier_ in TIERS and tier_ != OWNER, "there's one owner, and it isn't changed here")
+
+    def new(data: dict) -> dict:
+        folk = _somebody_else(data, who)
+        was = folk[who].get("tier")
+        _need(was == then, "the household was changed somewhere else while you were answering")
+        folk = folk if was == tier_ else _not_looking_after(folk, who)
+        return {**data, "people": {**folk, who: {**folk[who], "name": name, "called": list(called), "tier": tier_}}}
+    return change(new)
+
+
+def set_help(emergency: str, helpline: str) -> Household:
+    """The numbers a child is given when something's wrong (family_tools.py). One left empty isn't given."""
+    numbers = {k: v.strip() for k, v in (("emergency", emergency), ("helpline", helpline)) if v.strip()}
+    _need(all(v.isprintable() and len(v) <= 80 for v in numbers.values()), "that number is too long, or isn't plain words")
+    return change(lambda data: {**{k: v for k, v in data.items() if k != "help"}, **({"help": numbers} if numbers else {})})
 
 
 # ---- the Mac -------------------------------------------------------------------------------------
@@ -823,8 +880,8 @@ def phone_line_id(person: str) -> str:
 def phone_line(person: str, on: list[str] | None = None) -> str:
     """The line this person's phones use, made the first time: the owner's with
     what we recommend, anybody else's with nothing on until the owner has
-    answered for them (answer; only an adult's is ever paired, phone_pair.py).
-    All their phones share it. `on`: what the owner picked, in place of what was
+    answered for them (answer; a child's is only paired once the owner has said
+    it may be, phone_pair.py). All their phones share it. `on`: what the owner picked, in place of what was
     on. Only the owner at the Mac gets here: pairing, after their yes
     (phone_pair.py), and setup's phone step."""
     lid = phone_line_id(person)

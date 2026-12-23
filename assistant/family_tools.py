@@ -6,7 +6,9 @@
              read_lists, add_to_list, tick_off. Everybody in the house, a guest
              and the Mac too, unless the owner switched them off
   day        add_to_my_day: a line in that person's own day note. An adult or a
-             child; the owner's notes tools do it for them
+             child; the owner's notes tools do it for them. Where the owner
+             said so, one is kept for them once they've stopped talking too
+             (daily_checkpoint.py)
   grown_ups  a child's way to theirs: need_grown_up_now, for danger, which
              reaches them every way there is and says only that they're needed;
              tell_grown_up, which sends the child's own words to their phones;
@@ -297,23 +299,41 @@ def add_to_my_day(line: str | None, turn, given: dict, now: float | None = None)
         return "That isn't on this line."
     if not _asked(turn):
         return NOBODY_ASKED
-    now, me = time.time() if now is None else now, household.line(line).person
     try:
-        if me is None or not me.notes:
-            raise Refused("there's no place for notes of theirs yet")
-        text = _one_line(given.get("text"), DAY_MOST)
-        at = _place(vault_scope.PEOPLE, me.notes, vault_scope.DAYS, time.strftime("%Y-%m-%d.md", time.localtime(now)))
-        if vault_scope.ADD not in vault_scope.allowed(line, at):
-            raise Refused(vault_scope.CLOSED)
-        if _afraid(line, now) is not None:
-            raise Refused(NOT_WRITTEN)
-        with _alone("days"):
-            _add_line(at, time.strftime("%-I:%M %p: ", time.localtime(now)) + text, _heading(now))
+        _put_in_my_day(line, given.get("text"), time.time() if now is None else now)
     except Refused as e:
         return f"Not added: {e}."
     except OSError as e:
         return f"Not added: the notes can't be written right now ({type(e).__name__})."
     return "Added to their note for today."
+
+
+def _put_in_my_day(line: str | None, text, at_: float, asked_at: float | None = None) -> None:
+    """One line, in the note of the day it was said. `asked_at` is when it's looked at whether it may be, when that's later."""
+    me = household.line(line).person
+    if me is None or not me.notes:
+        raise Refused("there's no place for notes of theirs yet")
+    text = _one_line(text, DAY_MOST)
+    at = _place(vault_scope.PEOPLE, me.notes, vault_scope.DAYS, time.strftime("%Y-%m-%d.md", time.localtime(at_)))
+    if vault_scope.ADD not in vault_scope.allowed(line, at):
+        raise Refused(vault_scope.CLOSED)
+    if _afraid(line, asked_at or at_) is not None:
+        raise Refused(NOT_WRITTEN)
+    with _alone("days"):
+        _add_line(at, time.strftime("%-I:%M %p: ", time.localtime(at_)) + text, _heading(at_))
+
+
+def keep_in_my_day(line: str, text: str, at: float, now: float | None = None) -> bool:
+    """The entry made when their conversation went quiet (daily_checkpoint.py),
+    under the same rules as one they ask for. Whether it was written."""
+    if lockdown.refused(line, "mcp__day__add_to_my_day"):
+        return False
+    try:
+        _put_in_my_day(line, text, at, time.time() if now is None else now)
+        return True
+    except (Refused, OSError) as e:
+        log(f"[family] a line for somebody's day wasn't kept ({type(e).__name__})")
+        return False
 
 
 # ---- a child, to their grown-ups ---------------------------------------------------------------------------

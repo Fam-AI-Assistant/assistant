@@ -74,7 +74,7 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_home, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
+    orb_build, permissions, private_logs, setup_extras, setup_home, setup_people, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
     wake_name,
     what_they_have)
 from assistant.setup_engine import (
@@ -247,8 +247,8 @@ def _household(s: Session, part: str) -> Asking:
                 Now("Already listed: " + ", ".join(f"{x.name} ({x.tier})" for x in others)),))):
             people += [{"id": x.id, "name": x.name, "called": list(x.called), "tier": x.tier} for x in others]
         about = ("Each other person is an adult, a child or a guest. That only picks what we'd suggest for them: what each "
-                 "one may have is yours to say. For now they talk to it at the Mac, where nothing of yours is open unless "
-                 "you open it in a later step.",
+                 "one may have is yours to say, in a later step. Until then they can talk to it at the Mac, where nothing of "
+                 "yours is open unless you open it.",
                  "Somebody you add is always somebody new, even by the name of someone who was here before: they start with "
                  "nothing of that person's.")
         while (yield yes_no("household.more", "Add someone?", False, about=about)):
@@ -281,10 +281,19 @@ def _household(s: Session, part: str) -> Asking:
         kept = {k: v for k, v in data.items() if k != "quiet" or isinstance(v, dict)}
         return {**kept, "version": household.VERSION, "assistant": s.answers.get("name") or household.DEFAULT_NAME,
                 "kind": kind, "people": folk, "lines": lines}
-    household.change(new)
+    off = [(x, setup_people.lines_of(x.id)) for x in old if x.id not in found and x.tier != household.OWNER]
+    if off:                                   # their phones, jobs and reminders go with them, as when one is taken off by itself
+        if why := setup_people.damaged():
+            s.say(why)
+            return False
+        yield from setup_people.gone(s, off, lambda: household.change(new))
+    else:
+        household.change(new)
     _household_notes(s)
     if not household.mac_answered():
         s.undo("the Mac")                     # who's listed changed, so the old answer no longer stands
+    if setup_people.unanswered():
+        s.undo(setup_people.STEP)             # what each of them may have is asked further on
     return True
 
 
@@ -898,6 +907,8 @@ STEPS = (
     Step("morning recap", setup_extras.recap, setup_extras.recap_now),
     Step("looks", setup_extras.orb_looks, lambda _: looks.words(), owner_only=False),
     Step("backups", setup_extras.backup, setup_extras.backup_now, parts=setup_extras.BACKUPS),
+    Step(setup_people.STEP, setup_people.each_person, setup_people.now_words, parts=setup_people.PARTS,
+         stands=lambda _: not setup_people.unanswered()),
     Step("start", _start, _start_now),
     Step("phone", setup_phone.phone, setup_phone.phone_now, parts=setup_phone.PARTS, stands=setup_phone.stands),
     Step(setup_home.STEP, setup_home.home, setup_home.home_now, parts=setup_home.PARTS, stands=setup_home.stands),

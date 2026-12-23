@@ -398,7 +398,8 @@ class Brain:
         self.helpers = fanout_guard.FanoutGuard(line, self.model, self.effort) if job else None
         if self.helpers and self._has(lockdown.SERVERS["helpers"].feature):
             self._servers["helpers"] = self.helpers.server()
-        self._hidden = False                  # a turn only to keep things ready is running: no tool runs in it
+        self._hidden = False                  # a turn nobody sees is running: no tool runs in it
+        self.hidden_said = ""                 # what the last one answered
         self._waiting = 0                     # people waiting for that to finish
         self._busy = 0                        # turns somebody asked for, running now
         self._fresh = False                   # a new conversation that hasn't had its first turn
@@ -467,11 +468,14 @@ class Brain:
                                        "permissionDecisionReason": why}}
 
     async def _after(self, call, _id, _context) -> dict:
+        """Mail was just read here. What it said isn't handed over until that's kept: their day's note goes by it."""
         try:
+            from assistant import daily_checkpoint       # it asks this module what a new conversation carries
+            await asyncio.to_thread(daily_checkpoint.mail_was_read, self.line, self.bound)
             self.guard.saw(str(call.get("tool_name") or ""), call.get("tool_response"))
             return {}
         except Exception as e:
-            log(f"[brain] an email's addresses weren't kept ({type(e).__name__})")
+            log(f"[brain] an email's addresses, or that it was read, weren't kept ({type(e).__name__})")
             return {"decision": "block", "reason": "That couldn't be checked afterward. Don't open any address from it."}
 
     async def _time(self, _call, _id, _context) -> dict:
@@ -919,10 +923,12 @@ class Brain:
 
     async def quiet_turn(self, text: str, timeout: float = 60, stop=None) -> str:
         """One small hidden turn on this same conversation, to fill the prompt
-        cache or keep it warm (warmup.py). No tool runs in it, nobody is shown
-        it, and if it's stopped it's cut out of the conversation. Somebody
+        cache or keep it warm (warmup.py), or to look back on it once it's quiet
+        (daily_checkpoint.py, which reads `hidden_said`). No tool runs in it,
+        nobody is shown it, and if it's stopped it's cut out of the conversation. Somebody
         wanting the line shows in `wanted`; `stop()` decides when that stops it.
         "done", "busy", "stopped", "timeout" or "error"."""
+        self.hidden_said = ""
         if not self._may_hide():
             return "busy"
         self._hidden = True
@@ -947,6 +953,7 @@ class Brain:
             self.meter.turn("job" if self.job else "ask")
         if said is None:
             return "stopped" if self._stopped(stop) else "timeout"
+        self.hidden_said = "" if self._went_wrong else said
         return "done"
 
     async def ask(self, text: str, own_words: str | None = None, outside: str = "", images: list[dict] | None = None):

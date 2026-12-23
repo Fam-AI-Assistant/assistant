@@ -20,6 +20,7 @@ recommend, warn once when something is risky, and then do what the owner picks.
 | Anything broken | `.venv/bin/python -m assistant.system_check` first, then `TROUBLESHOOTING.md` |
 | How it's used, backups, getting it back, taking it off | `docs/guide.md` |
 | Why a rule is there, and what loosening it risks | `RECOMMENDATIONS.md` |
+| What each other person here may have, adding and taking off | `docs/household.md` |
 | The phone, the house, hands-free | `docs/phone.md`, `docs/iphone-app.md`, `docs/home-assistant.md`, `docs/hands-free.md` |
 | What can be added, and what each thing costs and needs | `docs/features.md` |
 | A floor plan of their home, which you'd build with them | `docs/floor-plan.md`. Work in the folder it says, not in this one |

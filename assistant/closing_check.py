@@ -189,10 +189,26 @@ def _phone() -> tuple[list[str], list[str]]:
         phones = devices.every()
     except devices.Damaged:
         return [], []                         # the self-check says so
-    back = max((p.seen for p in phones if p.seen > p.paired), default=0)
-    if back:
-        return [f"Your phone: it reached the assistant on {backups.day(back)}."], []
-    return [], ["your phone: " + ("open its app and ask it something" if phones else "none has been added yet")]
+    owner = household.owner()
+    theirs = [p for p in phones if owner is None or p.person != owner.id]
+    yours = [p for p in phones if p not in theirs]
+    back = max((p.seen for p in yours if p.seen > p.paired), default=0)
+    did = [f"Your phone: it reached the assistant on {backups.day(back)}."] if back else []
+    didnt = [] if back else ["your phone: " + ("open its app and ask it something" if yours else "none has been added yet")]
+    waiting = sum(p.seen <= p.paired for p in theirs)
+    if theirs and waiting < len(theirs):
+        did.append(f"Other people's phones: {len(theirs) - waiting} of {len(theirs)} reached the assistant.")
+    if waiting:
+        didnt.append(f"other people's phones: {waiting} added, and not heard from yet. Have them open the app and ask it something")
+    return did, didnt
+
+
+def _others() -> tuple[list[str], list[str]]:
+    """Whether the owner has said what each other person may have. How many, never who: setup's words can be read by the assistant."""
+    people = [p for p in household.load().people.values() if p.tier != household.OWNER]
+    left = sum(not p.answers.given_as for p in people)
+    return [], [f"what {left} of the {len(people)} others here may have: until you say, only the plain things, and no phone "
+                "(setup, each person)"] if left else []
 
 
 def _house() -> tuple[list[str], list[str]]:
@@ -234,7 +250,7 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
         tested.append("Alerts by email: a test one arrived.")
     else:
         not_yet.append("alerts by email: they're off, so it can only reach you at this Mac")
-    for did, didnt in (_phone(), _house(), _backups(now)):
+    for did, didnt in (_others(), _phone(), _house(), _backups(now)):
         tested, not_yet = tested + did, not_yet + didnt
     if _saved("brave-search"):
         not_yet.append("the web search key: ask it to look something up")

@@ -71,13 +71,15 @@ above as well.
   menu, and not tried with a real phone or a real voice yet
   (`docs/hands-free.md`).
 
-- That app on another adult's iPhone too, as a line of their own, with only what
-  you say it may have (`docs/phone.md`, "Somebody else's phone"). Not tried with
-  a real phone yet either.
+- That app on other people's iPhones too, each as a line of their own, with only
+  what you say it may have. For a child, setup asks you by itself, beside what
+  Anthropic's terms say (`docs/household.md`). Not tried with a real second
+  phone yet either.
 
-**Not here yet:** phones for children and guests. At the Mac everyone talks to
-the same assistant, and it can't tell who's talking. A line that's one person's
-alone is the one on their phone.
+At the Mac everyone talks to the same assistant, and it can't tell who's talking.
+A line that's one person's alone is the one on their phone.
+
+**Not here yet:** another adult's own mail and calendar.
 
 ## Before you install: use at your own risk
 
@@ -212,7 +214,7 @@ beside the orb.
 | Personality | How it talks: warm, butler, cheerful, calm, businesslike, each with an example you can hear, or a sentence of your own |
 | Voice | One of three, each of which you can hear first |
 | Premium voice | A voice from ElevenLabs instead, if you want one: your key, then the voices in your account, each of which you can hear. No keeps the one above |
-| Household | Just you, or you and others. You're the owner. In this build the others get only what the Mac gets |
+| Household | Just you, or you and others. You're the owner. What each of the others may have comes later |
 | Quiet hours | When no background job starts and it brings nothing up by itself: 9:30 PM to 7 AM, other times, or none |
 | Memory | Where its notes folder goes (`Assistant`, in your home folder, unless you pick another), and Obsidian to read it in |
 | Keys | The keys above, hidden as you paste them. Leave one empty to skip it |
@@ -225,6 +227,7 @@ beside the orb.
 | Morning recap | Whether you want one, when, and how. It's asked only when there's a way for one to reach you: the morning briefing opened at the Mac, or alert email that works |
 | Looks | The orb's color and size, which it shows right away |
 | Backups | A drive of yours, a private GitHub repository of yours, both or neither. The first of each is made right there, then opened or downloaded again and compared |
+| Each person | Only if there are others: what each one may have, as we suggest or one thing at a time. Before the first child, the emergency number and a helpline. `docs/household.md` says what each answer means |
 | Start | Whether it starts when you log in. Saying no later stops it and takes that out |
 | Phone | Your iPhone, if you want it there: what it needs, what it may do, the app put on it, and the phone added. `docs/phone.md` says what it asks and why |
 | Home Assistant | Only if you have it: an account there for the assistant, signing in with it on Home Assistant's own page, one light to try, where the house may be asked for, and who may do what there, one kind of thing at a time or all as we suggest. Then whether you're told when a smoke, gas or water sensor or the house's alarm goes off, a speaker in the house, and what your phone may say about where you are. It hasn't been tried on a real Home Assistant yet. `docs/home-assistant.md` says what each is and isn't |

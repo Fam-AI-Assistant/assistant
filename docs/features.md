@@ -32,6 +32,7 @@ for a business: Google's page check, Tailscale and Open-Meteo say so.
 | [A premium voice](#a-premium-voice) | From $6 a month | An ElevenLabs key |
 | [Backups](#backups) | Nothing, or the price of a drive | A drive, a GitHub account, or both |
 | [Your iPhone](#your-iphone) | Nothing, or $99 a year | Tailscale, Xcode and a cable |
+| [Something for each person](#something-for-each-person) | Nothing | Your answers, one person at a time |
 | [Talking hands-free](#talking-hands-free) | Nothing | The iPhone app first |
 | [Your house](#your-house) | Nothing, if you have Home Assistant | Home Assistant |
 | [A floor plan of your home](#a-floor-plan-of-your-home) | Nothing, unless you pay for a drawing | Home Assistant, and an afternoon or more |
@@ -205,8 +206,7 @@ set up...".
 ## Your iPhone
 
 - **What you get:** the assistant from anywhere: talk, type, show it a photo, and see its
-  documents, pictures and alerts. Another adult can have it on theirs, as a line of their
-  own with only what you say it may have. A child or a guest can't yet.
+  documents, pictures and alerts. The others here can have it on theirs, if you say so.
 - **It needs:** an iPhone on iOS 16.4 or later, a cable, Tailscale on both, Xcode on the
   Mac (free, a big download), alert email, and the Mac on and awake.
 - **It costs:** nothing with a free Apple account, but the app stops after seven days and
@@ -216,9 +216,23 @@ set up...".
   Tailscale. The Mac's Tailscale name becomes public. The address of a page you open in the
   app is checked with Google, and the phone loads the page itself. With the paid account, alerts go
   through Apple.
-- **On and off:** `./setup.sh open phone`. Read [Your iPhone](phone.md) first. Somebody
-  else's is added with `.venv/bin/python -m assistant.phone_pair`: that page has the steps.
+- **On and off:** `./setup.sh open phone`. Read [Your iPhone](phone.md) first. The next
+  one, yours or somebody else's, is `./setup.sh open add a phone`: that page has the steps.
   *Not tried on a real iPhone yet.*
+
+## Something for each person
+
+- **What you get:** each other person here has what you say: a phone of their own, notes,
+  a line or two in their own day once they've stopped talking, reminders only they see,
+  alerts they should hear. Children's grown-ups can ask how their day was.
+- **It needs:** your answers. For their own line, an iPhone, and a Tailscale login of
+  theirs. For alerts by email, your own alert email first.
+- **It costs:** nothing, but everybody uses your one Claude plan. Its terms are for adults
+  and for you alone: setup shows you the words before you answer for a child.
+- **What leaves the Mac:** what they say goes to Claude under your account. An alert to an
+  adult's email goes from your own mail account.
+- **On and off:** `./setup.sh open each person`. Read [The people you live with](household.md)
+  first. *Not tried with a real family yet.*
 
 ## Talking hands-free
 

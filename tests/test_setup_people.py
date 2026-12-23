@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Setup's questions about what another adult may have, and what may be looked
-up at the Mac: the owner's to answer, nothing anybody's until they have, every
+"""Setup's questions about what another adult may have (a child, a guest and
+everything after are in test_household_setup.py), and what may be looked up at the Mac: the owner's to answer, nothing anybody's until they have, every
 risk said, and nothing kept of what was stopped halfway."""
 import contextlib
 import copy
@@ -57,7 +57,8 @@ class TheFirstTime(People):
         page = " ".join(map(str, q.about))
         for words in ("We don't set any rule for you", "Alex Example", "Looking things up: yes", "The filter: no", "Your mail: closed",
                       "Searches a day: as many as they like", "Asking first: yes", "Who may remind them: both of you", "The risks we know of",
-                      "you can open any file on this Mac"):
+                      "you can open any file on this Mac", "A phone of their own: yes", "A line in their day by itself: yes",
+                      "Security alerts: no", "make your Account available to anyone else"):
             self.assertIn(words, page)
         with self.assertRaises(engine.DoesntFit):
             s.answer("")
@@ -68,8 +69,9 @@ class TheFirstTime(People):
         a, line = self.alex(), hh.line(ALEX)
         on, given = hh.suggested(hh.ADULT)
         self.assertEqual(a.given_as, "adult")
-        self.assertEqual({f for f in line.on if f != "house"}, {*on} - {"about_child"})       # which children is asked with the child
-        for k in ("filtered", "searches_a_day", "log_days", "shared", "owners_notes", "ask_first", "own_reminders", "phone_reminders"):
+        self.assertEqual({f for f in line.on if f != "house"}, {*on})
+        for k in ("filtered", "searches_a_day", "log_days", "shared", "owners_notes", "ask_first", "own_reminders", "phone_reminders",
+                  "daily_note", "own_phone"):
             self.assertEqual(getattr(a, k), given[k], k)
         self.assertEqual(a.reminded_by, set(hh.MAY_REMIND))
         for item in ("mail", "calendar", "other_services", "paid", "deep_model", "files", "settings"):
@@ -77,10 +79,11 @@ class TheFirstTime(People):
         self.assertTrue(hh.load().people["alex"].notes)                    # and a folder of their own in the notes
         self.assertIsNotNone(vault_scope.folder())
         self.assertEqual(self.told, [])                                    # with no phone in, there's nobody it opened anything to
-        self.assertTrue(any("Not asked yet" in x for x in self.said))
+        self.assertEqual((a.hears, a.email), (frozenset(), ""))
 
     def test_one_at_a_time(self):
-        seen = self.go({"what": "go through them", "web_search": "yes", "filtered": "yes", "searches_a_day": "12", "log_days": "30",
+        seen = self.go({"what": "go through them", "own_phone": "yes", "daily_note": "no", "about_child": "no", "hears.security": "no",
+                        "hears.house": "no", "hears.trouble": "no", "web_search": "yes", "filtered": "yes", "searches_a_day": "12", "log_days": "30",
                         "mild_pictures": "yes", "shared_lists": "no", "my_day": "no", "notes": "yes", "shared": "reading",
                         "owners_notes": "closed", "jobs": "yes", "run_now": "no", "documents": "no", "browser": "no", "hands_free": "no",
                         "usage": "no", "deep_model": "no", "mail": "reading", "calendar": "changing", "other_services": "no",
@@ -105,7 +108,7 @@ class TheFirstTime(People):
 
     def test_stopped_halfway_or_not_now_keeps_nothing(self):
         before = hh.path().read_text()
-        self.go({"what": "go through them", "web_search": "yes", "filtered": "no", "searches_a_day": "5"}, stop="people.log_days")
+        self.go({"what": "go through them", "own_phone": "yes", "web_search": "yes", "filtered": "no", "searches_a_day": "5"}, stop="people.log_days")
         self.assertEqual(hh.path().read_text(), before)
         self.go({"what": "not now"})
         self.assertEqual(hh.path().read_text(), before)
@@ -113,7 +116,7 @@ class TheFirstTime(People):
 
     def test_only_what_fits(self):
         s = self.open()
-        for step in ("go through them", "yes", "no"):
+        for step in ("go through them", "yes", "yes", "no"):
             s.answer(step)
         for wrong in ("lots", "-1", "99999999", "4.5"):
             with self.assertRaises(engine.DoesntFit):
@@ -123,10 +126,10 @@ class TheFirstTime(People):
             with self.assertRaises(engine.DoesntFit):
                 s.answer(wrong)
 
-    def test_only_another_adult(self):
-        for who in ("robin", "jo", "sam", "nobody"):
+    def test_never_the_owner_or_nobody(self):
+        for who in ("sam", "nobody"):
             self.assertEqual(self.go({}, who), {}, who)
-        self.assertTrue(all("Only another adult" in x for x in self.said))
+        self.assertTrue(all("nobody else here by that name" in x for x in self.said))
 
     def test_they_became_somebody_else_meanwhile(self):
         s = self.open()
@@ -139,9 +142,11 @@ class TheFirstTime(People):
 
     def test_every_answer_they_can_have_is_asked_or_listed_as_not_yet(self):
         """A new item, or a new answer, gets its question."""
-        asked = {r.key for r in sp.ROWS}
-        self.assertEqual(set(hh.ITEMS) - asked, {"about_child", "files", "settings", "house", "tell_grown_up", *hh.ALWAYS_ON, "upkeep"})
-        self.assertEqual(set(hh.Answers.__dataclass_fields__) - asked, {"given_as", "grown_ups", "grown_ups_see", "daily_note", "hears", "email"})
+        asked = {r.key.partition(".")[0] for r in (*sp.ROWS, *sp._grown_up_rows(hh.load()))}
+        self.assertEqual(set(hh.ITEMS) - asked, {"files", "settings", "house", "tell_grown_up", *hh.ALWAYS_ON, "upkeep"})
+        self.assertEqual(set(hh.Answers.__dataclass_fields__) - asked, {"given_as", "email"})      # an email is asked for by itself
+        self.assertEqual({r.key.partition(".")[2] for r in sp.ROWS if r.key.startswith("hears.")}, set(hh.CAN_HEAR))
+        self.assertEqual({r.key.partition(".")[2] for r in sp.ROWS if r.key.startswith("grown_ups_see.")}, set(hh.CAN_SEE))
 
     def test_hands_free_only_once_the_app_can_listen(self):
         for items in ((), ("hands_free",)):
@@ -183,10 +188,11 @@ class Again(People):
         self.assertNotIn("Alex", title)
 
     def test_what_they_have_already_isnt_lost_by_taking_the_suggestions(self):
-        hh.answer("alex", on=[*hh.line(ALEX).on, "about_child"], hears=["house"], daily_note=True)
+        """What the suggestions say nothing about stays. The rest is as the page said it would be."""
+        hh.answer("alex", on=[*hh.line(ALEX).on, "upkeep"], hears=["house"], email="alex@example.com")
         self.go({"what": "use the suggestions"})
-        self.assertTrue(hh.may(ALEX, "about_child"))
-        self.assertEqual((self.alex().hears, self.alex().daily_note), ({"house"}, True))
+        self.assertIn("upkeep", hh.line(ALEX).on)
+        self.assertEqual((self.alex().hears, self.alex().email), (frozenset(), "alex@example.com"))
 
 
 class TheHouse(People):

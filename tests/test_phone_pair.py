@@ -296,14 +296,40 @@ class SomebodyElses(PairCase):
         self.assertIn("Added", w.answer(True, w.phone()[1]))
 
     def test_who_cant(self):
-        self.assertIn("a child's phone", phone_pair.why_not("robin"))
-        self.assertIn("a guest's phone", phone_pair.why_not("jo"))
+        self.assertIn("haven't said this child may", phone_pair.why_not("robin"))
+        self.assertIn("haven't said this guest may", phone_pair.why_not("jo"))
         self.assertIn("nobody here", phone_pair.why_not("somebody"))
         for who in ("robin", "jo", "somebody"):
             with self.assertRaises(phone_pair.CantPair):
                 phone_pair.Window(who)
         hh.save(json.loads(json.dumps({**hh.raw(), "people": {**hh.raw()["people"], "alex": {"name": "Alex Example", "tier": "adult"}}})))
         self.assertIn("haven't said yet", phone_pair.why_not("alex"))
+
+    def test_a_childs_or_a_guests_once_the_owner_has_said_so(self):
+        for who, kind in (("robin", "a child"), ("jo", "a guest")):
+            hh.answer(who, on=["web_search"])                              # everything else answered isn't that
+            self.assertIn("may have a phone of their own", phone_pair.why_not(who))
+            hh.answer(who, own_phone=True)
+            self.assertEqual(phone_pair.why_not(who), "")
+            login = f"{who}@example.com"
+            self.phone = APhone(f"{who}'s odd phone", login)
+            w = self.window(who)
+            self.assertIn(kind + " here", w.whose())
+            self.assertEqual(self.pair(w.code, login=login)[1], {"state": "waiting"})
+            w.answer(True, w.phone()[1])
+            w.close()
+            self.assertEqual(self.ask()[0], 200)
+            hh.answer(who, own_phone=False)                                # and it's shut at the door by the same answer
+            self.assertEqual(self.ask()[0], 401)
+
+    def test_a_childs_phone_signed_in_as_the_owner(self):
+        hh.answer("robin", own_phone=True, on=["web_search"])
+        self.phone = APhone("Robin's odd phone", LOGIN)
+        w = self.window("robin")
+        self.assertEqual(self.pair(w.code, login=LOGIN)[1], {"state": "closed"})
+        with self.assertRaisesRegex(phone_pair.CantPair, "signed in to Tailscale as you"):
+            w.phone()
+        self.assertEqual(devices.every(), [])
 
     def test_they_changed_while_it_was_open(self):
         w = self.window("alex")
@@ -396,8 +422,7 @@ class Terminal(PairCase):
         with mock.patch.object(phone_pair._add, "__defaults__", (lambda q: print(q) or ("1" if "number" in q else "yes"), phone_pair.time.sleep)):
             code, said = self.run_it()
         self.assertEqual(code, 0)
-        self.assertIn("1. yours\n  2. Alex Example's", said)
-        self.assertIn("a child or a guest (Robin Example, Jo Example)", said)
+        self.assertIn("1. yours\n  2. Alex Example's, an adult\n  3. Robin Example's, a child\n  4. Jo Example's, a guest", said)
         self.assertIn(phone_pair.digits(self.seen[0].code, self.phone.key), said)
         self.assertIn("Added", said)
         self.assertNotIn(self.seen[0].code, said)                          # it's in the picture only
@@ -416,7 +441,7 @@ class Terminal(PairCase):
                 mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: asked.append((who, k)) or False):
             code, said = self.run_it()
         self.assertEqual((code, self.seen, asked), (1, [], [("alex", {"for_a_phone": True})]))     # not answered, so no code
-        self.assertIn("Nothing was added", said)
+        self.assertIn("No phone was added", said)
         hh.answer("alex", on=["web_search"])
         with mock.patch.object(phone_pair._add, "__defaults__", said_yes), \
                 mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: True):
@@ -431,13 +456,13 @@ class Terminal(PairCase):
         hh.save({**was, "people": {"sam": was["people"]["sam"]}, "lines": {"mac": was["lines"]["mac"]}})
 
     def test_the_answers_again(self):
-        asked, typed = [], ["3", "no", "1"]
+        asked, typed = [], ["4", "no", "1"]
         with mock.patch.object(setup_people, "at_the_keyboard", lambda who, **k: asked.append(who) or True), \
                 mock.patch.object(phone_pair._answers, "__defaults__", (lambda q: typed.pop(0),)):
             code, said = self.run_it("answers")
             self.assertEqual((code, asked), (0, ["alex"]))
             self.assertNotIn("yours", said)
-            self.assertIn("a number from 1 to 1", said)
+            self.assertIn("a number from 1 to 3", said)
             self.only_sam()
             self.assertEqual(self.run_it("answers")[0], 1)
         self.assertEqual(asked, ["alex"])

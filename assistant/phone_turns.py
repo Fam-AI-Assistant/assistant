@@ -85,7 +85,7 @@ import time
 from urllib.parse import parse_qsl
 
 from assistant import (
-    console, desk as desk_mod, devices, handsfree, household, json_state, line_walls_check, locked_brain, phone_door, phone_replies, secret_shapes,
+    console, daily_checkpoint, desk as desk_mod, devices, handsfree, household, json_state, line_walls_check, locked_brain, phone_door, phone_replies, secret_shapes,
     talk_line, transcript, wake_word, warmup)
 from assistant.phone_replies import ANSWERED, BUSY, LOST, NOTHING, STOPPED, TROUBLE
 from assistant.vlog import log
@@ -99,6 +99,7 @@ PHOTO_MOST = 3_500_000                         # bytes of a photo: in base64, un
 PIECE = 48_000                                # bytes of sound in a frame: about a second
 LOOK_S, ROOM_LOOK_S = 2, 0.25
 TOUCH_S, TIDY_S = 30, 3600
+BACK_S = 60                                   # between looks for a conversation that has gone quiet
 IDLE_S = 30 * 60                              # then the conversation is let go; the next message opens it again
 AWAKE_MOST, ROOM_S = 3, 20                    # phones' conversations open at once, and how long a message waits for room
 NO_ROOM = "I'm busy with other people right now. Try me again in a minute."
@@ -328,6 +329,31 @@ class PhoneLine(talk_line.TalkLine):
         except asyncio.CancelledError:
             reply.finish(LOST)
             raise
+
+    async def _turn(self, text: str, device: str, about: str = "", photo: str = "") -> None:
+        await super()._turn(text, device, about, photo)
+        if isinstance(self.mouth, Voice) and self.mouth.said and not self.mouth.stopped:      # it was meant for it, and it got an answer
+            await asyncio.to_thread(self._talked)
+
+    def _talked(self) -> None:
+        if household.binding(self.line) == self.bound:
+            daily_checkpoint.talked(self.line)
+
+    async def _command(self, verb: str, text: str, device: str) -> None:
+        if verb == "clear":
+            await asyncio.to_thread(daily_checkpoint.forget, self.line)
+        await super()._command(verb, text, device)
+
+    async def look_back(self) -> str:
+        """Whether what was said lately is worth a line in their day (daily_checkpoint.py). Somebody talking comes first."""
+        if self.busy or self.leaving or await asyncio.to_thread(line_walls_check.closed, self.line):
+            return daily_checkpoint.NOT_NOW
+        if first := await asyncio.to_thread(daily_checkpoint.before, self.line):
+            return first                      # before it's opened again for nothing
+        self.used = self.now()                # so it isn't let go in the middle of it
+        await self.open()
+        brain = self.desk.brain
+        return await daily_checkpoint.write(self.line, brain) if brain and not self.busy else daily_checkpoint.NOT_NOW
 
     async def _heard(self, phone, message, reply, text, sound, photo, how) -> None:
         # Blanked before anything keeps it or passes it on, as at the Mac (main.MacLine.heard).
@@ -645,6 +671,7 @@ class Phones:
         self._handling: set[concurrent.futures.Future] = set()
         self._closing = threading.Lock()      # nothing is handed over once it's stopping
         self._stop = asyncio.Event()
+        self._looking_back: asyncio.Task | None = None       # one line at a time (daily_checkpoint.py)
 
     def routes(self) -> tuple[phone_door.Route, ...]:
         def route(method, path, name, do, **more):
@@ -892,13 +919,30 @@ class Phones:
     # ---- on the program's loop ----------------------------------------------------------------------------
 
     def line(self, phone: devices.Phone) -> PhoneLine:
-        got = self.lines.get(phone.line)
+        return self._line(phone.line)
+
+    def _line(self, lid: str) -> PhoneLine:
+        got = self.lines.get(lid)
         if got is None:
-            got = self.lines[phone.line] = PhoneLine(phone.line, self.tools, self.wake, screens=self.screens)
+            got = self.lines[lid] = PhoneLine(lid, self.tools, self.wake, screens=self.screens)
             got.leaving = self._stop.is_set()
             got.ended = self.talks.end
-            self._ready[phone.line] = asyncio.ensure_future(got.keep_ready_loop(self._stop))
+            self._ready[lid] = asyncio.ensure_future(got.keep_ready_loop(self._stop))
         return got
+
+    async def look_back(self) -> None:
+        """Each line whose conversation has gone quiet, once (daily_checkpoint.py). One that
+        would have to be opened again waits until there's room for it, and never makes room."""
+        for lid in await asyncio.to_thread(self._gone_quiet):
+            there = self.lines.get(lid)
+            awake = sum(x.awake or bool(self._coming[x.line]) for x in self.lines.values())
+            if self._stop.is_set() or not (there and there.awake) and awake >= AWAKE_MOST:
+                continue
+            await self._line(lid).look_back()
+
+    @staticmethod
+    def _gone_quiet() -> list[str]:
+        return [lid for lid in household.load().lines if lid != household.MAC and devices.on(lid) and daily_checkpoint.due(lid)]
 
     async def _on_line(self, phone, what):
         return what(self.line(phone))
@@ -999,7 +1043,7 @@ class Phones:
     async def run(self, stop: asyncio.Event) -> None:
         with self._closing:
             self.loop = asyncio.get_running_loop()
-        touched = tidied = float("-inf")
+        touched = tidied = looked = float("-inf")
         try:
             while not stop.is_set():
                 try:
@@ -1008,6 +1052,8 @@ class Phones:
                     if time.monotonic() - touched >= TOUCH_S:
                         touched = time.monotonic()
                         await asyncio.to_thread(self.replies.touch)
+                    if time.monotonic() - looked >= BACK_S and (self._looking_back is None or self._looking_back.done()):
+                        looked, self._looking_back = time.monotonic(), asyncio.ensure_future(self._look_back())
                     if time.monotonic() - tidied >= TIDY_S:
                         tidied = time.monotonic()
                         await asyncio.to_thread(self.replies.tidy)
@@ -1020,10 +1066,19 @@ class Phones:
         finally:
             await self._close()
 
+    async def _look_back(self) -> None:
+        try:
+            await self.look_back()
+        except Exception as e:
+            log(f"[phone] looking back on a conversation went wrong this time ({type(e).__name__})")
+
     async def _close(self) -> None:
         with self._closing:                   # from here on the door is told "not right now"
             self.loop = None
         self._stop.set()
+        if self._looking_back:
+            self._looking_back.cancel()
+            await asyncio.wait({self._looking_back})
         for line in list(self.lines.values()):
             line.leaving = True
         for t in self._ready.values():

@@ -172,12 +172,16 @@ class EachWallBroken(Breaks):
                             ("alex-phone", "rules"))
 
     def test_a_phone_for_somebody_who_cant_have_one(self):
-        self.breaks(mock.patch.object(phone_pair, "MAY_HAVE_ONE", ("owner", "adult", "kid")), ("robin-phone", "rules"), ("drew-phone", "rules"))
-        self.breaks(mock.patch.object(phone_pair, "MAY_HAVE_ONE", ("owner", "adult", "guest")), ("jo-phone", "rules"))
+        for who in ("robin", "drew", "jo"):
+            self.breaks(also(phone_pair, "not_theirs", lambda p, who=who: p is not None and p.id == who, ""), (f"{who}-phone", "rules"))
         APhone("Alex's phone", "alex@example.com").paired("alex-phone")
         self.assertEqual(self.found(), set())                             # an adult's is as it should be
         APhone("A tablet", "robin@example.com").paired("robin-phone")     # put there by hand: pairing never would
         self.assertIn(("robin-phone", "rules"), self.found())
+        hh.answer("robin", own_phone=True)
+        self.assertEqual(self.found(), set())                             # the owner said this child may
+        hh.answer("jo", own_phone=True)
+        self.breaks(also(phone_pair, "not_theirs", lambda p: p is not None and p.id == "drew", ""), ("drew-phone", "rules"))
 
     def test_a_call_that_should_be_refused(self):
         for line, tool, item in (("alex-phone", MAIL_READ.replace("get_message", "get_thread"), "mail"),

@@ -209,8 +209,31 @@ says. Without it, whoever holds the phone could change every other answer here.
 **What each person has is yours to say** (`household.py`). Adult, child or
 guest only picks what we suggest. Until you've answered for somebody, their own
 line gets reminders, the weather and little else. Someone whose kind you change
-starts over with nothing open. Without that, an adult's answers would still
-stand for a child.
+starts over with nothing open, a new folder for notes, and no phone until it's added
+again. Without that, an adult's answers would still stand for a child, and what
+somebody wrote as an adult would be open to a child's grown-ups. It's asked only in
+setup, at this Mac, and anything opened further for somebody with a phone here is a
+security alert to you, so a change you didn't make doesn't go unseen.
+
+**A phone of a child's own is asked by itself** (`setup_people.py`, `phone_pair.py`).
+We never suggest yes. Setup shows what Anthropic's terms say about age and about
+sharing an account, word for word, and it's yours to decide. A guest needs your yes too:
+we suggest guests just use the Mac. The door turns down a child's or a guest's phone
+without it. Without this, "use the suggestions" could put a child on your account
+before you'd read what you agreed to.
+
+**Taking somebody off ends what they had here** (`setup_people.py`). Their phone stops at
+once, their jobs and personal reminders end, and what was kept for them is closed to
+everybody here until you delete it. Setup asks about that right then, and keeps it unless
+you say. Without it, a phone that left the house could still get in.
+
+**A line in somebody's day, by itself** (`daily_checkpoint.py`). A quarter of an hour
+after an adult or a child stops talking on their phone, it looks back once and may write
+a line or two in that person's own note. No tool runs while it does, and the program writes
+the line, in that note and nowhere else. It never does it on a day mail was read on that
+line, for a child who has said they're afraid of a grown-up here, or for you. Switch it off for anyone in
+`./setup.sh open each person`. The wait is `QUIET_S` there. Without it, a day nobody
+asked to have written down is gone after 90 days.
 
 **Nobody new is ever somebody old** (`household.py`). A name used again gets a
 new place of its own. Without it, a new Alex would open the last one's
@@ -369,7 +392,7 @@ Claude Code's own record of the conversation, on this Mac, has it. That minute i
 
 **The phone gets in over your own Tailscale network, never the open internet**
 (`phone_door.py`, `tailnet.py`). The door listens inside this Mac only, and
-Tailscale carries your phone to it, signed in as you, and another adult's signed
+Tailscale carries your phone to it, signed in as you, and anybody else's signed
 in as them. If Tailscale's public
 kind, Funnel, is ever on for that address, the door shuts and you're told. It's
 off until setup's phone step switches it on, which is the last thing that step
@@ -390,9 +413,8 @@ every phone. For a lost phone, take it off here and then remove it on
 Tailscale's admin page too. Backups leave the phones out, so after getting a
 Mac back from one you add them again.
 
-**Somebody else's phone is an adult's, on a Tailscale login of their own**
-(`phone_pair.py`, `phone_door.py`, `setup_people.py`). A child's or a guest's
-isn't let in yet. The login has to be theirs: each request is checked against the
+**Somebody else's phone is on a Tailscale login of their own**
+(`phone_pair.py`, `phone_door.py`, `setup_people.py`). The login has to be theirs: each request is checked against the
 one that phone was added with, yours never counts on anybody else's phone, and two
 people can't have the same one. Before there's a code you say what they may have,
 the teams, news and stocks you follow included (they come with the briefing), and

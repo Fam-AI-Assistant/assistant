@@ -21,7 +21,7 @@ from tests.test_phone_pair import PairCase
 from tests.test_walls import HOUSE
 
 from assistant import (
-    alert_outbox, alerts, closing_check, config, devices, heartbeat, household as hh, json_state, main as program, morning_briefing, phone_door,
+    alert_outbox, alerts, closing_check, config, devices, heartbeat, household as hh, json_state, line_walls_check, main as program, morning_briefing, phone_door,
     phone_pair, private_logs, setup, setup_engine, setup_extras, setup_phone, setup_record, setup_steps, setup_window as sw,
     signals, system_check, tailnet, tailscale_watch as tw, upkeep, what_they_have)
 
@@ -40,8 +40,8 @@ class PhoneCase(PairCase):
         real = phone_pair.Window
 
         class Window(real):
-            def __init__(inner):
-                super().__init__()
+            def __init__(inner, *who):
+                super().__init__(*who)
                 self.windows.append(inner)
 
             def picture(inner):
@@ -66,11 +66,11 @@ class PhoneCase(PairCase):
     # What's answered at each question unless a test says otherwise. A list: one each time it's asked.
     USUAL = {"phone": "yes", "phone.always on": "yes", "phone.apple": "free", "phone.tailscale": "yes",
              "phone.name": "it's all right", "phone.menu": "leave it like this", "phone.app": "it's on there already",
-             "phone.door": setup_engine.DONE, "phone.same": "yes", "phone.another": "no", "phone.new code": "no"}
+             "phone.whose": "yours", "phone.door": setup_engine.DONE, "phone.same": "yes", "phone.another": "no", "phone.new code": "no"}
 
     def go(self, part="", **answers):
         """The step, asked by itself. Whether it was finished."""
-        answers = {**self.USUAL, "phone.scan": self.scan, **{k.replace("__", ".").replace("_", " "): v for k, v in answers.items()}}
+        answers = {**self.USUAL, "phone.scan": self.scan, **{k if "." in k else k.replace("__", ".").replace("_", " "): v for k, v in answers.items()}}
         with setup_engine.Session(setup_steps.STEPS, self.said.append, only="phone", part=part) as s:
             s.start()
             while (q := s.question) is not None:
@@ -339,7 +339,7 @@ class TheParts(PhoneCase):
         self.asked.clear()
         self.phone = APhone("Another")
         self.assertTrue(self.go("add"))
-        self.assertEqual(self.keys(), ["phone.app", "phone.door", "phone.scan", "phone.same"])
+        self.assertEqual(self.keys(), ["phone.whose", "phone.app", "phone.door", "phone.scan", "phone.same"])
         self.assertEqual(len(devices.every()), 2)
         self.phone = APhone("A third")
         self.assertFalse(self.go("add", phone__scan="not now"))
@@ -376,6 +376,45 @@ class TheParts(PhoneCase):
         self.assertTrue(self.go("off", **{"phone.off": "Alex's phone", "phone.off sure": "yes"}))
         self.assertIn(phone_pair.THEN_THEIRS, " ".join(self.said))
         self.assertNotIn(phone_pair.THEN, " ".join(self.said))
+
+    def add_theirs(self, whose, login, **answers):
+        self.phone = APhone("Somebody's odd phone", login)
+        self.asked.clear()
+
+        def scan(q):
+            self.assertEqual(self.pair(self.windows[-1].code, login=login)[1], {"state": "waiting"})
+            return setup_engine.DONE
+        return self.go("add", **{"phone.whose": whose, "phone.scan": scan, "people.what": "use the suggestions", "phone.theirs ready": "yes",
+                                 "people.emergency": "", "people.helpline": "", **answers})
+
+    def test_somebody_elses_is_added_from_here_too(self):
+        self.patch(line_walls_check, "check", lambda *a: {"ok": True})
+        self.go()
+        self.assertTrue(self.add_theirs("adult 1", "alex@example.com"))
+        self.assertEqual(self.keys(), ["phone.whose", "people.what", "phone.theirs ready", "phone.app", "phone.door", "phone.scan", "phone.same"])
+        self.assertEqual(sorted(p.person for p in devices.every()), ["alex", "sam"])
+        same, ready = self.asked[-1], self.asked[2]
+        self.assertIn("signed in to Tailscale as alex@example.com", " ".join(same.about))
+        self.assertIn("autogroup:shared", " ".join(ready.about))
+        for q in self.asked:                                               # whose it is is only ever on the page
+            told = " ".join([q.ask, q.title, *(x for x in q.about if not isinstance(x, setup_engine.Now)), *(p.word for p in q.picks)])
+            self.assertNotIn("Alex", told, q.key)
+            self.assertNotIn("alex@", told, q.key)
+
+    def test_a_childs_only_once_its_said_beside_the_terms(self):
+        self.patch(line_walls_check, "check", lambda *a: {"ok": True})
+        self.go()
+        self.assertFalse(self.add_theirs("child 2", "robin@example.com", **{"people.own_phone": "no"}))
+        self.assertEqual(self.keys()[-1], "people.own_phone")              # no code, and nothing about sharing the Mac
+        self.assertEqual([p.person for p in devices.every()], ["sam"])
+        self.assertTrue(self.add_theirs("child 2", "robin@example.com", **{"people.own_phone": "yes", "people.grown_ups": "no"}))
+        self.assertEqual(sorted(p.person for p in devices.every()), ["robin", "sam"])
+
+    def test_their_phone_waits_until_the_sharing_is_done(self):
+        self.go()
+        self.assertFalse(self.add_theirs("guest 3", "jo@example.com", **{"phone.theirs ready": "no"}))
+        self.assertEqual([p.person for p in devices.every()], ["sam"])
+        self.assertIn("What you answered is kept", " ".join(self.said))
 
     def test_a_program_that_isnt_running_is_waited_for(self):
         self.go()

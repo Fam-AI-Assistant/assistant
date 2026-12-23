@@ -121,7 +121,9 @@ class Typed(unittest.TestCase):
         "quiet hours": [""], "memory": [""], "keys": ["no"], "the Mac": ["yes", "", ""],
         "choices": [""] * len(choices.CHOICES), "weather": [""], "what to follow": ["", "", ""], "alert email": [""],
         "morning recap": [],                        # it isn't asked while there's no way for one to reach them
-        "looks": ["", ""], "backups": ["", ""], "start": ["yes"],
+        "looks": ["", ""], "backups": ["", ""],
+        "each person": ["", "", "suggestions", "no"],   # the numbers for a child, then what Robin may have: no phone
+        "start": ["yes"],
         "phone": ["no"], "Home Assistant": [],          # with none here, it asks nothing
         "wake name": [],                                # nor with no app that listens
         "last check": ["restart"]}
@@ -140,7 +142,7 @@ class Typed(unittest.TestCase):
 
     def alone(self, mac, **other):
         """One person's."""
-        return self.but(**{"household": ["one", "Sam Example", ""], "personality": ["butler"], "talk_key": ["f13", "no"],
+        return self.but(**{"household": ["one", "Sam Example", ""], "each_person": [], "personality": ["butler"], "talk_key": ["f13", "no"],
                            "the_mac": mac, **other})
 
 
@@ -211,7 +213,7 @@ class Setup(Typed):
         before = hh.raw()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
         code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", "", ""],
-                                      [""] * len(choices.CHOICES), [""] * 9, ["no", "", ""]),
+                                      [""] * len(choices.CHOICES), [""] * 10, ["no", "", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
         self.assertEqual({**hh.raw(), "mac_use": 0}, {**before, "mac_use": 0})
@@ -714,9 +716,11 @@ class OneByItself(Alone):
     def test_who_lives_here_asks_the_mac_right_after(self):
         self.set_up(self.ALONE)
         code, said = self.open("household", ["household", "", "", "yes", "Alex Example", "Alex", "adult", "no",
-                                             "yes", "yes", ""])
+                                             "yes", "yes", "", "suggestions"])
         self.assertEqual(code, 0, said)
         self.assertLess(said.index("== Household =="), said.index("== The Mac =="))
+        self.assertLess(said.index("== The Mac =="), said.index("== Each person =="))      # and then what Alex may have
+        self.assertEqual(hh.load().people["alex"].answers.given_as, "adult")
         self.assertTrue(hh.mac_answered())
         self.assertFalse(hh.load().mac_use["only_owner"])
         self.assertEqual(setup.progress()["done"], STEPS)

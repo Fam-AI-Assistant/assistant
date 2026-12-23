@@ -10,8 +10,8 @@ scores, news, markets, your plan's use and the background jobs. Siri and the
 Action Button reach it too. All of it is off until you go through setup's phone
 step.
 
-Another adult in the household can have one too, on a line of their own:
-"Somebody else's phone", below. A child or a guest can't yet.
+The others in the household can have one too, each on a line of their own:
+"Somebody else's phone", below.
 
 **None of it has been tried with a real phone yet.** The app and the Mac's side
 have only met in Apple's simulators. Expect a rough edge the first time.
@@ -136,12 +136,14 @@ phone is added, or setup's window is closed on it, it's switched off again.
 
 ## Somebody else's phone
 
-Another adult can have the app on their own iPhone. It's a line of their own:
-their own conversation and messages, and only what you say it may have. It never
-gets yours.
+Another adult can have the app on their own iPhone, and so can a child or a guest once
+you've said that one may. It's a line of their own: their own conversation and
+messages, and only what you say it may have. It never gets yours.
 
 **What they have is your answer,** one person at a time. Nothing's on until you've
-given it, and each question says what it does and what it risks. We suggest looking
+given it, and each question says what it does and what it risks.
+[The people you live with](household.md) goes through it, and what Anthropic's terms say
+about a child. For an adult we suggest looking
 things up, the shared lists, notes of their own, jobs, documents, the browser and
 reminders. The teams, news and stocks you follow come with the morning briefing, so
 without that their phone doesn't show them. We'd leave your mail, your calendar, your other notes, your other
@@ -165,7 +167,7 @@ they may do in the house is asked right after.
    ```
 
    The first is your own devices, as before. The second is everybody you share
-   with, and only the port the app uses. The command below prints them with the
+   with, and only the port the app uses. Setup shows them with the
    port yours has. If you've changed that file before, add the second, and see
    that nothing left in it still begins with `"src": ["*"]`: that takes in the
    people you share with too.
@@ -174,16 +176,12 @@ they may do in the house is asked right after.
    *Share*, and send them the link. Don't invite them into your network: a share
    is this one Mac and nothing else of yours.
 4. **The app on their phone,** put there from this Mac with a cable, as yours
-   was: `./setup.sh open put the app on a phone`.
+   was. Setup offers to on the way.
 
-**Then, in Terminal, in the assistant's folder:**
-
-```
-.venv/bin/python -m assistant.phone_pair
-```
-
-It asks whose phone it is, then what they may have, and then shows the code to
-scan. Before your yes it says whose it would be and which Tailscale account the
+**Then, in Terminal, in the assistant's folder:** `./setup.sh open add a phone`. It
+asks whose phone it is, then what they may have, says the steps above again, and
+shows the code to scan. (`.venv/bin/python -m assistant.phone_pair` does the same in the
+Terminal window.) Before your yes it says whose it would be and which Tailscale account the
 phone is signed in to: look at both, and at the four digits.
 
 Right before the code, and again at your yes, the assistant checks that every
@@ -192,21 +190,20 @@ be added until it's mended. That check goes on every day after. If it ever fails
 everybody else's line stops, their phone says so, and only a smoke, gas or water
 alarm still gets through to it.
 
-- **To change what they may have:**
-  `.venv/bin/python -m assistant.phone_pair answers`. It counts from the next
-  thing they ask.
+- **To change what they may have:** `./setup.sh open each person`. It counts from the
+  next thing they ask.
 - **To take it off:** `./setup.sh open take a phone off`. If none of their phones
   should reach this Mac any more, stop sharing it with them on Tailscale's
   *Machines* page too.
-- **Not asked yet:** which of your alerts they hear, and an alert email of their
-  own. Smoke, gas and water go to every adult's phone either way, but with the app
-  closed that takes a paid Apple account, as it does for yours. With a free one
-  they hear it only while the app is open, and there's no email of theirs to fall
-  back on yet. So keep smoke alarms they can hear.
+- **An adult hears smoke, gas and water either way.** With the app closed that takes a paid
+  Apple account, as it does for yours. With a free one they hear it only while the app
+  is open, unless you've added an email of theirs with the rest of their answers. So do
+  that, and keep smoke alarms they can hear.
 - **Three conversations at once.** Each one takes memory on the Mac, so a fourth
   phone waits until one of them has gone quiet, or is told to try again in a
   minute.
-- **You can open any file on this Mac,** theirs too. Tell them.
+- **You can open any file on this Mac,** theirs too. Tell them. The guide for the
+  household has a page to hand them: `docs/household.md`, "A page to hand them".
 
 *Sharing a Mac this way hasn't been tried for real. It goes by what Tailscale's own
 pages say.*

@@ -259,7 +259,8 @@ an invitation is treated as somebody else's words, never as something to do.
 Your Claude account's other connectors stay closed at the Mac.
 
 It's your mail and calendar only. This version has no way to connect another
-adult's own.
+adult's own. You can let somebody else ask for yours on their phone, but we'd leave
+that closed.
 
 **Check:** `.venv/bin/python -m assistant.connections` says each one you opened is
 connected.
@@ -291,9 +292,13 @@ work each lock and door once while you're standing beside it.
 
 At the Mac everybody talks to the same assistant, and it can't tell who's talking.
 So what you open there, you open to whoever is in the room. A phone is different: it's
-one person's own line. Another adult can have the app on theirs, with only what you say
-it may have: [Your iPhone](phone.md), "Somebody else's phone". A child or a guest can't
-yet.
+one person's own line. The others here can have the app on theirs, with only what you say
+it may have.
+
+**Setup asks what each person may have,** one at a time, and `./setup.sh open each
+person` changes it. [The people you live with](household.md) says what each answer
+means, what to know before a child has a phone here, and what happens when somebody
+leaves. It ends with a page to hand to them.
 
 - **You're the owner.** Only you change how it's set up, at the keyboard.
 - **Children can use the Mac.** What the Mac may do is your answer. As it comes,
@@ -305,7 +310,7 @@ yet.
   Mac, for 90 days, and that the words go to Claude.
 
 **Check:** `.venv/bin/python -m assistant.mac_use show` says what's open at the Mac
-to anybody who walks up to it. Read it as if you were a visitor. If another adult has a
+to anybody who walks up to it. Read it as if you were a visitor. If somebody else has a
 phone here, `.venv/bin/python -m assistant.phone_pair list` says whose each one is.
 
 ## 9. Changing your mind
@@ -319,6 +324,8 @@ setup tells you to run `python -m ...`, type `.venv/bin/python -m ...` here.
 | See what's open, or close it all | the same, then `show` or `close` |
 | See security alerts and clear them | the same, then `alerts` |
 | Change the other choices | `.venv/bin/python -m assistant.choices` |
+| Say what somebody else here may have | `./setup.sh open each person` |
+| Take somebody off, or change what they are | `./setup.sh open take somebody off`, `./setup.sh open change somebody` |
 | Change one thing from setup: its name, its voice, quiet hours, a key, the talk key, your teams, the morning recap, the orb's color and size, the backups, one item at the Mac, one choice | `./setup.sh open`. It lists them with how each is set now, and asks which. (Or in its window: right-click the orb, "Change how it's set up...") |
 | The same, when you know its name | `./setup.sh open talk key` |
 | Go through all of setup again | `./setup.sh again` |
@@ -464,7 +471,8 @@ delete nothing before step 6.
 3. **Your phone,** if you had it on: `./setup.sh open phone`, and say no. Wait a
    minute, so that what Tailscale carries for it comes down. The assistant does that
    itself, so it has to be running: start it first if you'd stopped it. Then delete the app
-   from the phone. If you made a push key with Apple, revoke it there
+   from the phone. The same goes for anybody else's phone here: they delete the app,
+   and you stop sharing this Mac with them at Tailscale. If you made a push key with Apple, revoke it there
    (`docs/iphone-app.md`, "Alerts with the app closed, with the paid account").
 4. **Home Assistant,** if you connected it: `./setup.sh open disconnect home
    assistant`. Then, in Home Assistant, delete the account you made for the

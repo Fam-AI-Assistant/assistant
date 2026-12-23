@@ -79,7 +79,8 @@ THE_OWNERS = ("upkeep", "deep_model", "about_child", "shared_lists")
 BEFORE_AN_ANSWER = ("shared_lists", "web_search", "house")
 AT_THE_MAC = ("mail", "calendar", "notes", "jobs", "documents", "briefing", "upkeep", "paid", "files")
 ONLY = {"my_day": ("adult", "kid"), "about_child": ("owner", "adult"), "tell_grown_up": ("kid",)}
-A_PHONE = ("owner", "adult")                  # who may have a phone at all. A child's and a guest's aren't built yet
+A_PHONE = ("owner", "adult")                  # who may have a phone at all
+A_PHONE_IF_SAID = ("kid", "guest")            # ...and who only when the owner said that one may, in so many words
 WHAT_THEY_FOLLOW = ("scores", "news", "markets")     # the owner's own picks: with the briefing, or not at all
 SHELL = ("Bash", "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Agent", "Task", "Skill")
 THE_WEB = ("WebSearch", "WebFetch")           # the owner's own line only
@@ -425,6 +426,8 @@ class _Try:
         from assistant import devices, phone_pair
         said, me = self.said, self.said.person(line)
         if line == household.MAC or line not in said.lines or said.tier(me) in A_PHONE:
+            return
+        if said.tier(me) in A_PHONE_IF_SAID and said.answers(me).get("own_phone") is True:
             return
         if not phone_pair.not_theirs(household.load().people.get(me)):
             self.fault(line, "rules", "a phone could be added for somebody who can't have one")

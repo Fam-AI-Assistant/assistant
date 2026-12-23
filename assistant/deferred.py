@@ -584,6 +584,23 @@ def left_behind(line: str | None, now: float | None = None) -> list[dict]:
     return out
 
 
+def ended_for(line: str | None, who: str, now: float | None = None) -> int:
+    """Everything this person still had going on this line ends, because the
+    owner took them off or changed what they are. Nobody is told what it was: one
+    that's running is stopped by the runner, and the rest never start. How many."""
+    now, n = time.time() if now is None else now, 0
+
+    def end(j):
+        if j.get("state") in (WAITING, PAUSED):
+            j.update(state=CANCELLED, ended_at=now, delivered=True, needs_you=False)
+        elif j.get("state") == RUNNING:
+            j["cancel_asked"] = True
+    for j in jobs(line, who):
+        if j.get("state") in (WAITING, PAUSED, RUNNING):
+            n += update(line, j["id"], end, who) is not None
+    return n
+
+
 CLOSED_AT_MAC = "The owner closed background jobs at the Mac, or their answer about the Mac lapsed, so it didn't run."
 
 

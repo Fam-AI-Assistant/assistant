@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Setup's step for the owner's own iPhone, and the only thing that switches the phone's door on.
+"""Setup's step for iPhones, the owner's own first, and the only thing that switches the phone's door on.
 
 It goes through what a phone needs, in this order, and says what each thing
 means before the owner agrees to it:
@@ -20,6 +20,11 @@ means before the owner agrees to it:
                 phone while the app is closed (apns.py)
   the phone     the door opens, the phone scans a code, both screens show the
                 same four digits, and the owner says yes (phone_pair.py)
+
+Once the owner's own is in, "add a phone" asks whose. For somebody else's it
+asks what they may have first (setup_people.py), and says what to do at
+Tailscale and on their phone: a login of their own, and this Mac shared with
+it. The owner says yes beside whose it is and the login it came with.
 
 The door is switched on last, so nothing stands open while the rest is worked
 out. If the owner stops before a phone is in, and it was off before, it's
@@ -50,7 +55,7 @@ from pathlib import Path
 
 from assistant import (
     alerts, apns, app_versions, config, devices, handsfree, heartbeat, household, json_state, packets, phone_door, phone_pair,
-    private_logs, setup_extras, setup_home, tailnet, tailscale_watch, wake_word, what_they_have)
+    private_logs, setup_extras, setup_home, setup_people, tailnet, tailscale_watch, wake_word, what_they_have)
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 ADMIN = tailscale_watch.ADMIN
@@ -360,22 +365,22 @@ class Making:
                 self.at_work.wait(5)
 
 
-def _app(s: Session, again: bool = False) -> Asking:
+def _app(s: Session, again: bool = False, yours: bool = True) -> Asking:
     """The app, on the phone. False if they leave it for later; opened alone, that leaves it as it is."""
-    there = _made() and not again
+    there = _made() and not again and yours
     about = ("Plug the iPhone in to this Mac with its cable, and unlock it. Xcode has to be here, opened once, and signed in to your Apple "
              "account: in Xcode, Settings, then Accounts. The first time takes several minutes.",
              "It has the name you gave the assistant. macOS may ask for your login password so that Xcode can sign it.")
     while True:
         got = yield Question(
-            "phone.app", "Put the app on your phone?", ONE_OF, about=about, keep="there" if there else "later", picks=(
+            "phone.app", "Put the app on your phone?" if yours else "Put the app on their phone?", ONE_OF, about=about, keep="there" if there else "later", picks=(
                 Pick("put", "put it on", "It's made on this Mac first.", also=("yes", "put")),
                 *((Pick("later", "not now", also=("later",)),) if again else (Pick("there", "it's on there already", also=("there",)), LATER))))
         if got != "put":
             return again or got == "there"
         making = Making(s.answers.get("apple account") or "")
         try:
-            ended = (yield Question("phone.making", "Making the app, and putting it on your phone.", WATCH, look=making.look,
+            ended = (yield Question("phone.making", "Making the app, and putting it on the phone.", WATCH, look=making.look,
                                     picks=(Pick("stop", "stop"),))) == DONE
         finally:                              # the window being closed on it included
             making.stop()
@@ -384,7 +389,7 @@ def _app(s: Session, again: bool = False) -> Asking:
         about = (Now(making.said()),) if ended else ("It was stopped. What was on the phone before is still there.",)
     s.kept += 1
     made = _made()
-    s.say("The app is on your phone. Open it there. If iOS says the developer isn't trusted: Settings, General, VPN & Device Management, "
+    s.say("The app is on the phone. Open it there. If iOS says the developer isn't trusted: Settings, General, VPN & Device Management, "
           "your Apple account, Trust.")
     if made.get("ends"):
         s.say(f"It runs until {_day(made['ends'])}." + (" You're reminded the day before, and it's put on again from here." if made.get("free")
@@ -479,27 +484,28 @@ def _list_is_fine(s: Session) -> Asking:
     return True
 
 
-def _opening() -> tuple[tuple[str, ...], bool]:
-    why = phone_pair.why_not()
+def _opening(who: str = "") -> tuple[tuple[str, ...], bool]:
+    why = phone_pair.why_not(who) if who else phone_pair.why_not()
     return (_said(why),) if why else (), not why
 
 
-def _one_phone(s: Session) -> Asking:
+def _one_phone(s: Session, who: str = "") -> Asking:
     """One code, for one phone: "in", "no", or "later"."""
-    with phone_pair.Window() as window:
+    with (phone_pair.Window(who) if who else phone_pair.Window()) as window:
         def scanned() -> tuple[tuple[str, ...], bool]:
             try:
                 return (), window.phone() is not None
             except phone_pair.CantPair:       # it closed itself; window.phone() says why once more, below
                 return (), True
-        if (yield Question("phone.scan", "Scan this with the assistant's app on your phone.", WATCH, picks=(LATER,), look=scanned,
+        if (yield Question("phone.scan", f"Scan this with the assistant's app on {'their' if who else 'your'} phone.", WATCH, picks=(LATER,), look=scanned,
                            picture=tuple(window.picture()), about=(
                                "It's good for ten minutes and for one phone. Don't send a picture of it to anybody.",))) != DONE:
             return "later"
         name, four = window.phone()
-        same = yield yes_no("phone.same", "Does your phone show the same four digits?", about=(
-            Now(f"{name} is asking to be added."), Now(f"Its screen should say {four}."),
-            "If it shows others, or it isn't your phone that's asking, say no."))
+        whose = (Now(f"It would be {window.whose()}. It's signed in to Tailscale as {window.login()}: that has to be them."),) if who else ()
+        same = yield yes_no("phone.same", f"Does {'their' if who else 'your'} phone show the same four digits?", about=(
+            Now(f"{name} is asking to be added."), *whose, Now(f"Its screen should say {four}."),
+            f"If it shows others, or it isn't {'their' if who else 'your'} phone that's asking, say no."))
         s.say(window.answer(same, four))
         if same:
             with contextlib.suppress(KeyboardInterrupt):      # it's in already
@@ -507,26 +513,26 @@ def _one_phone(s: Session) -> Asking:
         return "in" if same else "no"
 
 
-def _pair(s: Session) -> Asking:
+def _pair(s: Session, who: str = "") -> Asking:
     """The door, and one phone more. False if none was added."""
     try:
         with phone_pair.adding():
-            return (yield from _with_the_door(s))
+            return (yield from _with_the_door(s, who))
     except phone_pair.CantPair as e:
         s.say(_said(e))
         return False
 
 
-def _with_the_door(s: Session) -> Asking:
+def _with_the_door(s: Session, who: str = "") -> Asking:
     was, before, added = _on(), {p.id for p in _phones()}, False
     try:
         phone_door.switch(True)
-        if (yield Question("phone.door", "Opening the way in for your phone. This can take a minute.", WATCH, picks=(LATER,),
-                           look=_opening)) != DONE:
+        if (yield Question("phone.door", f"Opening the way in for {'their' if who else 'your'} phone. This can take a minute.", WATCH, picks=(LATER,),
+                           look=lambda: _opening(who))) != DONE:
             return False
         while not added:
             try:
-                got = yield from _one_phone(s)
+                got = yield from _one_phone(s, who)
             except phone_pair.CantPair as e:
                 s.say(_said(e))
                 got = "no"
@@ -537,7 +543,8 @@ def _with_the_door(s: Session) -> Asking:
                 return False
         if setup_home.unasked():
             s.undo(setup_home.STEP)           # whether the house can be asked for from it, and what, is asked right after
-        s.say("Your phone is in. If you ever lose it or sell it, take it off here first. " + phone_pair.THEN)
+        s.say(f"{'Their' if who else 'Your'} phone is in. If {'they' if who else 'you'} ever lose it or sell it, take it off here first. "
+              + (phone_pair.THEN_THEIRS + " docs/household.md has a page to hand them." if who else phone_pair.THEN))
         return True
     finally:                                  # however it ends, the window being closed included
         now = {p.id for p in _phones()}       # from the list: one can be in though this was stopped as it was added
@@ -546,12 +553,42 @@ def _with_the_door(s: Session) -> Asking:
         s.kept += now != before or _on() != was
 
 
+def _whose(s: Session) -> Asking:
+    """Whose the next one is: "" for the owner's own. Theirs is always the first."""
+    them = setup_people._others()
+    if not them or not devices.of(household.owner().id):
+        return ""
+    got = yield Question("phone.whose", "Whose phone is it?", ONE_OF, keep="yours", no=setup_extras.FROM_THE_LIST, picks=(
+        Pick("yours", "yours", also=("mine", "my phone")), *(Pick(p.id, f"{phone_pair.KINDS[p.tier].partition(' ')[2]} {n}", Now(f"{p.name}'s."), (str(n),))
+                                                             for n, p in enumerate(them, 1))))
+    return "" if got == "yours" else got
+
+
+def _for_them(s: Session, who: str) -> Asking:
+    """What they may have, what they do on their own phone, and then it."""
+    if not (yield from setup_people.theirs(s, who, phone=True)):
+        s.say("So no phone is added for them.")
+        return False
+    short = phone_pair.first(household.load().people[who])
+    steps = setup_people.sharing(short, int(phone_door.state().get("port") or 443))
+    if not (yield yes_no("phone.theirs ready", "Is all of that done?", about=tuple(Now(x) for x in steps))):
+        s.say("Then their phone waits. What you answered is kept: open add a phone again when it's done.")
+        return False
+    return (yield from _app(s, yours=False)) and (yield from _pair(s, who))
+
+
 def _add(s: Session) -> Asking:
     """What a phone needs right now, and then the phone."""
+    if household.load().problem:
+        s.say("This waits for the household step.")
+        return False
+    who = yield from _whose(s)
     if not (yield from _until("phone.tailscale on", _trouble)) or not (yield from _email(s)) \
             or not (yield from _until("phone.running", _running)) or not (yield from _list_is_fine(s)) \
-            or not (yield from _app(s)):
+            or not who and not (yield from _app(s)):
         return False
+    if who:
+        return (yield from _for_them(s, who))
     yield from _push(s)
     return (yield from _pair(s))
 

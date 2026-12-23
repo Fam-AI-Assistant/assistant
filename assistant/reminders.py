@@ -62,8 +62,10 @@ reminders it set, the personal ones for its own person and every family one,
 and may cancel the ones it set; the owner may cancel any they see. A child's
 personal ones are seen by the grown-ups who look after them too, where the
 owner said so for that child. Another adult's are nobody else's, the owner's
-included: if one doesn't go out, the owner hears only whose it was. One left by
-somebody who isn't in the household any more is the owner's to cancel, unread.
+included: if one doesn't go out, the owner hears only whose it was. When somebody
+is taken off, or made a child or an adult, their personal ones end with it
+(end_theirs) and the family ones they set stay. One left behind some other way is
+the owner's to cancel, unread.
 
 Every change of a reminder is one locked step from a fresh read, and only if
 it's still in the state the step expects, so a cancel a second before it goes
@@ -640,6 +642,26 @@ def cancel(line: str | None, ref: str, now: float | None = None) -> str:
         return "I can't read the reminder list right now, so nothing changed."
     return (f"Cancelled the {_clock(r['due'])} reminder: {_quoted(r)}."
             + (" It was going out right then, so it may still show once." if going else ""))
+
+
+def end_theirs(person: str, now: float | None = None) -> int:
+    """Ends every personal reminder for this person, or that they set for
+    somebody, because the owner took them off or changed what they are. The
+    family ones they set stay. How many. OSError if the list can't be used."""
+    now, n = time.time() if now is None else now, 0
+    with _held() as f:
+        items = json_state.load_list(f)
+        for r in items:
+            if r.get("status") in OPEN and r.get("scope") == PERSONAL and (
+                    person in r["who"] or str(r.get("set_by") or "").rpartition(".")[0] == person):
+                r.update(status="cancelled", every=None, ended=round(now, 1))
+                r.pop("sending", None)
+                _note(r, "ended with whose it was")
+                alert_outbox.withdraw(_tag(r["id"]))
+                n += 1
+        if n:
+            _save(f, items, now)
+    return n
 
 
 def done(line: str | None, ref: str) -> str:

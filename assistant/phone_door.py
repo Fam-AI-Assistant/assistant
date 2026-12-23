@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The phones' door: where the owner's iPhone, and another adult's, reaches the assistant.
+"""The phones' door: where the owner's iPhone, and anybody else's here, reaches the assistant.
 
 It listens inside this Mac and nowhere else (127.0.0.1, written here, with no
 setting for it). Tailscale's `serve` sits in front and carries the phone's
@@ -14,7 +14,7 @@ What a request meets, in this order:
                       /alive answers "yes" to those programs, and nothing more
   2 whose Tailscale   the login this Mac itself is signed in with, or the one
                       the phone it says it is was paired under, when that
-                      phone is another adult's. While the owner is adding
+                      phone is somebody else's. While the owner is adding
                       somebody else's phone, any login may ask that one thing
                       (/pair). Every other gets the same answer, which says
                       nothing. `serve` says whose it is, and throws away one a
@@ -447,7 +447,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             phone, theirs = devices.standing(phone.id)        # again: the body may have been a while coming
             if phone is None or not theirs:
                 return "the door", "refused, taken off or its line has changed", 401, NOT_PAIRED
-            if phone.tier not in phone_pair.MAY_HAVE_ONE:
+            if phone_pair.not_theirs(household.load().people.get(phone.person)):
                 return "the door", "refused, nobody who may have a phone", 401, NOT_PAIRED
             if route is None or route.needs and not household.may(phone.line, route.needs):
                 return "something else", "not here", 404, NOTHING
