@@ -140,9 +140,36 @@ recommend 9:30 PM to 7 AM. Setup asks, and `./setup.sh open quiet hours` changes
 them. In them no background job starts, and it doesn't bring things up by itself.
 Without them, a job may start at 3 AM and say so.
 
-**Who may ever have what** (`household.py`, its `CEILING`). Children and
-guests never get your things on their own lines, whatever a file says.
-Without it, one edited file could give a child's line your mail.
+**What no phone can ever have** (`household.py`, its `CEILING`). The Mac's
+files and the settings are never on a phone, yours included, whatever a file
+says. Without it, whoever holds the phone could change every other answer here.
+
+**What each person has is yours to say** (`household.py`). Adult, child or
+guest only picks what we suggest. Until you've answered for somebody, their own
+line gets reminders, the weather and little else. Someone whose kind you change
+starts over with nothing open. Without that, an adult's answers would still
+stand for a child.
+
+**Nobody new is ever somebody old** (`household.py`). A name used again gets a
+new place of its own. Without it, a new Alex would open the last one's
+conversation and notes.
+
+**Who reaches which note** (`vault_scope.py`). In a household, the notes have a
+folder with one place for what you share and one for each person. The assistant
+doesn't read one person's to another, and never an adult's to you. A child's
+open to their grown-ups only if you say so, and only when they ask about that
+child by name. Putting a note in the shared place always asks first. Without
+it, anyone with notes could ask for anyone's. The walls are the assistant's:
+you can still open any file on your own Mac.
+
+**Your instructions stay yours** (`brain.py`, `boot_file.py`). The CLAUDE.md in
+your notes is read on your own line, and at the Mac only while your notes are
+open there. Everyone else gets a short text that comes with the program.
+Without it, anything private you wrote in that file could be said to anyone.
+
+**The kept conversations are closed at the Mac** (`hooks.py`), Claude Code's own
+files of them too, even with files open there. Without it, whoever is in the
+room could ask for what was said on somebody's phone.
 
 **The Mac's line belongs to nobody** (`household.py`, `lockdown.py`). What
 you open there is a grant on that line, never "your" line, so the household's

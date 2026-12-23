@@ -137,10 +137,10 @@ def conversation_tools(line: str, ask=None, phone=None) -> dict:
 
 def job_tools(line: str) -> dict:
     """A background job's own: the web search, saving a document for later,
-    and the owner's notes, on their phone's line or at the Mac if they opened
-    them there."""
+    and the notes its line reaches, on a phone or at the Mac if the owner
+    opened them there."""
     return {"search": web_search.server(line), **screen_tools.servers(line, lambda: ("", ""), job=True),
-            **notes_tool.servers(line)}
+            **notes_tool.servers(line, job=True)}
 
 
 # ---- the Mac's line ---------------------------------------------------------------------------------

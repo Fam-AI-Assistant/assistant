@@ -74,7 +74,8 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_home, setup_phone, setup_record, signin_expiry, voice_samples, wake_name,
+    orb_build, permissions, private_logs, setup_extras, setup_home, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
+    wake_name,
     what_they_have)
 from assistant.setup_engine import (
     DONE, HIDDEN, ONE_OF, WATCH, Asking, DoesntFit, Now, Part, Pick, Problem, Question, Session, Step, card, plain_words, yes_no)
@@ -214,11 +215,7 @@ def _this_mac(s: Session, part: str) -> Asking:
 
 
 def _slug(name: str, taken: set[str]) -> str:
-    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30].strip("-") or "person"
-    pid, n = base, 2
-    while pid in taken:
-        pid, n = f"{base}-{n}", n + 1
-    return pid
+    return household.free_id(re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30].strip("-") or "person", taken)
 
 
 def _person(key: str, ask: str, keep: household.Person | None = None, whom: str = "them", about: tuple[str, ...] = ()):
@@ -241,17 +238,19 @@ def _household(s: Session, part: str) -> Asking:
     owner_was = next((x for x in old if x.tier == household.OWNER), None)
     me = yield from _person("you", "Your full name:", owner_was, whom="you", about=("You're the owner.",))
     me["tier"] = household.OWNER
-    if owner_was:
-        me["id"] = owner_was.id               # the same owner, whatever name they give: their lines and records stay
+    if was := owner_was.id if owner_was else household.owner_before() if before.problem else None:
+        me["id"] = was                        # the same owner, whatever name they give: their lines and records stay
     people = [me]
     if kind == "household":
         others = [x for x in old if x.tier != household.OWNER]
         if others and (yield yes_no("household.same", "Keep them as they are?", True, about=(
                 Now("Already listed: " + ", ".join(f"{x.name} ({x.tier})" for x in others)),))):
             people += [{"id": x.id, "name": x.name, "called": list(x.called), "tier": x.tier} for x in others]
-        about = ("Each other person is an adult, a child or a guest. In this version they all get what the Mac in the "
-                 "room gets (family reminders, and web search filtered for a child), and nothing of yours unless you "
-                 "open it at the Mac in a later step.",)
+        about = ("Each other person is an adult, a child or a guest. That only picks what we'd suggest for them: what each "
+                 "one may have is yours to say. For now they talk to it at the Mac, where nothing of yours is open unless "
+                 "you open it in a later step.",
+                 "Somebody you add is always somebody new, even by the name of someone who was here before: they start with "
+                 "nothing of that person's.")
         while (yield yes_no("household.more", "Add someone?", False, about=about)):
             person = yield from _person("other", "Their full name:")
             person["tier"] = yield Question(
@@ -261,8 +260,8 @@ def _household(s: Session, part: str) -> Asking:
             people.append(person)
             about = ()
     # Someone new never gets an id anyone had before, so they never take over
-    # that person's lines, conversation or records.
-    taken = {x.id for x in old}
+    # that person's lines, notes, conversation or records.
+    taken = {x.id for x in old} | household.used_ids()
     found = {}
     for person in people:
         pid = person.pop("id", None) or _slug(person["called"][0], taken)
@@ -276,13 +275,27 @@ def _household(s: Session, part: str) -> Asking:
         # Web search is on at the Mac from the start, filtered for a child; it finds nothing until both its keys are
         # saved.
         lines.setdefault(household.MAC, {"shared": True, "device": "the Mac", "on": ["web_search"]})
-        out = {"version": household.VERSION, "assistant": s.answers.get("name") or household.DEFAULT_NAME, "kind": kind,
-               "people": found, "lines": lines}
-        return {**out, "quiet": data["quiet"]} if isinstance(data.get("quiet"), dict) else out
+        # What else is written about somebody (the owner's answers for them, their notes) and about the house stays.
+        written = data["people"] if isinstance(data.get("people"), dict) else {}
+        folk = {pid: {**(written[pid] if isinstance(written.get(pid), dict) else {}), **d} for pid, d in found.items()}
+        kept = {k: v for k, v in data.items() if k != "quiet" or isinstance(v, dict)}
+        return {**kept, "version": household.VERSION, "assistant": s.answers.get("name") or household.DEFAULT_NAME,
+                "kind": kind, "people": folk, "lines": lines}
     household.change(new)
+    _household_notes(s)
     if not household.mac_answered():
         s.undo("the Mac")                     # who's listed changed, so the old answer no longer stands
     return True
+
+
+def _household_notes(s: Session) -> None:
+    """The folder in the notes with a place for each person, once there are notes and more than one person."""
+    if not s.answers.get("notes"):
+        return                                # the memory step makes it, when the notes are there
+    had = vault_scope.folder()
+    if (made := vault_scope.make()) and made != had:
+        s.say(f"\u201c{made.name}\u201d is in your notes: a place for what you share, and one for each person's own. The assistant "
+              "doesn't read one person's to another. You can open any file on this Mac yourself.")
 
 
 def _style(answers: dict) -> tuple[str, str]:
@@ -479,6 +492,7 @@ def _memory(s: Session, part: str) -> Asking:
         s.say(f"What's in {_short(was)} stays there. Move over anything you want it to remember.")
     s.answers["notes"] = True
     s.save()
+    _household_notes(s)
     if bring:
         try:
             obsidian.install(s.say)

@@ -55,7 +55,7 @@ class Case(unittest.TestCase):
         for lid in LINES + ["", None, "nobody"]:
             self.assertEqual(hh.tier(lid), hh.GUEST)
             self.assertTrue(hh.shared(lid))
-            self.assertFalse(any(hh.may(lid, f) for f in hh.CEILING))
+            self.assertFalse(any(hh.may(lid, f) for f in hh.ITEMS))
 
 
 class AGoodFile(Case):
@@ -84,22 +84,22 @@ class AGoodFile(Case):
     def test_no_switch_gets_past_the_ceiling(self):
         d = copy.deepcopy(GOOD)
         for entry in d["lines"].values():
-            entry["on"] = sorted(hh.CEILING)
+            entry["on"] = sorted(hh.ITEMS)
         hh.save(d)
         everyones = {"reminders", "weather", "shared_lists", "web_search", "screen", "house"}
         for lid in LINES:
-            self.assertEqual({f for f in hh.CEILING if hh.may(lid, f)},
-                             set(hh.CEILING) - {"files", "settings"} if lid == "sam-phone" else everyones, lid)
+            self.assertEqual({f for f in hh.ITEMS if hh.may(lid, f)},
+                             set(hh.ITEMS) - {"files", "settings"} if lid == "sam-phone" else everyones, lid)
 
     def test_the_phones_menu(self):
         d = copy.deepcopy(GOOD)
         del d["lines"]["sam-phone"]
         hh.save(d)
         self.assertEqual(hh.phone_line("sam"), "sam-phone")
-        may = {f for f in hh.CEILING if hh.may("sam-phone", f)}
-        self.assertEqual(may - hh.ALWAYS_ON, {f for f, ours in hh.PHONE_ITEMS.items() if ours})
+        may = {f for f in hh.ITEMS if hh.may("sam-phone", f)}
+        self.assertEqual(may - hh.ALWAYS_ON - hh.OWNERS_ALWAYS, {f for f, ours in hh.PHONE_ITEMS.items() if ours})
         self.assertEqual({f for f, ours in hh.PHONE_ITEMS.items() if not ours}, {"other_services", "paid", "hands_free"})
-        self.assertEqual(set(hh.PHONE_ITEMS) & hh.NEVER_BY_PHONE, set())
+        self.assertEqual(set(hh.PHONE_ITEMS) & hh.CEILING, set())
         self.assertEqual(hh.line("sam-phone").device, "their phone")
         hh.save(change(["lines", "sam-phone", "on"], ["mail"]))
         self.assertEqual(hh.phone_line("sam"), "sam-phone")             # one that's there stays as they set it
@@ -116,7 +116,7 @@ class AGoodFile(Case):
         hh.set_house_lines(["sam-phone", "mac"])
         self.assertEqual(hh.house_lines(), ["mac", "sam-phone"])
         hh.phone_line("sam", ["mail"])                                  # answering the menu again leaves it
-        self.assertEqual({f for f in hh.CEILING if hh.may("sam-phone", f)} - hh.ALWAYS_ON, {"mail", "house"})
+        self.assertEqual({f for f in hh.ITEMS if hh.may("sam-phone", f)} - hh.ALWAYS_ON - hh.OWNERS_ALWAYS, {"mail", "house"})
         hh.set_house_lines(["mac"])
         hh.phone_line("sam", ["mail", "house"])                         # and the menu can't switch it on
         self.assertEqual(hh.house_lines(), ["mac"])
@@ -135,7 +135,7 @@ class AGoodFile(Case):
     def test_an_unknown_line_has_nothing(self):
         for lid in ("", None, "sam", "Mac", "sam-phone "):
             self.assertEqual(hh.tier(lid), hh.GUEST)
-            self.assertFalse(any(hh.may(lid, f) for f in hh.CEILING))
+            self.assertFalse(any(hh.may(lid, f) for f in hh.ITEMS))
 
     def test_a_change_counts_at_once(self):
         hh.save(change(["people", "sam", "tier"], "owner") | {"assistant": "Wren"})

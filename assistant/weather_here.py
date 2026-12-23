@@ -21,7 +21,7 @@ weather tool when what's kept is older than CACHE_S); `saved` and `fill` only
 ever read what's kept, so filling a card never goes out to the internet. A
 refresh that fails keeps the last good forecast and says how old it is.
 
-Everyone may ask about the weather (household.CEILING): what's said names no
+Everyone may ask about the weather (household.ALWAYS_ON): what's said names no
 place, only "at home", and a card's place name is handed back separately so
 the desk can keep it out of a job's brief (screen_tools.place_in).
 """

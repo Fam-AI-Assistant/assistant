@@ -1,16 +1,20 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Nothing that costs money runs until the owner has said yes to it.
+"""Nothing that costs money runs until somebody the owner lets has said yes to it.
 
   1. Something paid is wanted, so a request is written down: what for, which
      service, how many uses and the most it can come to.
-  2. The owner answers, in their own words. The program hears those words
+  2. They answer, in their own words. The program hears those words
      itself, before the model does, and writes down the yes or no. The model
      can ask; it has no way to answer.
   3. The paid tool uses the request up, one use at a time, never past the
      number or the amount. A yes is good for a day.
 
-On the owner's phone the question is put to them by itself, with its own id
+That's the owner, on their own phone, and anybody else whose phone the owner
+switched "paid" on for (off for everybody until they do): each answers for what
+their own line asked, and nobody for anyone else's.
+
+On a phone the question is put to them by itself, with its own id
 (phone_turns.py), and only an answer sent to that question, from the phone it
 was put to and within a few minutes, counts. Anything but a plain yes is a
 no, and so is moving on to something else. A "yes, spend it" said in a message
@@ -131,14 +135,12 @@ def _answer(words: str, plain: bool) -> bool | None:
 
 
 def _may_answer(line: str) -> bool:
-    if line == household.MAC:
-        return household.may(line, "paid")
-    return household.tier(line) == household.OWNER and not household.shared(line)
+    return household.may(line, "paid") and (line == household.MAC or not household.shared(line))
 
 
 def _still_theirs(r: dict) -> bool:
     """Whoever has the line now is who had it when this was asked, and it may still spend."""
-    return _may_answer(r["line"]) and household.may(r["line"], "paid") and r.get("who") == household.binding(r["line"])
+    return _may_answer(r["line"]) and r.get("who") == household.binding(r["line"])
 
 
 def heard(line: str, words: str) -> dict | None:

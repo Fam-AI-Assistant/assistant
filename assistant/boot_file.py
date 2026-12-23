@@ -4,6 +4,11 @@
 says who it is, and the settings that run hooks.py in the owner's own Claude
 Code sessions there.
 
+That file is the owner's, and may say private things or pull in another note. So
+only the owner's own line reads it, and the Mac while the owner has their notes
+open there. Everybody else's conversation gets other_lines() instead: a short
+text of the program's own, with the same name and personality.
+
 A CLAUDE.md that's already there is never written over: by then it may be the
 owner's. Other settings in the settings file stay as they are.
 """
@@ -16,6 +21,7 @@ from pathlib import Path
 from assistant import config, household, json_state, private_logs
 
 STARTER = Path(__file__).resolve().parent / "starter" / "CLAUDE.md"
+OTHERS = STARTER.with_name("other-lines.md")
 # Clean language isn't part of the personality: it's the owner's own switch
 # (choices.py), told to every conversation, so a personality of their own
 # can't drop it by accident.
@@ -47,8 +53,25 @@ EXAMPLES = {
 }
 
 
+def personality() -> str:
+    """The one picked in setup, or our own when none was."""
+    got = json_state.read(private_logs.HOME / "setup.json", {})
+    answers = got.get("answers") if isinstance(got, dict) else None
+    said = answers.get("personality") if isinstance(answers, dict) else None
+    return said if isinstance(said, str) and said.strip() else WARM
+
+
+def other_lines() -> str:
+    """Who the assistant is, for a conversation that doesn't read the owner's CLAUDE.md."""
+    return _filled(OTHERS, household.assistant_name(), personality())
+
+
 def words(name: str, personality: str = WARM) -> str:
-    text = STARTER.read_text(encoding="utf-8")
+    return _filled(STARTER, name, personality)
+
+
+def _filled(file: Path, name: str, personality: str) -> str:
+    text = file.read_text(encoding="utf-8")
     for mark, value in {"{program}": str(config.REPO), "{personality}": personality.strip(), "{name}": name}.items():
         text = text.replace(mark, value)
     return text

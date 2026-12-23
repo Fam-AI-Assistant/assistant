@@ -28,8 +28,12 @@ One ClaudeSDKClient lives for the whole conversation, so a turn costs no
 start-up and no re-reading. Sentences come out the moment they're complete, so
 the mouth is already speaking while the rest is still being thought.
 
-It runs in the notes folder. The CLAUDE.md there says who the assistant is;
-this adds how to talk when it's heard, and who it's talking with.
+The owner's own line runs in the notes folder, and so does the Mac's while the
+owner has their notes open there. The CLAUDE.md there says who the assistant is;
+this adds how to talk when it's heard, and who it's talking with. That file is
+the owner's, so every other conversation runs in an empty folder of its own
+(_room), reads nobody's settings or instructions, and gets a short text of the
+program's instead (boot_file.other_lines).
 
 Every conversation belongs to one line, and the line decides what's in it:
 
@@ -47,9 +51,11 @@ Every conversation belongs to one line, and the line decides what's in it:
 import asyncio
 import contextlib
 import glob
+import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 import uuid
 import warnings
@@ -60,8 +66,8 @@ from claude_agent_sdk import (
     ToolResultBlock, ToolUseBlock, UserMessage)
 
 from assistant import (
-    choices, config, fanout_guard, flight_recorder, home_basics, hooks, household, json_state, lockdown, private_logs, safe_web,
-    transcript, usage_log, web_guard, yes_words)
+    boot_file, choices, config, fanout_guard, flight_recorder, home_basics, hooks, household, json_state, lockdown, notes_tool,
+    private_logs, safe_web, transcript, usage_log, web_guard, yes_words)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -400,6 +406,7 @@ class Brain:
         self._prompt: str | None = None       # this turn's own id
         self._copied: str | None = None
         self.session: str | None = None
+        self._cwd = ""                        # the folder it's running in, once it is (_options)
         self.started_as = ""                  # "fresh", "resumed", "cut" or "copy"
         self.error: dict | None = None        # why the last turn didn't end well
         self.limit_ends: float | None = None
@@ -458,7 +465,7 @@ class Brain:
     async def _time(self, _call, _id, _context) -> dict:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": hooks.stamp()}}
 
-    def _they_asked(self, kind: str, tool: str, given: dict) -> bool:
+    def they_asked(self, kind: str, tool: str, given: dict) -> bool:
         """This turn's own words ask for it, or are a plain yes to what they were just asked."""
         words, read = self.guard.words, bool(self.guard.outside or self.guard.mark)
         return web_guard.asked_for(kind, words, tool, named=read, given=given) or (
@@ -466,7 +473,7 @@ class Brain:
 
     def _house_goes(self, tool: str, given: dict) -> bool:
         return (web_guard.action(tool, given) != "house" or home_basics.refused_anyway(self.line, tool, given)
-                or self._they_asked("house", tool, given))
+                or self.they_asked("house", tool, given))
 
     async def _permit(self, tool: str, given: dict, _context):
         """Only reached by a call that passed _before. Reading the web, mail or
@@ -485,7 +492,9 @@ class Brain:
             return PermissionResultAllow()
         if server == "house" and await asyncio.to_thread(self._house_goes, tool, given):
             return PermissionResultAllow()
-        if self.job and hooks.job_allows(tool, given, CFG["agent_dir"]):
+        if server == "notes" and await asyncio.to_thread(notes_tool.asks_itself, self.line, tool, given):
+            return PermissionResultAllow()    # sharing a note: the tool asks them itself, whatever's switched off
+        if self.job and hooks.job_allows(tool, given, self._cwd):
             return PermissionResultAllow()    # the short list a job may do by itself (deferred.py)
         if self._ask is None:
             return PermissionResultDeny(message="That needs somebody's yes and there's nobody here to ask, so it isn't "
@@ -502,14 +511,32 @@ class Brain:
 
     # ---- starting ------------------------------------------------------------------------
 
+    def _reads_the_notes(self) -> bool:
+        """Whether this conversation may have the owner's CLAUDE.md in front of it."""
+        return self._owners() or self.line == household.MAC and self._has("notes")
+
+    def _room(self) -> str:
+        """The folder it runs in: the notes, or an empty one of its own. A person's
+        is in their own records, so it goes when they do. The Mac's is outside the
+        assistant's folder: everything in there is closed at the Mac
+        (hooks.at_the_mac), and a job's every command would be in it."""
+        if self._reads_the_notes():
+            return CFG["agent_dir"]
+        if self.line == household.MAC:
+            mine = hashlib.sha256(str(private_logs.HOME).encode()).hexdigest()[:12]
+            return os.path.join(os.path.realpath(tempfile.gettempdir()), f"assistant-room-{mine}")
+        return str(household.folder(self.line, self.bound) / transcript.ROOM)
+
     def _options(self, resume=None, fork=False, at=None, drops=None) -> ClaudeAgentOptions:
         owners = self._owners()
-        # The owner's account connectors: on their own line, and at the Mac only when the owner
-        # chose to open their mail or calendar there (a job there: reading only). Every connector
-        # but those two is still refused there call by call (lockdown.refused), and the Mac's line
-        # stays nobody's.
-        connectors = owners or self.line == household.MAC and any(
-            self._has(what) for what in household.CONNECTED)
+        # The owner's account connectors: on their own line, and elsewhere only when the owner chose
+        # to open one there (a job at the Mac: reading only). Every one they didn't open is still
+        # refused call by call (lockdown.refused), and the Mac's line stays nobody's.
+        connectors = owners or any(self._has(what) for what in (*household.CONNECTED, "other_services"))
+        notes, room = self._reads_the_notes(), self._room()
+        self._cwd = room                      # what a path without a folder means in there
+        if not notes:
+            private_logs.owner_only(room)
         added = [config.DISCIPLINE, CFG["discipline_append"]] if self._aloud else []
         secrets = f"//{str(private_logs.HOME / 'secrets').strip('/')}/**"
         # Ask before acting is the owner's choice (choices.py), read fresh: off, a conversation on their own
@@ -519,13 +546,14 @@ class Brain:
         if free:
             warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)     # the owner chose that
         return ClaudeAgentOptions(
-            cwd=CFG["agent_dir"], cli_path=CFG["cli_path"], model=self.model, effort=self.effort or None,
+            cwd=room, cli_path=CFG["cli_path"], model=self.model, effort=self.effort or None,
             system_prompt={"type": "preset", "preset": "claude_code", "append": "\n\n".join(
-                x for x in (*added, choices.words(), lockdown.about(self.line),
+                x for x in ("" if notes else boot_file.other_lines(), *added, choices.words(), lockdown.about(self.line),
                            OTHERS_WORDS if choices.is_on("outside_is_data") else "", self._told) if x)},
-            # The notes folder's own settings, and none from the rest of the Mac: what the owner
-            # allowed in their own Claude Code isn't allowed to somebody talking in the room.
-            setting_sources=["project"], skills=CFG["visible_skills"] if owners else [],
+            # The notes folder's own settings and CLAUDE.md, where they may be read, and none from the
+            # rest of the Mac: what the owner allowed in their own Claude Code isn't allowed to
+            # somebody talking in the room.
+            setting_sources=["project"] if notes else [], skills=CFG["visible_skills"] if owners else [],
             settings=json.dumps({"permissions": {"deny": [f"Read({secrets})", f"Edit({secrets})"]}}),
             tools=lockdown.builtins(self.line, self.desk, self.job, self.then),
             disallowed_tools=lockdown.denied(self.line, self.desk, self.job, self.then),

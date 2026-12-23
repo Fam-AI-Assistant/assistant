@@ -9,7 +9,7 @@
   who_may          the owner's answers read back, on their own line only
 
 A line has them only where the owner switched the house on for it
-(household.CEILING "house"), and only while Home Assistant is connected. A
+(household.HOUSE), and only while Home Assistant is connected. A
 background job never has them, not even to look (lockdown.py, brain.py).
 
 Every line with the house on has every one of these. What may be done from it

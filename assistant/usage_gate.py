@@ -424,7 +424,7 @@ def meters_words(reading: dict | None, now: float | None = None) -> str:
 
 def plan_words(line: str | None, now: float | None = None) -> str:
     """How the plan stands, said to the owner. Anyone else hears it's the owner's."""
-    if not household.may(line, "usage"):
+    if not household.may(line, "usage") or household.tier(line) != household.OWNER:
         return "How much of the plan is used is for the owner to see."
     standing = assess(now)
     if standing["level"] == OFF:

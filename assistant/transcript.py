@@ -20,7 +20,9 @@ are never written here.
 """
 from __future__ import annotations
 
+import contextlib
 import os
+import re
 import time
 from pathlib import Path
 
@@ -75,12 +77,41 @@ def catch_up(line: str | None, now: float | None = None, since: float = 0) -> st
             "new request):\n" + "\n".join(reversed(lines)))
 
 
+ROOM = "room"                                 # the empty folder a person's conversations run in, in their own records (brain.py)
+
+
+def _raw_conversations(room: Path) -> Path:
+    """Where Claude Code keeps its own file of every conversation that ran in this folder."""
+    root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(room))
+
+
+def _forget_raw(room: Path, days: int, now: float) -> int:
+    """Claude Code's own files of a past person's conversations go with the rest of what's kept for them."""
+    top, gone = _raw_conversations(room), 0
+    if top.is_symlink() or not top.is_dir():
+        return 0
+    for root, folders, files in os.walk(top, topdown=False):
+        for name in files:
+            with contextlib.suppress(OSError):
+                if now - os.lstat(Path(root) / name).st_mtime > days * 86400:
+                    (Path(root) / name).unlink()
+                    gone += 1
+        for name in folders:
+            with contextlib.suppress(OSError):
+                (Path(root) / name).rmdir()    # only when it's empty
+    with contextlib.suppress(OSError):
+        top.rmdir()
+    return gone
+
+
 def forget_earlier(now: float | None = None) -> int:
     """What's kept for people who no longer have a line (a phone handed on, a
     tier changed) is never added to again, so it's never tidied the usual way.
     Here it's kept no longer than the conversation is ("transcript_days"):
     each log is cut to that, anything else older than that goes, and a folder
-    left empty goes too. Nothing is touched while the household file can't be
+    left empty goes too, and so do Claude Code's own files of those
+    conversations. Nothing is touched while the household file can't be
     used, since then nobody counts as having any line. How many files went."""
     if household.load().problem:
         return 0
@@ -97,6 +128,7 @@ def forget_earlier(now: float | None = None) -> int:
             if kept == current:
                 continue
             top = here / kept
+            gone += _forget_raw(top / ROOM, days, now)
             for root, folders, files in os.walk(top, topdown=False):
                 for name in files:
                     f = Path(root) / name
@@ -109,6 +141,8 @@ def forget_earlier(now: float | None = None) -> int:
                     except OSError:
                         pass
                 for name in folders:
+                    if Path(root) == top and name == ROOM and _raw_conversations(top / ROOM).is_dir():
+                        continue              # it's what says those files are there, until the last has gone
                     try:
                         (Path(root) / name).rmdir()    # only when it's empty
                     except OSError:

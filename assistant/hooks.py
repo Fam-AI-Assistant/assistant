@@ -21,6 +21,10 @@
   notes and commands  nothing that looks like a password or key goes in one
   paid services       only through the program, which asks the owner first
 
+At the Mac there's more (at_the_mac): the assistant's own folder, Claude Code's
+folder with everybody's raw conversations in it, and the household's folder in
+the notes are closed to every conversation and job there, reading included.
+
 Every conversation carries these inside it (brain.py). The owner's own typed
 Claude Code sessions in the notes folder run this file as a command instead,
 from the settings boot_file.py puts there. Those are the owner at the keyboard,
@@ -33,10 +37,13 @@ in, not somebody set on hiding what they're doing.
 from __future__ import annotations
 
 import fnmatch
+import itertools
 import json
 import os
 import re
+import shlex
 import sys
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -111,9 +118,12 @@ _PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_
                          r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
                          r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push|hands_free)[\"']?\s*[=:]", re.I)
 # Who's in the household and what each line may do: the owner's, from setup or typed.
-_HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bset_house_lines\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b|"
-                    r"\bhouse_rules\s*\.\s*save\b",
+_HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save|answer)\b|\bset_house_lines\b|"
+                    r"\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save|answer)\b|"
+                    r"\bhousehold\s+import\b[^\n;&|]*\b(?:change|save|answer)\b|"
+                    r"\bvault_scope\b[\s\S]*\bmake\b|\bhouse_rules\s*\.\s*save\b",
                     re.I)
+_WHOLE_DISK = "/system/volumes/data"          # the same disk, by its other name
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")
 
@@ -147,8 +157,14 @@ def hooks_file(path: str) -> bool:
 
 
 def _real(path: str, cwd: str) -> str:
-    """The whole path, links followed, in one case: the Mac's disk doesn't mind which."""
-    return os.path.realpath(os.path.join(cwd, os.path.expanduser(path))).casefold()
+    """The whole path, links followed, in one case and with its accents written
+    one way: the Mac's disk doesn't mind which."""
+    real = _even(os.path.realpath(os.path.join(cwd, os.path.expanduser(path))))
+    return real.removeprefix(_WHOLE_DISK) if real.startswith(_WHOLE_DISK + "/") else real
+
+
+def _even(text: str) -> str:
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", text).casefold())
 
 
 def _inside(path: str, folder: str) -> bool:
@@ -171,15 +187,45 @@ def _could_match(pattern: str, path: str) -> bool:
     return True
 
 
-def _touches(command: str, cwd: str, folder: str) -> tuple[bool, bool]:
-    """(it names something in this folder, it would pass through it)."""
+def _aimed(command: str, cwd: str) -> bool:
+    """Whether every part of this that looks through folders plainly names the
+    ones it starts in, like "grep -rn milk Lists". Anything less plain isn't."""
+    if re.search(r"[$`\n\\*?\[{]|<\(|\b(?:cd|pushd|popd|chdir|xargs|eval|sh|bash|zsh)\b", re.sub(r"'\*\.\w+'|\"\*\.\w+\"", "", command)):
+        return False
+    for part in re.split(r"[;&|]+", command):
+        if not _SWEEPS.search(part):
+            continue
+        try:
+            program, *rest = shlex.split(part)
+        except ValueError:
+            return False
+        if program == "find":
+            starts = list(itertools.takewhile(lambda w: not w.startswith(("-", "(", "!")), rest))
+        elif program in ("grep", "rg", "ls"):
+            # Only marks that take no value, and none that follow links: anything else could be hiding which word is the folder.
+            plain = {"ls": "aAhlnrRt1", "grep": "hilnrw", "rg": "hilnw"}[program]
+            if not all(re.fullmatch(rf"-[{plain}]+|--(?:include|exclude|color)=.*", w) for w in rest if w.startswith("-")):
+                return False
+            starts = [w for w in rest if not w.startswith("-")][program != "ls":]
+        else:
+            return False
+        if not starts or not all(os.path.lexists(os.path.join(cwd, os.path.expanduser(w))) for w in starts):
+            return False
+    return True
+
+
+def _touches(command: str, cwd: str, folder: str, aimed: bool = False) -> tuple[bool, bool]:
+    """(it names something in this folder, it would pass through it). `aimed`:
+    it says where it looks, so the folder it runs in doesn't count by itself."""
     sweeping, program = bool(_SWEEPS.search(command)), bool(_PROGRAMS.search(command))
-    named, over = False, sweeping and _inside(folder, _real(".", cwd))
+    named, over = False, sweeping and not aimed and _inside(folder, _real(".", cwd))
     for w in _words(command):
         if re.search(r"[*?\[]", w):
             fixed = re.split(r"[*?\[]", w)[0].rpartition("/")
             rest, w = w[len(fixed[0] + fixed[1]):], fixed[0] or fixed[1] or "."
             named = named or _could_match(f"{_real(w, cwd).rstrip('/')}/{rest.casefold()}", folder)
+            if aimed and not fixed[0] + fixed[1]:
+                continue                      # the kind of file it's after, not somewhere it looks
         path = _real(w, cwd)
         named = named or _inside(path, folder)
         # In a program a "/" on its own is mostly a sum; in quotes it's the whole disk.
@@ -272,30 +318,58 @@ def check(tool: str, given: dict, cwd: str = "", job: bool = False, typed: bool 
     return ""
 
 
+MAC_CLAUDE = ("Claude Code's own folder is closed at the Mac, reading included: everybody's raw conversations are in it, "
+              "whoever they were with. Say so; don't look for another way to it. If you were only searching, start in a smaller "
+              "folder.")
+MAC_HOUSEHOLD = ("The household's own folder in the notes is closed at the Mac, reading included: it holds each person's own notes, "
+                 "and those open only on their own phone. Say so; don't look for another way to it. If you were only searching, "
+                 "start in a smaller folder.")
 MAC_PRIVATE = ("The assistant's own folder (its settings, the household, its records) is closed at the Mac, "
                "reading included. Say so; don't look for another way to it.")
 
 
+def claude_folders() -> list[str]:
+    """Where Claude Code keeps every conversation's own file, whoever it was with."""
+    return [p for p in (os.environ.get("CLAUDE_CONFIG_DIR"), str(Path.home() / ".claude"), str(Path.home() / ".claude.json")) if p]
+
+
+def _said_plain(command: str) -> str:
+    """A command without the marks that hold a name with spaces together, evened out."""
+    return re.sub(r"\s+", " ", re.sub(r"[\\\"']", "", _even(command)))
+
+
 def at_the_mac(tool: str, given: dict, cwd: str = "") -> str:
     """What's closed to every conversation and job at the Mac, on top of
-    check(): reading or searching the assistant's own folder, by a tool or a
-    command, and anything passing through it on the way."""
+    check(): reading or searching the assistant's own folder, everybody's raw
+    conversations, or the household's folder in the notes, by a tool or a
+    command, and anything passing through one on the way."""
+    if tool not in ("Bash", *READS, *CHANGES, *SEARCHES):
+        return ""
     cwd = cwd or config.CFG["agent_dir"]
-    home = _real(str(private_logs.HOME), cwd)
+    from assistant import vault_scope         # the notes tool, which it shares places with, asks this module
+    closed = [(_real(str(private_logs.HOME), cwd), MAC_PRIVATE), *((_real(p, cwd), MAC_CLAUDE) for p in claude_folders()),
+              *((_real(str(p), cwd), MAC_HOUSEHOLD) for p in vault_scope.where())]
     if tool == "Bash":
-        named, over = _touches(str(given.get("command") or ""), cwd, home)
-        return MAC_PRIVATE if named or over or re.search(re.escape(Path(home).name) + r"\b",
-                                                         str(given.get("command") or ""), re.I) else ""
-    if tool in READS + CHANGES + SEARCHES:
-        real = _real(str(given.get("file_path") or given.get("notebook_path") or given.get("path") or "."), cwd)
-        if _inside(real, home) or tool in SEARCHES and _inside(home, real):
-            return MAC_PRIVATE
+        command = str(given.get("command") or "")
+        said, aimed = _said_plain(command), _aimed(command, cwd)
+        for folder, no in closed:
+            # By its name too: a path with a space in it, or one put together on the way, is still that folder.
+            if any(_touches(command, cwd, folder, aimed)) or re.search(rf"(?<![\w-]){re.escape(Path(folder).name)}(?![\w-])", said):
+                return no
+        return ""
+    real = _real(str(given.get("file_path") or given.get("notebook_path") or given.get("path") or "."), cwd)
+    for folder, no in closed:
+        if _inside(real, folder) or tool in SEARCHES and _inside(folder, real):
+            return no
         if tool in SEARCHES:
             pattern = str(given.get("pattern" if tool == "Glob" else "glob") or "")
             start = _real(os.path.join(real, re.split(r"[*?\[{]", pattern)[0] or "."), cwd)
-            if _inside(start, home) or _inside(home, start) or (".." in pattern or pattern.startswith(("/", "~"))) \
-                    and _inside(home, os.path.dirname(start)):
-                return MAC_PRIVATE
+            if _inside(start, folder) or _inside(folder, start) or (".." in pattern or pattern.startswith(("/", "~"))) \
+                    and _inside(folder, os.path.dirname(start)):
+                return no
+    if tool not in SEARCHES and vault_scope.inside(Path(os.path.realpath(os.path.join(cwd, os.path.expanduser(str(
+            given.get("file_path") or given.get("notebook_path") or ".")))))):
+        return MAC_HOUSEHOLD                  # one moved deeper in the notes, or somebody else's
     return ""
 
 

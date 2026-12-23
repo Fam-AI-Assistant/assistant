@@ -4,7 +4,7 @@
 
 Built at the morning recap's time (morning_recap.py), or when the owner asks
 (panel_tools.py), and saved on each of the owner's lines that has it switched
-on (household.CEILING "briefing", the owner's only), and on the Mac's own
+on (household.ITEMS "briefing"), and on the Mac's own
 screen when the owner opened it there (household.MAC_ITEMS "briefing"). At
 the Mac it leaves out the top of their priorities note unless their notes are
 open there too. It's saved, never put up
@@ -53,9 +53,11 @@ WEEK_MOST = 8
 
 
 def lines() -> list[str]:
-    """The owner's lines with the briefing switched on, a phone's only once a phone is in."""
+    """The owner's lines with the briefing switched on, a phone's only once a phone is in. Never somebody else's: it, and
+    the recap with it, is made from the owner's night (their jobs, their reminders, the alerts)."""
     house = household.load()
-    return sorted(lid for lid in house.lines if household.may(lid, "briefing") and (lid == household.MAC or devices.on(lid)))
+    return sorted(lid for lid in house.lines if household.may(lid, "briefing") and (
+        lid == household.MAC or household.tier(lid) == household.OWNER and devices.on(lid)))
 
 
 def todays(line: str | None, now: float | None = None) -> dict | None:
@@ -138,7 +140,8 @@ def compose(line: str | None, now: float | None = None, details: list[dict] | No
     week = week_lines(line, now)
     parts.append((WEEK, [{"type": "bullets", "items": week} if week else
                          {"type": "paragraph", "text": "No reminders this week."}]))
-    notes = line != household.MAC or household.may(line, "notes")
+    # The list is the owner's: for their own line, and the Mac while their notes are open there.
+    notes = household.tier(line) == household.OWNER or line == household.MAC and household.may(line, "notes")
     listed, jobs = briefing_status.list_items() if notes else None, briefing_status.job_lines(line)
     kids = []
     if listed:

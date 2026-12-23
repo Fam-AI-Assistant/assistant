@@ -13,8 +13,8 @@ a string, and the note is read as text, never followed. The note could hold
 words a job wrote after reading the web, so the briefing marks this part as
 somebody else's words when it's read back.
 
-Only the owner's lines get a briefing (household.CEILING "briefing"), and the
-note has to be inside the notes folder: a name reaching outside it, a link
+Only the owner's own lines get this part, and the Mac while their notes are
+open there (morning_briefing.compose), and the note has to be inside the notes folder: a name reaching outside it, a link
 out of it, or anything but a text note is never opened.
 """
 from __future__ import annotations

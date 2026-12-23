@@ -9,21 +9,35 @@ assistant: the shared Mac in the room, or one person's phone.
   {"version": 1,
    "assistant": "Juniper",
    "kind": "one",                               or "household"
-   "people": {"sam": {"name": "Sam Example", "called": ["Sam"], "tier": "owner"}},
+   "people": {"sam": {"name": "Sam Example", "called": ["Sam"], "tier": "owner"},
+              "alex": {"name": "Alex Example", "called": ["Alex"], "tier": "adult", "notes": "alex",
+                       "answers": {"as": "adult", "shared": "change", "filtered": false, ...}}},
    "lines": {"mac": {"shared": true, "device": "the Mac"},
              "sam-phone": {"person": "sam", "device": "Sam's iPhone", "on": ["mail"]}},
    "quiet": {"from": "21:30", "to": "07:00"},
    "mac_use": {"only_owner": true, "mail": "read", "calendar": "off", "people": ["sam"], "owner": "sam"},
-   "house": {"odd": ["23:00", "05:00"], "lines": {"mac": {"who": "", "answers": {...}}}, ...}}
+   "house": {"odd": ["23:00", "05:00"], "lines": {"mac": {"who": "", "answers": {...}}}, ...},
+   "notes_folder": {...},                       which folder in the notes setup made (vault_scope.py)
+   "help": {"emergency": "...", "helpline": "..."},
+   "used": ["alex", "jo", "sam"]}               every id anybody here ever had
 
-What a line may do has two halves, and it needs both: CEILING below, in code,
-says which tiers may ever have a thing; "on" in the file says whether it's
-switched on there. So no edit to the file can give a child's line the owner's
-mail.
+What each line may have is the owner's answer, person by person. "on" is the
+list of things switched on there (ITEMS), and a person's "answers" are the
+rest: how far each goes, who looks after a child, what's filtered (Answers).
+What somebody is (adult, child, guest) only picks what setup suggests. Fixed in
+code is only what no phone can ever have, whatever the file says (CEILING):
+with those, whoever holds the phone could change every answer here. A few
+plain things every line has (ALWAYS_ON).
 
-"on" for a person's phone is their menu (PHONE_ITEMS): each item on or off.
-The shell, the Mac's files and the settings are never a phone's, whatever the
-file says.
+"as" in the answers is what the person was when the owner gave them. If that's
+changed since, or nobody has answered for them, they have the plain things and
+the few a line could always be given (BEFORE), and nothing else counts.
+
+Someone whose tier changes starts over: their answers go, nothing is on on
+their lines, and their notes get a new folder ("notes" is its name). So an
+adult who becomes a child doesn't open their old notes to the grown-ups. An id
+is never used twice ("used"), so nobody new ever finds the notes or the
+conversation of somebody who's gone.
 
 "house" is apart from that menu, and the same for every line, the Mac's
 included: whether what's connected through Home Assistant can be worked from
@@ -42,8 +56,9 @@ owner's own line?" ever says yes for it. Each item opened is a grant on that
 line, read from the answer (MAC_ITEMS; lockdown.py says what each grant
 gives). Whether others use the Mac changes only what setup recommends and how
 strongly it warns: the owner decides. With no
-answer, a damaged one, or one given when different people were listed or
-someone else was the owner, everything stays closed. Saving the file keeps
+answer, a damaged one, or one given when different people were listed,
+someone else was the owner, or somebody was an adult who's a child now,
+everything stays closed. Saving the file keeps
 whatever answer is already on disk unless mac_use.py hands in a new one, so
 nothing else that saves the file can open it.
 
@@ -61,7 +76,7 @@ import fcntl
 import json
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time
 from pathlib import Path
 
@@ -73,34 +88,30 @@ MAC = "mac"                                   # the shared line everyone in the 
 VERSION = 1
 DEFAULT_NAME = "Assistant"
 
-EVERYONE = frozenset(TIERS)
-ONLY_OWNER = frozenset({OWNER})
-# Each thing a line can have, and who may ever have it. Widening a row is a
-# change to the walls: it gets its own review. Adults and kids get only what
-# the shared Mac gets until a household's own rules are built.
-CEILING = {
-    "reminders": EVERYONE,
-    "weather": EVERYONE,
-    "shared_lists": EVERYONE,
-    "web_search": EVERYONE,                   # filtered for everyone but the owner
-    "screen": EVERYONE,                       # reading back what's on the line's own screen, nobody else's
-    "mail": ONLY_OWNER,
-    "calendar": ONLY_OWNER,
-    "notes": ONLY_OWNER,
-    "files": ONLY_OWNER,                      # the shell and the Mac's own files
-    "jobs": ONLY_OWNER,
-    "browser": ONLY_OWNER,
-    "documents": ONLY_OWNER,
-    "briefing": ONLY_OWNER,
-    "usage": ONLY_OWNER,
-    "other_services": ONLY_OWNER,             # connectors they added to their own Claude account, besides mail and calendar
-    "paid": ONLY_OWNER,                       # may ask for a paid tool; each use still needs a yes
-    "settings": ONLY_OWNER,
-    "upkeep": ONLY_OWNER,                     # the self-check: whether the assistant itself is working
-    "house": EVERYONE,                        # the owner's own answer for each line; off until they give it
-    "hands_free": ONLY_OWNER,                 # talking to a phone without touching it (handsfree.py)
-}
-ALWAYS_ON = frozenset({"reminders", "weather", "screen", "upkeep"})
+# Everything a line can have. An answer about anything else isn't one we know.
+ITEMS = (
+    "reminders", "weather", "shared_lists", "web_search",
+    "screen",                                 # reading back what's on the line's own screen, nobody else's
+    "mail", "calendar",                       # the owner's own: the connectors are on their Claude account
+    "notes",                                  # which ones each person reaches: vault_scope.py
+    "files",                                  # the shell and the Mac's own files
+    "jobs", "browser", "documents", "briefing", "usage",
+    "other_services",                         # connectors they added to their own Claude account, besides mail and calendar
+    "paid",                                   # may ask for a paid tool; each use still needs a yes
+    "settings",
+    "upkeep",                                 # the self-check: whether the assistant itself is working
+    "house",                                  # the owner's own answer for each line; off until they give it
+    "hands_free",                             # talking to a phone without touching it (handsfree.py)
+    "deep_model",                             # choosing the stronger model or the effort out loud
+)
+# What no phone can ever have, whoever's it is and whatever its file says.
+# Taking one out of here is a change to the walls: it gets its own review.
+CEILING = frozenset({"files", "settings"})
+ALWAYS_ON = frozenset({"reminders", "weather", "screen"})    # the plain things any line needs
+OWNERS_ALWAYS = frozenset({"upkeep", "deep_model"})          # and the owner's own line
+# What "on" gives a line that belongs to nobody (the Mac: the owner's own
+# things open there only by "mac_use"), or to somebody nobody has answered for.
+BEFORE = frozenset({"shared_lists", "web_search", "house"})
 # What the owner's phone can have besides those, and whether we recommend it.
 PHONE_ITEMS = {
     "mail": True, "calendar": True, "notes": True, "jobs": True, "documents": True, "briefing": True,
@@ -111,7 +122,6 @@ PHONE_ITEMS = {
     "hands_free": False,                      # only offered once the app can listen (wake_word.items)
 }
 HOUSE = "house"                               # switched line by line (set_house_lines), never by the menu
-NEVER_BY_PHONE = frozenset({"files", "settings"})   # no person's line can have these, whatever its file says
 OFF, READ, CHANGE, ON = "off", "read", "change", "on"
 # Everything of the owner's their answer about the Mac can ever open there,
 # and how far each goes. Settings never: they're changed at the keyboard only.
@@ -135,10 +145,52 @@ _HOW_FAR = {OFF: 0, READ: 1, CHANGE: 2, ON: 2}
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _CLOCK = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
 _BOUND = re.compile(rf"nobody|shared|{_ID.pattern}\.(?:{'|'.join(TIERS)})")
+_EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]+(?:\.[\w-]+)+", re.A)
+# What a child's grown-ups can be let see, which alerts an adult can hear
+# besides smoke and the alarm, and who may put a reminder on a phone.
+NOTES, SEARCHES, REMINDERS, USAGE = CAN_SEE = ("notes", "searches", "reminders", "usage")
+CAN_HEAR = ("security", "house", "trouble")
+MAY_REMIND = ("owner", "grown_ups", "self")
+MOST_SEARCHES, MOST_DAYS = 10_000, 3650
 
 
 class Problem(ValueError):
     """The household file can't be used, and why, in words for its owner."""
+
+
+@dataclass(frozen=True)
+class Answers:
+    """What the owner answered for one person, or for the Mac. Each starts as
+    the least it could mean, which is what a missing or a damaged one is."""
+    given_as: str = ""                        # what they were when it was given; "" for not answered
+    # How far the owner's own things go, once they're switched on there.
+    mail: str = READ
+    calendar: str = READ
+    # Notes: the folder everybody shares, and the owner's other notes.
+    shared: str = OFF
+    owners_notes: str = OFF
+    # A child's: which adults look after them besides the owner, and what a grown-up can ask about.
+    grown_ups: tuple[str, ...] = ()
+    grown_ups_see: frozenset[str] = frozenset()
+    # The web.
+    filtered: bool = True
+    searches_a_day: int | None = 40           # None: as many as they like
+    log_days: int = 90                        # how long their searches are kept; 0 is no log
+    mild_pictures: bool = True
+    # The three switches that are each person's own (choices.py has the owner's).
+    ask_first: bool = True
+    outside_is_data: bool = True
+    fresh_words: bool = True
+    # Reminders: private ones of their own, whether any reach their phone, and whose may.
+    own_reminders: bool = False
+    phone_reminders: bool = False
+    reminded_by: frozenset[str] = frozenset()
+    daily_note: bool = False
+    run_now: bool = False                     # letting a job past the plan's hold and quiet hours
+    # Which alerts they hear besides the ones every adult does, and where.
+    hears: frozenset[str] = frozenset()
+    email: str = ""
+    screen_details: bool = False              # the Mac's: whether its screen says who did what in the house
 
 
 @dataclass(frozen=True)
@@ -147,6 +199,8 @@ class Person:
     name: str
     tier: str
     called: tuple[str, ...] = ()
+    notes: str = ""                           # the name of their own folder in the notes; "" is none
+    answers: Answers = Answers()
 
 
 @dataclass(frozen=True)
@@ -155,10 +209,15 @@ class Line:
     person: Person | None                     # None: the shared Mac, or nobody we know
     device: str = ""
     on: frozenset[str] = frozenset()
+    card: Answers = Answers()                 # the Mac's own; a person's are theirs, whichever line it is
 
     @property
     def tier(self) -> str:
         return self.person.tier if self.person else GUEST
+
+    @property
+    def answers(self) -> Answers:
+        return self.person.answers if self.person else self.card
 
 
 @dataclass(frozen=True)
@@ -170,6 +229,9 @@ class Household:
     quiet: tuple[time, time] | None = None
     mac_use: dict = field(default_factory=dict)   # the owner's answer, as written; see mac_level()
     house: object = None                      # their answers about the house, as written; see house_rules.py
+    notes_folder: dict = field(default_factory=dict)      # which folder setup made, as written; see vault_scope.py
+    help: dict[str, str] = field(default_factory=dict)    # the emergency number and a children's helpline
+    used: frozenset[str] = frozenset()        # every id anybody here ever had
     problem: str = ""                         # why the file wasn't used, if it wasn't
 
 
@@ -192,25 +254,76 @@ def _clock(value) -> time:
     return time(int(m.group(1)), int(m.group(2)))
 
 
+def _one_of(*names):
+    return lambda v: v if isinstance(v, str) and v in names else None
+
+
+def _some_of(*names):
+    return lambda v: frozenset(v) if isinstance(v, list) and all(isinstance(x, str) and x in names for x in v) else None
+
+
+def _yes_or_no(v):
+    return v if isinstance(v, bool) else None
+
+
+def _a_number(most: int):
+    return lambda v: v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= most else None
+
+
+def _ids(v) -> tuple[str, ...]:
+    """The ids in a list, each once; what isn't one is left out."""
+    return tuple(dict.fromkeys(x for x in v if isinstance(x, str) and _ID.fullmatch(x))) if isinstance(v, list) else ()
+
+
+# How each answer reads; None is one that makes no sense.
+_ANSWERS = {
+    "mail": _one_of(READ, CHANGE), "calendar": _one_of(READ, CHANGE),
+    "shared": _one_of(OFF, READ, CHANGE), "owners_notes": _one_of(OFF, READ, CHANGE),
+    "grown_ups": lambda v: _ids(v) if isinstance(v, list) and len(_ids(v)) == len(v) else None,
+    "grown_ups_see": _some_of(*CAN_SEE), "filtered": _yes_or_no,
+    "searches_a_day": _a_number(MOST_SEARCHES), "log_days": _a_number(MOST_DAYS), "mild_pictures": _yes_or_no,
+    "ask_first": _yes_or_no, "outside_is_data": _yes_or_no, "fresh_words": _yes_or_no,
+    "own_reminders": _yes_or_no, "phone_reminders": _yes_or_no, "reminded_by": _some_of(*MAY_REMIND),
+    "daily_note": _yes_or_no, "run_now": _yes_or_no, "hears": _some_of(*CAN_HEAR),
+    "email": lambda v: v if isinstance(v, str) and (not v or len(v) <= 200 and _EMAIL.fullmatch(v)) else None,
+    "screen_details": _yes_or_no}
+
+
+def _answers(d, now: str) -> Answers:
+    """The owner's answers for somebody who is `now` this. Given for something
+    else, they don't count; one that makes no sense is the least it could be."""
+    if not isinstance(d, dict) or d.get("as") != now:
+        return Answers()
+    good = {"given_as": now}
+    for name, read in _ANSWERS.items():
+        if name == "searches_a_day" and name in d and d[name] is None:
+            good[name] = None                 # as many as they like, said outright
+        elif (value := read(d.get(name))) is not None:
+            good[name] = value
+    return Answers(**good)
+
+
 def _person(pid, d) -> Person:
     _need(isinstance(pid, str) and _ID.fullmatch(pid) and isinstance(d, dict), "a person's entry is damaged")
     _need(d.get("tier") in TIERS, "a person has no tier, or one that doesn't exist")
     called = d.get("called", [])
     _need(isinstance(called, list), "what someone is called should be a list")
+    notes = d.get("notes", pid)
     return Person(pid, _words(d.get("name"), "a person's name"), d["tier"],
-                  tuple(_words(c, "what someone is called") for c in called))
+                  tuple(_words(c, "what someone is called") for c in called),
+                  notes if isinstance(notes, str) and _ID.fullmatch(notes) else "", _answers(d.get("answers"), d["tier"]))
 
 
 def _line(lid, d, people: dict[str, Person]) -> Line:
     _need(isinstance(lid, str) and _ID.fullmatch(lid) and isinstance(d, dict), "a line's entry is damaged")
     on = d.get("on", [])
-    _need(isinstance(on, list) and all(isinstance(f, str) and f in CEILING for f in on),
+    _need(isinstance(on, list) and all(isinstance(f, str) and f in ITEMS for f in on),
           "a line has something switched on that doesn't exist")
     device = _words(d.get("device"), "a line's device")
     if lid == MAC or d.get("shared"):         # whoever is in the room, so nobody in particular
         _need(lid == MAC and d.get("shared") is True and "person" not in d,
               "only the Mac's own line is shared, and it belongs to nobody")
-        return Line(lid, None, device, frozenset(on))
+        return Line(lid, None, device, frozenset(on), _answers(d.get("answers"), MAC))
     who = d.get("person")
     _need(isinstance(who, str) and who in people, "a line belongs to somebody who isn't listed")
     return Line(lid, people[who], device, frozenset(on))
@@ -223,16 +336,22 @@ def parse(data) -> Household:
     people, lines, quiet = data.get("people"), data.get("lines"), data.get("quiet")
     _need(isinstance(people, dict) and isinstance(lines, dict), "it has no people or no lines")
     folk = {pid: _person(pid, d) for pid, d in people.items()}
+    theirs = [p.notes for p in folk.values()]
+    folk = {pid: p if theirs.count(p.notes) == 1 else replace(p, notes="") for pid, p in folk.items()}   # two in one is nobody's
     _need(sum(p.tier == OWNER for p in folk.values()) == 1, "there has to be exactly one owner")
     _need(data["kind"] == "household" or len(folk) == 1, "it's set up for one person but lists more")
     _need(MAC in lines, "it has no line for the Mac itself")
     if quiet is not None:
         _need(isinstance(quiet, dict), "quiet hours need two times like 21:30")
         quiet = (_clock(quiet.get("from")), _clock(quiet.get("to")))
-    mac_use = data.get("mac_use")
+    mac_use, notes_folder, numbers = (d if isinstance(d, dict) else {}
+                                      for d in (data.get("mac_use"), data.get("notes_folder"), data.get("help")))
     return Household(_words(data.get("assistant"), "the assistant's name"), data["kind"], folk,
                      {lid: _line(lid, d, folk) for lid, d in lines.items()}, quiet,
-                     dict(mac_use) if isinstance(mac_use, dict) else {}, data.get("house"))
+                     dict(mac_use), data.get("house"), dict(notes_folder),
+                     {k: v.strip() for k, v in numbers.items() if k in ("emergency", "helpline") and isinstance(v, str)
+                      and v.strip() and v.isprintable() and len(v) <= 80},
+                     frozenset(_ids(data.get("used"))))
 
 
 def path() -> Path:
@@ -293,26 +412,113 @@ def change(what, mac_use=_KEEP, house=None) -> Household:
 
 
 def _save(data: dict, mac_use, house=None) -> Household:
-    data, was = {k: v for k, v in data.items() if k not in ("mac_use", "house")}, raw()
+    was = raw()
+    data, changed = _fresh_starts({k: v for k, v in data.items() if k not in ("mac_use", "house")}, was)
     if mac_use is _KEEP:
         mac_use = was.get("mac_use")
+        if isinstance(mac_use, dict) and "tiers" not in mac_use:
+            mac_use = {**mac_use, "tiers": _tiers(was)}      # from before this was kept: what everybody was until now
+    elif isinstance(mac_use, dict):
+        mac_use = {**mac_use, "tiers": _tiers(data)}
     if isinstance(mac_use, dict):
         data["mac_use"] = mac_use
     answers = house(was.get("house")) if house else was.get("house")
     if answers is not None:                   # a damaged one stays as it is: closed, until it's answered again
-        data["house"] = _still_theirs(answers, data.get("lines"))
+        data["house"] = _still_theirs(answers, data.get("lines"), changed)
     text = json.dumps(data, indent=1, ensure_ascii=False)
     saved = parse(json_state.strict(text))
     private_logs.write(path(), text + "\n")
     return saved
 
 
-def _still_theirs(house, lines):
-    """The answers about the house, without those for a line that's gone or that somebody else has now. One that makes no
-    sense stays, so the house stays closed until the owner answers again."""
+def _folk(data) -> dict[str, dict]:
+    """The people written in this, whatever state it's in."""
+    people = data.get("people") if isinstance(data, dict) else None
+    return {pid: d for pid, d in people.items() if _ID.fullmatch(pid) and isinstance(d, dict)} if isinstance(people, dict) else {}
+
+
+def _tiers(data) -> dict[str, str]:
+    return {pid: d["tier"] for pid, d in sorted(_folk(data).items()) if isinstance(d.get("tier"), str)}
+
+
+def _answered_as(entry: dict):
+    answers = entry.get("answers")
+    return answers.get("as") if isinstance(answers, dict) else None
+
+
+def _fresh_starts(data: dict, was: dict) -> tuple[dict, frozenset[str]]:
+    """What's about to be saved, with every id anybody ever had kept in "used",
+    and with whoever's tier changed starting over: a new folder for their notes,
+    none of their old answers, and nothing on on their lines, but for what's
+    answered for them in this same save. Also who that was."""
+    folk, before = _folk(data), _folk(was)
+    used = {x for d in (was, data) for x in _ids(d.get("used"))} | (set() if was else used_ids())
+    for them in (before, folk):
+        used |= set(them) | {d["notes"] for d in them.values() if isinstance(d.get("notes"), str) and _ID.fullmatch(d["notes"])}
+    changed, afresh = {}, set()
+    for pid, d in folk.items():
+        old = before.get(pid)
+        if old is None or old.get("tier") == d.get("tier") and _answered_as(old) in (None, d.get("tier")):
+            continue
+        name = free_id(pid, used | used_ids())
+        used.add(name)
+        changed[pid] = {**d, "notes": name}
+        if _answered_as(d) is not None and _answered_as(d) == d.get("tier") and d["answers"] != old.get("answers"):
+            afresh.add(pid)
+        else:
+            changed[pid].pop("answers", None)
+    data = {**data, "used": sorted(used)}
+    if changed:
+        data["people"] = {**data["people"], **changed}
+        if isinstance(data.get("lines"), dict):
+            data["lines"] = {lid: {**d, "on": []} if isinstance(d, dict) and d.get("person") in set(changed) - afresh else d
+                             for lid, d in data["lines"].items()}
+    return data, frozenset(changed)
+
+
+def free_id(like: str, taken) -> str:
+    """An id like this one that isn't taken: "alex", then "alex-2"."""
+    like = like if _ID.fullmatch(like) else "person"
+    name, n = like, 1
+    while name in taken:
+        n += 1
+        name = f"{like[:34].rstrip('-')}-{n}"
+    return name
+
+
+def used_ids() -> frozenset[str]:
+    """Every id anybody here ever had, as far as anything still shows it: the
+    file, the kept records and the folders in the notes. Someone new never gets
+    one of these, a damaged household file or not."""
+    was = raw()
+    found = set(_ids(was.get("used"))) | set(_folk(was))
+    with contextlib.suppress(OSError):
+        for kept in private_logs.records().iterdir():
+            with contextlib.suppress(OSError):
+                found |= {b.name.rpartition(".")[0] for b in kept.iterdir() if "." in b.name and _BOUND.fullmatch(b.name)}
+    from assistant import vault_scope         # it asks this module who's who
+    return frozenset(found | set(vault_scope.names()))
+
+
+def owner_before() -> str | None:
+    """The owner's id while the file can't be used, from what's still written or
+    their kept records, so setting up again leaves them who they were. None when
+    it can't be told."""
+    ids = {pid for pid, tier_ in _tiers(raw()).items() if tier_ == OWNER}
+    if not ids:
+        with contextlib.suppress(OSError):
+            ids = {b.name.rpartition(".")[0] for kept in private_logs.records().iterdir() if kept.is_dir()
+                   for b in kept.iterdir() if b.name.endswith(f".{OWNER}") and _BOUND.fullmatch(b.name)}
+    return next(iter(ids)) if len(ids) == 1 else None
+
+
+def _still_theirs(house, lines, changed=()):
+    """The answers about the house, without those for a line that's gone, that somebody else has now, or whose person isn't
+    what they were. One that makes no sense stays, so the house stays closed until the owner answers again."""
     if not (isinstance(house, dict) and isinstance(house.get("lines"), dict) and isinstance(lines, dict)):
         return house
     return {**house, "lines": {lid: d for lid, d in house["lines"].items() if isinstance(lines.get(lid), dict) and
+                               lines[lid].get("person") not in changed and
                                (not isinstance(d, dict) or d.get("who") in (str(lines[lid].get("person") or ""), None))}}
 
 
@@ -332,25 +538,112 @@ def may(line_id: str | None, what: str) -> bool:
     there follows their own answer (mac_level), whoever is talking."""
     house = load()
     here = house.lines.get(line_id or "")
-    if here is None:
+    if here is None or what not in ITEMS:
         return False
-    if line_id == MAC and what in AT_THE_MAC:
-        return _mac_level(house, what) != OFF
-    if here.tier not in CEILING.get(what, ()) or here.person and what in NEVER_BY_PHONE:
+    if here.person is None:
+        return _mac_level(house, what) != OFF if what in AT_THE_MAC else what in ALWAYS_ON or what in here.on & BEFORE
+    if what in CEILING:
         return False
-    return what in ALWAYS_ON or what in here.on
+    owners = here.person.tier == OWNER
+    if what in ALWAYS_ON or owners and what in OWNERS_ALWAYS:
+        return True
+    return what in here.on and bool(owners or here.answers.given_as or what in BEFORE)
 
+
+def level(line_id: str | None, what: str) -> str:
+    """How far the owner's mail or calendar (CONNECTED) goes on this line: off,
+    reading, or changing too."""
+    if line_id == MAC:
+        return mac_level(what)
+    if what not in CONNECTED or not may(line_id, what):
+        return OFF
+    here = line(line_id)
+    return CHANGE if here.tier == OWNER else getattr(here.answers, what)
+
+
+def looks_after(house: Household, who: str, child: str) -> bool:
+    """Whether this person is one of that child's grown-ups: the owner, and any
+    adult the owner named for them. One who isn't an adult any more isn't one."""
+    person, kid = house.people.get(who), house.people.get(child)
+    if not person or not kid or kid.tier != KID:
+        return False
+    return person.tier == OWNER or person.tier == ADULT and who in kid.answers.grown_ups
+
+
+# ---- what the owner answers for each person ----------------------------------------------------
+
+def suggested(who: str) -> tuple[list[str], dict]:
+    """What we'd switch on, and answer, for someone of this tier or for the Mac.
+    Only a suggestion: nothing's anybody's until the owner says so. The house has
+    suggestions of its own (house_rules.py)."""
+    alike = {"filtered": True, "searches_a_day": 40, "log_days": 90, "mild_pictures": False, "ask_first": True,
+             "outside_is_data": True, "fresh_words": True}
+    if who == ADULT:
+        return (["shared_lists", "web_search", "notes", "jobs", "documents", "browser", "usage"],
+                {**alike, "filtered": False, "searches_a_day": None, "log_days": 0, "shared": CHANGE, "owners_notes": OFF,
+                 "own_reminders": True, "phone_reminders": True, "reminded_by": list(MAY_REMIND), "daily_note": True})
+    if who == KID:
+        return (["shared_lists", "web_search", "notes"],
+                {**alike, "mild_pictures": True, "shared": READ, "owners_notes": OFF, "grown_ups": [],
+                 "grown_ups_see": list(CAN_SEE), "own_reminders": False, "phone_reminders": True,
+                 "reminded_by": list(MAY_REMIND), "daily_note": True})
+    return ["shared_lists", "web_search"], alike       # a guest, and the Mac
+
+
+def answer(who: str, on: list[str] | None = None, **given) -> Household:
+    """Saves the owner's answers for one person, or for the Mac (household.MAC).
+    What isn't given stays as it was, or is the least it could mean. `on` is what
+    their line has switched on, in place of what it had; the house, and what the
+    Mac opens of the owner's, aren't answered here. An answer that makes no sense
+    is a Problem. Only the owner at the Mac gets here."""
+    for name, value in given.items():
+        _need(name in _ANSWERS and (name == "searches_a_day" and value is None or _ANSWERS[name](value) is not None),
+              "that isn't an answer we know")
+
+    def new(data: dict) -> dict:
+        people = data.get("people") if isinstance(data.get("people"), dict) else {}
+        lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
+        mac = who == MAC
+        entry = lines.get(MAC) if mac else people.get(who)
+        _need(isinstance(entry, dict), "nobody here by that name")
+        now = MAC if mac else entry.get("tier")
+        _need(now != OWNER, "the owner's own answers are their settings, not these")
+        adults = {pid for pid, tier_ in _tiers(data).items() if tier_ == ADULT}
+        _need(not given.get("grown_ups") or now == KID and set(given["grown_ups"]) <= adults,
+              "only an adult here can look after a child")
+        stands = _answered_as(entry) == now
+        entry = {**entry, "answers": {**(entry["answers"] if stands else {}), **given, "as": now}}
+        lid = MAC if mac else phone_line_id(who)
+        had = entry if mac else lines.get(lid)
+        _need(had is None or isinstance(had, dict) and (mac or had.get("person") == who),
+              "that phone's line belongs to somebody else")
+        if had is not None or on is not None:
+            had = had or {"person": who, "device": "their phone"}
+            ours = (BEFORE if mac else frozenset(ITEMS) - CEILING) - ALWAYS_ON - {HOUSE}
+            was_on = had.get("on") if isinstance(had.get("on"), list) else []
+            kept = [f for f in was_on if f == HOUSE or on is None and (stands or f in BEFORE)]
+            lines = {**lines, lid: {**had, "on": kept + [f for f in on or () if f in ours]}}
+        return {**data, "lines": lines, **({} if mac else {"people": {**people, who: entry}})}
+    return change(new)
+
+
+# ---- the Mac -------------------------------------------------------------------------------------
 
 def _mac_level(house: Household, what: str) -> str:
-    answer = house.mac_use
-    if house.problem or what not in AT_THE_MAC or not isinstance(answer.get("only_owner"), bool):
+    if what not in AT_THE_MAC or not _stands(house):
         return OFF
-    # Given when these same people were listed: someone added or taken off
-    # since puts it back to closed until the owner answers again.
-    if answer.get("people") != sorted(house.people) or answer.get("owner") != _owner_id(house):
-        return OFF
-    level = answer.get(what)
-    return level if isinstance(level, str) and level in MAC_ITEMS[what] else OFF
+    how_far = house.mac_use.get(what)
+    return how_far if isinstance(how_far, str) and how_far in MAC_ITEMS[what] else OFF
+
+
+def _stands(house: Household) -> bool:
+    """Whether the owner's answer about the Mac still counts. It was given when
+    these same people were listed, each what they are now: someone added, taken
+    off or made a child since puts it back to closed until the owner answers
+    again. One from before that was kept with it goes by who's listed."""
+    given, now = house.mac_use, {p.id: p.tier for p in house.people.values()}
+    return (not house.problem and isinstance(given.get("only_owner"), bool) and given.get("people") == sorted(now)
+            and given.get("owner") == _owner_id(house) and given.get("tiers", now) == now)
 
 
 def mac_level(what: str, then: str | None = None) -> str:
@@ -379,11 +672,8 @@ def was_open(state) -> dict[str, str]:
 
 def mac_answered() -> bool:
     """Whether the owner's answer about the Mac still stands (it lapses when the
-    people listed change)."""
-    house = load()
-    answer = house.mac_use
-    return (not house.problem and isinstance(answer.get("only_owner"), bool)
-            and answer.get("people") == sorted(house.people) and answer.get("owner") == _owner_id(house))
+    people listed change, or what one of them is)."""
+    return _stands(load())
 
 
 def only_owners_mac() -> bool:
@@ -449,14 +739,17 @@ def phone_line_id(person: str) -> str:
 
 
 def phone_line(person: str, on: list[str] | None = None) -> str:
-    """The line this person's phones use, made the first time with what we
-    recommend. All their phones share it. `on`: the items of PHONE_ITEMS the
-    owner picked, in place of what was on. Only the owner at the Mac gets here:
+    """The line this person's phones use, made the first time: the owner's with
+    what we recommend, anybody else's with nothing on until the owner has
+    answered for them (answer). All their phones share it. `on`: what the owner
+    picked, in place of what was on. Only the owner at the Mac gets here:
     pairing, after their yes (phone_pair.py), and setup's phone step."""
     lid = phone_line_id(person)
-    picked = [w for w, ours in PHONE_ITEMS.items() if (ours if on is None else w in on)]
 
     def with_it(data: dict) -> dict:
+        menu = (PHONE_ITEMS if _tiers(data).get(person) == OWNER else
+                {f: False for f in ITEMS if f not in CEILING | ALWAYS_ON | {HOUSE}})
+        picked = [w for w, ours in menu.items() if (ours if on is None else w in on)]
         lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
         had = lines.get(lid)
         if had is not None:

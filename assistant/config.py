@@ -233,7 +233,7 @@ LIMITS = {"speed": (0.5, 2.0), "text_chat.port": (1024, 65535), "phone.port": (1
 DISCIPLINE = (
     "VOICE SESSION (your reply is spoken aloud through a TTS engine, "
     "not displayed): you are SPEAKING, in your own voice and "
-    "personality; your CLAUDE.md is who you are. The TTS engine "
+    "personality; your instructions say who you are. The TTS engine "
     "PERFORMS your punctuation, so write like a performance, never "
     "like a memo: contractions always, punchy conversational "
     "sentences, and if a line could open a quarterly report, rewrite "

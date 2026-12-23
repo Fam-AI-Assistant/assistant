@@ -70,7 +70,7 @@ KINDS = {
               r"delete|switch)\b.{0,80}\b(?:rules?|settings?|instructions?|yourself|your \w+|claude\.?md|boot file|hooks?|"
               r"code|program)|from now on|call yourself"),
     "notes": ("writing in their notes", r"write|wrote|note|jot|save|add|put|record|log|update|edit|change|append|"
-              r"remember|keep|fix|correct|rename|remove|delete|cross|tick|list"),
+              r"remember|keep|fix|correct|rename|remove|delete|cross|tick|list|share"),
     "other": ("acting outside this Mac", r"(?!)"),
 }
 _ASKS = {k: re.compile(rf"\b(?:{words})(?!\w)", re.I) for k, (_, words) in KINDS.items()}

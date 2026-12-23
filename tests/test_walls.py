@@ -24,7 +24,7 @@ from assistant import (
     boot_file, browse_gate, config, devices, hooks, household as hh, json_state, lockdown, private_logs, safe_web, spend_gate,
     web_guard)
 
-ALL_ON = [f for f in hh.CEILING]
+ALL_ON = [f for f in hh.ITEMS]
 HOUSE = {
     "version": 1, "assistant": "Juniper", "kind": "household",
     "people": {"sam": {"name": "Sam Example", "tier": "owner"}, "alex": {"name": "Alex Example", "tier": "adult"},

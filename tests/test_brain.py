@@ -115,7 +115,8 @@ class WhatItsGiven(Conversation):
         for tool in ("Bash", "Read", "WebFetch", "mcp__claude_ai_Gmail", "mcp__claude_ai_Google_Calendar"):
             self.assertIn(tool, o.disallowed_tools)
         self.assertTrue(o.strict_mcp_config)
-        self.assertEqual((o.permission_mode, o.skills, o.setting_sources), ("default", [], ["project"]))
+        self.assertEqual((o.permission_mode, o.skills, o.setting_sources), ("default", [], []))
+        self.assertIn("## What stays private", o.system_prompt["append"])       # the program's own words, not the owner's file
         self.assertEqual(o.env["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
         self.assertEqual(o.env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1")
         self.assertIn("Anybody in the room", o.system_prompt["append"])

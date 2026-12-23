@@ -240,7 +240,7 @@ class TheList(Case):
             self.assertIn("Gutter quotes (job", said)
             self.assertIn("running now", said)
             self.assertIn("five-hour window is at 80%", said)
-            self.switch(OWNER, [f for f in hh.CEILING if f != "usage"])
+            self.switch(OWNER, [f for f in hh.ITEMS if f != "usage"])
             self.assertNotIn("80%", deferred.digest(OWNER))
             self.assertIn("quieter time", deferred.digest(OWNER))
         self.assertNotIn("Find three", said)                               # names, never briefs
@@ -380,7 +380,7 @@ class Running(RunnerCase):
 
     async def test_the_owner_hears_numbers_and_nobody_else_does(self):
         add()
-        self.switch(OWNER, [f for f in hh.CEILING if f != "usage"])
+        self.switch(OWNER, [f for f in hh.ITEMS if f != "usage"])
         self.assess.return_value = held()
         await self.runner.step()
         self.assertNotIn("80", " ".join(t for _, t in self.told))

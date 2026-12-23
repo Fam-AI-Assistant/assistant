@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The conversation's tools for the weather and the morning briefing.
 
-  weather   every line (household.CEILING "weather"): the forecast at home,
+  weather   every line (household.ALWAYS_ON): the forecast at home,
             refreshed first if what's kept is old. It names no place.
   briefing  the owner's lines with the briefing on: make_briefing builds
             this morning's again from what's kept now (fetching the panels

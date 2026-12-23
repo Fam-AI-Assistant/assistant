@@ -165,7 +165,9 @@ def about(line: str | None) -> str:
 def usage_words(line: str | None, now: float | None = None) -> str:
     """The usage report, to be said aloud. Blocking: it may take a new reading."""
     if household.may(line, "usage"):
-        said = f"{usage_gate.plan_words(line, now)} {usage_log.report(line)}"
+        said = usage_log.report(line)         # somebody else's own counts; the plan's meters are the owner's
+        if household.tier(line) == household.OWNER:
+            said = f"{usage_gate.plan_words(line, now)} {said}"
     elif line != household.MAC or not config.load()["show_usage"]:
         return USAGE_OWNERS if line == household.MAC else usage_log.report(line)
     else:

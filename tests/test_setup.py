@@ -157,7 +157,7 @@ class Setup(Typed):
         self.assertTrue(hh.line(hh.MAC).person is None)                    # the Mac stays nobody's
         self.assertTrue(hh.may(hh.MAC, "web_search"))                      # on from the start...
         self.assertTrue(web_search.strict(hh.MAC))                         # ...and filtered for a child
-        self.assertEqual({f for f in hh.CEILING if hh.may(hh.MAC, f)},     # nothing else came with it
+        self.assertEqual({f for f in hh.ITEMS if hh.may(hh.MAC, f)},     # nothing else came with it
                          {"reminders", "weather", "screen", "web_search"})
         boot = (self.notes / "CLAUDE.md").read_text()
         self.assertIn("You're Juniper", boot)
@@ -208,13 +208,13 @@ class Setup(Typed):
     def test_again_keeps_every_answer_on_return(self):
         self.run_it(self.HOUSEHOLD, keys=["", "", ""])
         boot = (self.notes / "CLAUDE.md").read_text()
-        before = hh.path().read_text()
+        before = hh.raw()
         # Return through everything; keep Robin; no one new; keep the personality; the Mac answered again.
         code, said = self.run_it(flat(["", "", ""], ["", "", "", "", ""], ["", "", "", "", "no"], ["", "", ""], ["yes", ""],
                                       [""] * len(choices.CHOICES), [""] * 9, ["no", "", ""]),
                                  keys=["", "", ""], argv=["again"])
         self.assertEqual(code, 0, said)
-        self.assertEqual(hh.path().read_text().split('"mac_use"')[0], before.split('"mac_use"')[0])
+        self.assertEqual({**hh.raw(), "mac_use": 0}, {**before, "mac_use": 0})
         self.assertEqual((self.notes / "CLAUDE.md").read_text(), boot)
         self.assertNotIn("already has a CLAUDE.md", said)
 
