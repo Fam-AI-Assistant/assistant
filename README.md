@@ -4,9 +4,66 @@ It runs on a Mac you own, with your own Claude plan. You talk to it out loud
 (hold a key, talk, let go) or type to it on a page in your browser, and it
 answers out loud, on that page, or both.
 
-**This is an early build for testing, not the finished assistant.** Nobody
-has yet installed it on a brand new Mac from this page alone, so expect a snag
-or two. If you hit one, look in `TROUBLESHOOTING.md`.
+**This version is based on the one I use, but it hasn't been tested in the real
+world.** It has passed its automatic tests, and it has been installed, set up,
+updated and restored twice on a virtual Mac, with stand-ins answering for Claude,
+GitHub and Home Assistant. No person has yet installed it from this page, talked
+to it out loud, or used it with real accounts, a real iPhone or a real house.
+Expect a snag or two.
+
+## What we aim for, and how far it is
+
+These five are what this project aims for. They're goals, not promises. Under
+each is where it stands, as of 2026-12-23.
+
+1. **Installation: a reasonable way to a working assistant, using your own Claude
+   Code.** *Not shown yet.* The steps below worked both times on the virtual Mac.
+   Nobody has followed them on a Mac they use, or with Claude signed in.
+2. **Privacy and security: no critical weakness we know of, and nothing personal
+   from the author's own household.** *As far as we've looked.* The Python
+   packages and the tool that installs them were looked up in a public list of
+   known weaknesses (osv.dev). None is listed as critical. Two lesser ones are
+   listed for setuptools, which the install uses to put one package together.
+   That list doesn't cover the orb's Electron, and no outside security expert has
+   examined the program itself. Every commit is checked for private details, but
+   that check can't catch everything (the end of this page says what).
+3. **What it does: the main features on this page work, and their limits are
+   written down.** *Not shown yet.* Each has automatic tests, and many worked by
+   typing on the virtual Mac. Talking, Claude's own answers, mail and calendar,
+   web search, the iPhone app and a real house haven't been tried for real.
+4. **Instructions: enough for you and your Claude Code to sort out trouble on your
+   own.** *Written, not proven.* There's a [guide](docs/guide.md), a
+   [troubleshooting page](TROUBLESHOOTING.md) and a [page for your Claude
+   Code](CLAUDE.md). No owner has had to rely on them yet.
+5. **Help: we try to fix an install that fails badly or a critical fault, when we
+   can.** That's goodwill, not a service. Nobody is on call, nothing is promised,
+   and it can stop at any time. So plan on the "no support" in the notice below.
+
+## Known limits
+
+- **Untried parts.** [Tested versions](docs/tested-versions.md) lists what has
+  been tried and on what, and everything that never has been for real.
+- **One kind of Mac.** Apple silicon only, and it works only while that Mac is on
+  and awake. macOS 15 and less than 16 GB of memory haven't been tried.
+- **It understands English only.**
+- **At the Mac it can't tell who's talking.** Anybody in the room can use what
+  you've opened there. A line that's one person's alone is the one on their phone.
+- **Everyone shares your one Claude plan.** When it's used up, the assistant waits
+  until the plan starts over. Claude's sign-in also runs out about once a month,
+  and you sign in again.
+- **It can get things wrong,** and text it reads, like a web page or an email, can
+  try to steer it. There are guards, and none is perfect.
+- **Only your own mail and calendar.** Another adult's can't be connected.
+- **Pictures can cost money.** Nothing here counts Google's picture checks or
+  stops at the free ones, so set a budget alert there.
+- **The iPhone app on a free Apple account stops after seven days** unless you put
+  it on again. While it's closed, reminders still ring, but alerts come by email.
+- **Hands-free misses.** At a desk, with computer voices, about one try in four
+  wasn't heard. It can also wake when nobody meant it.
+- **It isn't a safety service.** It can miss an alarm from the house, or a child
+  who needs help. Keep your real alarms, and make sure a child knows who to call.
+- **For a child's phone,** Anthropic's terms say 18 and over.
+  [The rest of the household](docs/household.md) has the words, and it's your call.
 
 ## What it does today
 
@@ -75,11 +132,6 @@ above as well.
   what you say it may have. For a child, setup asks you by itself, beside what
   Anthropic's terms say (`docs/household.md`). Not tried with a real second
   phone yet either.
-
-At the Mac everyone talks to the same assistant, and it can't tell who's talking.
-A line that's one person's alone is the one on their phone.
-
-**Not here yet:** another adult's own mail and calendar.
 
 ## Before you install: use at your own risk
 
