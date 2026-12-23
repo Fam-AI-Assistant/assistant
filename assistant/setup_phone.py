@@ -536,7 +536,7 @@ def _with_the_door(s: Session) -> Asking:
             if not added and not (yield yes_no("phone.new code", "Try again with a new code?", True)):
                 return False
         if setup_home.unasked():
-            s.undo(setup_home.STEP)           # whether the light can be asked for from it is asked right after
+            s.undo(setup_home.STEP)           # whether the house can be asked for from it, and what, is asked right after
         s.say("Your phone is in. If you ever lose it or sell it, take it off here first. " + phone_pair.THEN)
         return True
     finally:                                  # however it ends, the window being closed included

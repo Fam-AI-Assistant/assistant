@@ -273,6 +273,7 @@ class Desk:
         self.day = ""
         self.model, self.effort = "", None    # chosen out loud, for the day's conversation (console.py)
         self.bound = ""                       # whose conversation it is (household.binding)
+        self.locked = False                   # what's being answered was said to a locked phone (phone_turns.py)
         self.house = ""                       # what it was told about the house as it began (home_basics.about)
         self.told: list[str] = []             # jobs the last tell_results claimed
         self.told_to = ""                     # ...from whose records
@@ -294,7 +295,7 @@ class Desk:
         servers.update(panel_tools.servers(self.line, self._turn))
         servers.update(system_check.servers(self.line))
         servers.update(notes_tool.servers(self.line))
-        servers.update(home_basics.servers(self.line, self._turn))
+        servers.update(home_basics.servers(self.line, self._turn, self._ask, lambda: self.locked))
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud,
                                model=self.model or CFG["model"], effort=self.effort or "", resume=resume, told=instruction(self.line), desk=True, bound=self.bound)
 

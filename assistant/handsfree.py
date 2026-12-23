@@ -98,6 +98,12 @@ def settings() -> dict:
     return now["hands_free"]
 
 
+def counts_as_locked(heard: How | None) -> bool:
+    """Whether this was said to a locked phone, for what differs there: a conversation being open doesn't change
+    that. In the owner's own ears it isn't, if they said headphones count as unlocked."""
+    return heard is not None and heard.locked and not (heard.ears and settings()["ears"])
+
+
 def without_mark(text: str) -> str:
     """An answer to something that was plainly meant for it, should the mark be in it all the same."""
     return text if ASIDE not in text else text.replace(ASIDE, "").strip() or AGAIN

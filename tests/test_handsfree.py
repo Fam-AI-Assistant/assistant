@@ -118,6 +118,14 @@ class TheConversation(Case):
         self.t += 500
         self.assertEqual(self.side(), FULL)
 
+    def test_what_counts_as_locked_for_the_house(self):
+        """An open conversation doesn't make the phone unlocked. Headphones do, if they said so."""
+        for ears_count in (False, True):
+            config.change(hands_free={"ears": ears_count})
+            self.assertEqual([handsfree.counts_as_locked(h) for h in (
+                None, How(WAKE, False), How(WAKE, True), How(FOLLOW, True), How(WAKE, True, 0.0, True), How(WAKE, False, 0.0, True))],
+                [False, False, True, True, not ears_count, False])
+
     def test_using_it_unlocked_opens_one_and_locked_never_does(self):
         self.exchange(locked=False)
         self.assertEqual(self.side(), FULL)
@@ -488,6 +496,33 @@ class ThroughTheDoor(PhoneCase):
         self.assertEqual(told((await task)[1])[0], {"heard": "send it to pat"})
         self.assertEqual(got, ["yes"])
         self.assertEqual([r[1] for r in self.kept()], ["send it to pat", "Send it?", "yes", "Sent."])
+
+    async def test_the_desk_knows_when_the_phone_was_locked(self):
+        """What the house goes by: a conversation being open doesn't change it, and a yes said to a locked phone counts as one."""
+        await self.on()
+        seen = []
+
+        async def looks():
+            seen.append(self.line.desk.locked)
+        for locked, source in ((1, "wake"), (0, "wake"), (1, "follow")):
+            Claude.script = [[looks, words("Okay. "), done()]]
+            await self.talk((HEY if source == "wake" else "") + "hello", source=source, locked=locked)
+        Claude.script = [[looks, words("Okay. "), done()]]
+        await self.later("typed")[1]
+        self.assertEqual(seen, [True, False, True, False])
+
+        async def asks():
+            seen.append(self.line.desk.locked)
+            await self.line.ask_person("Unlock it?")
+            seen.append(self.line.desk.locked)
+        Claude.script = [[asks, words("Okay. "), done()]]
+        self.hears(HEY + "let me in")
+        task = asyncio.ensure_future(self.post(f"/talk?id={uuid.uuid4()}&from=wake&locked=0", A_SECOND))
+        await self.until(lambda: self.line.waiting_answer)
+        self.hears(HEY + "yes")
+        await self.post(f"/talk?answers={self.line.asking['id']}&from=wake&locked=1", A_SECOND)
+        await task
+        self.assertEqual(seen[-2:], [False, True])
 
     async def test_a_locked_phone_answers_no_question(self):
         got = []

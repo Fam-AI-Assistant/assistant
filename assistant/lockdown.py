@@ -93,8 +93,9 @@ SERVERS = {
     "briefing": Server("briefing", outside=False, acts="screen"),
     # system_check.py: a fixed menu that only looks, in the program's own words; never a status page's.
     "upkeep": Server("upkeep", outside=False),
-    # home_basics.py. What it hands back is this program's own words, with a cleaned name in them.
-    "house": Server("house", outside=False, acts="house", looks=re.compile(r"look_at_light")),
+    # home_basics.py and home_security.py. What it hands back is this program's own words, with a cleaned name in them.
+    # Which kind of action a call is goes by the thing too (web_guard.action).
+    "house": Server("house", outside=False, acts="house", looks=re.compile(r"look|who_may")),
     # notes_tool.py, at the Mac and on the owner's phone. Every note counts as somebody else's words when it's read: a job, or
     # anyone at the Mac, may have written it.
     "notes": Server("notes", outside=True, acts="notes", looks=re.compile(r"list_notes|read_note|search_notes")),

@@ -393,14 +393,16 @@ def email_needed() -> bool:
 # ---- one alert, every way -----------------------------------------------------------------------
 
 def owner(title: str, text: str, *, security: bool = False, tag: str = "", packet: dict | None = None,
-          on_screen: str | None = None, only_at_the_mac: bool = False) -> dict:
+          on_screen: str | None = None, only_at_the_mac: bool = False, not_on_the_mac: bool = False) -> dict:
     """Tells the owner, every way that works. {"mac": it was on the screen,
     "phone": saved to the owner's phone lines, "push": Apple took it for them,
     "email": taken by the mail server, or None where it wasn't tried, "kept":
     it's written down and kept at until it's told}. `on_screen`, when given, is
     what the Mac's shared screen and panel, and a push, say instead of `text`,
     for an alert whose details are only the owner's. `only_at_the_mac`: a phone
-    can't clear it, since it's about the phones. Never raises."""
+    can't clear it, since it's about the phones. `not_on_the_mac`: the owner
+    chose not to have this kind on the shared screen, so it goes there only if
+    neither their phone nor their email could take it. Never raises."""
     title, text = _one_line(title, TITLE_MAX) or "Notice", str(text or "").strip()[:TEXT_MAX]
     went = {"mac": False, "phone": None, "push": None, "email": None, "kept": False}
     try:
@@ -413,8 +415,8 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
         shared = text if on_screen is None else str(on_screen).strip()[:TEXT_MAX]
         copies = {"alert": secrets.token_hex(6), "only_at_the_mac": only_at_the_mac}
         try:
-            mac = on_the_mac(title, shared, security=security, tag=tag, packet=packet if on_screen is None else None,
-                             **copies)
+            mac = {"saved": None, "shown": False} if not_on_the_mac else on_the_mac(
+                title, shared, security=security, tag=tag, packet=packet if on_screen is None else None, **copies)
         except Exception as e:
             log(f"[alerts] an alert didn't get to the Mac ({type(e).__name__})")
             mac = {"saved": None, "shown": False}
@@ -436,7 +438,7 @@ def owner(title: str, text: str, *, security: bool = False, tag: str = "", packe
             went["email"] = alert_outbox.try_now(waiting) if waiting else bool(_send_email(named, text))
             if waiting and not went["email"]:
                 alert_outbox.on_the_mac_too(waiting, named, shared, shown=went["mac"], entry=mac["saved"])
-        else:
+        elif not (not_on_the_mac and (went["push"] or went["phone"])):
             went["kept"] = alert_outbox.follow(named, shared, shown=went["mac"], entry=mac["saved"], tag=tag,
                                                security=security)
         flight_recorder.record(None, "alert", title, alert=True)

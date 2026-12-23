@@ -86,12 +86,13 @@ _CHOICES = re.compile(r"assistant[\W_]+choices\b|\bchoices\.py\b|\bimport\b[^\n;
                       r"\b(?:clear_for_owner|seen_by_owner|_clear|_clear_copies)\b|"          # the owner's alerts too
                       r"\b(?:phone_feed|alert_outbox|browse_gate|phone_browser|phone_screens|screen_queue|ui_control|app_versions)\b(?!\.py)|"
                       r"\bconfig\s*\.\s*(?:change|apply)\s*\(", re.I)                          # and the settings
-_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_home|_window)?\b(?!\.py)|\bsetup\.sh\b|"
-                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_home|_window)?\b(?!\.py)|"
-                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|home|window))\.py", re.I)
+_SETUP = re.compile(r"assistant[\W_]+setup(?:_engine|_steps|_extras|_phone|_home|_house|_window)?\b(?!\.py)|\bsetup\.sh\b|"
+                    r"\bimport\b[^\n;&|]*\bsetup(?:_engine|_steps|_extras|_phone|_home|_house|_window)?\b(?!\.py)|"
+                    r"\bpython[\d.]*\b[^\n;&|]*(?:assistant/setup|\bsetup_(?:engine|steps|extras|phone|home|house|window))\.py", re.I)
 # The house, by this program's own link to it or straight to Home Assistant.
-_HOME = re.compile(r"\bassistant[./]+home_(?:assistant|basics)\b(?!\.py)|\bimport\b[^\n;&|]*\bhome_(?:assistant|basics)\b(?!\.py)|"
-                   r"\bpython[\d.]*\b[^\n;&|]*\bhome_(?:assistant|basics)\.py|\bhass-cli\b|"
+_HOUSE_CODE = r"(?:home_(?:assistant|basics|security)|house_(?:rules|words)|protected_devices)"
+_HOME = re.compile(rf"\bassistant[./]+{_HOUSE_CODE}\b(?!\.py)|\bimport\b[^\n;&|]*\b{_HOUSE_CODE}\b(?!\.py)|"
+                   rf"\bpython[\d.]*\b[^\n;&|]*\b{_HOUSE_CODE}\.py|\bhass-cli\b|"
                    r"/api/(?:services|states|websocket)\b|/auth/(?:token|revoke|authorize)\b[\s\S]*\b(?:8123|homeassistant)\b|"
                    r"\b(?:8123|homeassistant)\b[\s\S]*/auth/(?:token|revoke|authorize)\b", re.I)
 # The ways a command moves the pointer or presses keys for somebody.
@@ -110,7 +111,8 @@ _PHONES_TOO = re.compile(r"\b(?:phone_pair|phone_door|tailnet|phone_line|nobody_
                          r"\bdevices\s*\.\s*(?:add|remove|start_over|_write)\b|"
                          r"\b(?:change|apply)\s*\([^)]*\b(?:phone|apple_push|hands_free)[\"']?\s*[=:]", re.I)
 # Who's in the household and what each line may do: the owner's, from setup or typed.
-_HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bset_house_lines\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b",
+_HOUSE = re.compile(r"\bhousehold\s*\.\s*(?:change|save)\b|\bset_house_lines\b|\bimport\b[^\n;&|]*\bhousehold\s+as\s+(\w+)[\s\S]*\b\1\s*\.\s*(?:change|save)\b|"
+                    r"\bhouse_rules\s*\.\s*save\b",
                     re.I)
 _PROGRAMS = re.compile(r"\b(?:python[\d.]*|node|perl|ruby|osascript)\b", re.I)
 _LOOKING = re.compile(r"\s*(?:cat|less|more|head|tail|ls|grep|egrep|fgrep|wc|stat|file|diff|shasum|jq|cd|pwd|echo)\b")

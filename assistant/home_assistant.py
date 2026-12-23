@@ -8,17 +8,20 @@ made just for the assistant. What's kept of that is one secret
 and the certificate the owner said yes to. They're kept as one on purpose, so
 no change to the settings can send the sign-in anywhere else. It's never
 shown to the model, never logged and in no backup. settings.json only says
-whether the link is on and which light the owner picked.
+whether the link is on and which light the owner tried in setup.
 
 act() is the only way anything in the house is worked. It takes one action
-from ACTIONS and a list of single devices, never an area, a group or "all",
-and checks both, and the line that's asking, once more just before it sends.
-For now the one device it takes is the light the owner picked.
+from ACTIONS and a list of single devices, never an area, a group or "all".
+Each has to be one that's sorted right then (protected_devices.py), and the
+owner's answers have to let this line do that to it at this moment
+(house_rules.py). All of that is checked once more just before it sends. A
+code is never sent: what needs one is for its keypad.
 
 When Home Assistant doesn't answer:
   * three seconds to reach it, and one try for a request (Away)
   * a request that couldn't go is dropped. Nothing is kept to do later
   * sent and no answer: CANT_TELL, and it's never sent again
+  * a way in is only told to open when it reads closed, and to close when it reads open
   * nothing is ever answered from memory: a state is read when it's asked for
   * still starting up counts as away
   * a refused sign-in isn't away (Refused). It's written down and not tried
@@ -30,7 +33,7 @@ up to five minutes.
 
   home/lists.json     what's in the house, by Home Assistant's own lists. No states
   home/refused.json   the sign-in that was turned down, as a mark
-  home/worked.json    {"light", "when"}: the light that was worked and read back
+  home/worked.json    {"light", "name", "when"}: what was last worked and read back
 
 Everything here waits on the network, so call it off the main loop.
 """
@@ -39,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import dataclasses
 import hashlib
 import hmac
 import http.client
@@ -60,16 +64,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from assistant import config, credentials, flight_recorder, json_state, lockdown, private_logs
+from assistant import config, credentials, flight_recorder, house_rules, json_state, lockdown, private_logs, protected_devices as pd
 from assistant.vlog import log
 
 SECRET = "home-assistant"
 REACH_S = 3                                   # to get through to it, the name looked up and all
 READ_S = 5                                    # for an answer to a question
-ACT_S = 8                                     # for a light to be done: it answers only once the device is
+ACT_S = 8                                     # for a thing to be done: it answers only once the device is
+LOCK_S, WAY_S = 12, 25                        # and a lock and a garage door take longer
 LISTS_S = 20                                  # for the lists, which can be long
 LISTS_NOW_S, LISTS_REST_S = 3, 60             # while somebody's waiting, and how long until they'd wait for them again
-SETTLE_S, LOOK_AGAIN_S = 3.0, 0.4             # how long a light may take to say it changed
+SETTLE_S, LOOK_AGAIN_S = 3.0, 0.4             # how long a thing may take to say it changed
 LATE_S = 12                                   # asked for longer ago than this, it isn't sent any more
 LISTS_EVERY_S = 15 * 60
 AGAIN_S, AGAIN_MOST_S, TICK_S = 5, 300, 5
@@ -77,10 +82,32 @@ MOST_BYTES = 64 << 20
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
 
 OFF, NEEDS_SIGN_IN, READY = "off", "needs sign-in", "ready"       # state()
-DONE, CANT_TELL, DIDNT = "done", "can't tell", "didn't"           # what came of it (Result.did)
+DONE, ALREADY, MOVING, CANT_TELL, DIDNT = "done", "already", "still moving", "can't tell", "didn't"      # what came of it (Result.did)
+UNSURE, SILENT, NOT_SENT = "not sent: open or closed can't be told", "not answering", "not sent"
 AT_SETUP = object()                           # the owner trying a light in setup, before any line has it
-# Everything that can ever be sent to the house: (what Home Assistant calls it, its settings besides the device).
-ACTIONS = {"on": ("light", "turn_on", ("brightness_pct",)), "off": ("light", "turn_off", ())}
+# Everything that can ever be sent to the house: {what's done: {what Home Assistant calls the thing: what it calls doing it}}.
+_ON_OFF = ("light", "fan", "switch", "camera", "siren")
+ACTIONS = {
+    "on": {d: "turn_on" for d in _ON_OFF}, "off": {d: "turn_off" for d in _ON_OFF},
+    "lock": {"lock": "lock"}, "unlock": {"lock": "unlock"},
+    "open": {"cover": "open_cover"}, "close": {"cover": "close_cover"}, "set": {"cover": "set_cover_position"},
+    "temperature": {"climate": "set_temperature"}, "mode": {"climate": "set_hvac_mode"},
+    **{f"arm_{how}": {"alarm_control_panel": f"alarm_arm_{how}"} for how in ("home", "away", "night")},
+    "disarm": {"alarm_control_panel": "alarm_disarm"}, "set off": {"alarm_control_panel": "alarm_trigger"}}
+LEVELS = {"light": "brightness_pct", "fan": "percentage", "cover": "position"}
+MODES = ("heat", "cool", "heat_cool", "auto", "dry", "fan_only", "off")
+MOST_THINGS = 200
+_ARMED = ("armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass")
+# How a thing can say it is. Anything else it says isn't passed on.
+STATES = {
+    **{d: ("on", "off") for d in ("light", "fan", "switch", "siren")}, "camera": ("idle", "recording", "streaming"),
+    "lock": ("locked", "unlocked", "locking", "unlocking", "jammed", "open", "opening"),
+    "cover": ("open", "closed", "opening", "closing"), "climate": MODES,
+    "alarm_control_panel": ("disarmed", *_ARMED, "arming", "pending", "triggered", "disarming")}
+_BECOMES = {"on": ("on",), "off": ("off",), "lock": ("locked",), "unlock": ("unlocked", "open"), "open": ("open",), "close": ("closed",),
+            "disarm": ("disarmed",), "set off": ("triggered",), **{f"arm_{how}": (f"armed_{how}",) for how in ("home", "away", "night")}}
+_ON_ITS_WAY = {"lock": ("locking",), "unlock": ("unlocking", "opening"), "open": ("opening",), "close": ("closing",),
+               "disarm": ("disarming",), "set off": ("pending",), **{f"arm_{how}": ("arming", "pending") for how in ("home", "away", "night")}}
 
 
 class Trouble(Exception):
@@ -121,7 +148,8 @@ SIGN_IN = "Home Assistant turned down the assistant's sign-in, so it needs signi
 CHANGED = ("Home Assistant's certificate isn't the one the owner said yes to, so nothing was sent to it. If it was changed on "
            "purpose, setup, Home Assistant, a new address, shows the new one.")
 NOT_CONNECTED = "Home Assistant isn't connected."
-NOT_THAT = "Only the one light the owner picked can be reached."
+NOW_ELSE = "Home Assistant just said that's another kind of thing than it was, so nothing was done. Ask again."
+NOT_THAT = "That isn't something in the house the assistant can reach."
 
 
 @dataclass(frozen=True)
@@ -144,8 +172,16 @@ class SignedIn:
 class Result:
     did: str
     name: str
-    on: bool | None = None                    # as it was read back
-    level: int | None = None                  # how bright, in percent, if it says
+    now: str = ""                             # how it says it is, one of STATES, or "" if it doesn't say
+    level: float | None = None                # in percent, if it says: how bright, how fast or how far open
+    thing: str = ""
+    target: tuple = ()                        # a thermostat's: what it's set to, or its low and its high
+    warm: float | None = None                 # how warm it is there
+    code: bool = False                        # it can want a code
+
+    @property
+    def on(self) -> bool | None:
+        return {"on": True, "off": False}.get(self.now)
 
 
 # ---- names and addresses -----------------------------------------------------------------------
@@ -545,10 +581,17 @@ def _get(talk: _Talk, signed: SignedIn, path: str) -> tuple[int, object]:
     return status, got
 
 
-def _is_running(talk: _Talk, signed: SignedIn) -> None:
+def _is_running(talk: _Talk, signed: SignedIn) -> str:
+    """Raises unless it is. Gives back the unit its temperatures are in."""
     _status, got = _get(talk, signed, "/api/config")
     if not isinstance(got, dict) or got.get("state") != "RUNNING":
         raise Away(STARTING if isinstance(got, dict) and got.get("state") in ("STARTING", "NOT_RUNNING") else AWAY)
+    return _unit(got)
+
+
+def _unit(got: dict) -> str:
+    units = got.get("unit_system")
+    return "°C" if isinstance(units, dict) and "C" in str(units.get("temperature")) else "°F"
 
 
 # ---- signing in ----------------------------------------------------------------------------------------
@@ -651,9 +694,13 @@ class SigningIn:
         if not isinstance(token, str) or not token:
             why = got.get("error_description") if status == 403 and isinstance(got, dict) else ""
             raise Trouble("Home Assistant didn't take that sign-in" + (f" ({clean_name(why, 80)})." if why else "."))
+        lists = saved_lists() if self.address == address() else {}
         disconnect()
         signed = SignedIn(self.address, self.fingerprint, self.client, token)
         _keep(signed)
+        if lists:                             # the same house, so what's left out or protected there still counts
+            with contextlib.suppress(OSError):
+                json_state.write(_folder() / "lists.json", {"address": signed.address, "lists": lists})
         config.apply(home_assistant={"on": True, "light": ""})
         return signed
 
@@ -750,6 +797,25 @@ def _ids(got) -> list[str]:
     return [x for x in got if isinstance(x, str)] if isinstance(got, (list, tuple)) else []
 
 
+def _twins(devices: dict[str, dict]) -> dict[str, list[str]]:
+    """The devices that are one thing, listed once for each program that knows it: they share a number."""
+    by: dict = {}
+    for i, d in devices.items():
+        if d.get("parent_device_id"):
+            continue                          # a part's numbers only mean something to its own program
+        marks = [("was", d["composite_device_id"])] if isinstance(d.get("composite_device_id"), str) else []
+        for key in ("connections", "identifiers"):
+            got = d.get(key)
+            marks += [(key, *map(str, m)) for m in (got if isinstance(got, list) else ()) if isinstance(m, (list, tuple))]
+        for mark in marks:
+            by.setdefault(mark, []).append(i)
+    out: dict = {}
+    for same in by.values():
+        for i in same:
+            out.setdefault(i, set()).update(x for x in same if x != i)
+    return {i: sorted(x) for i, x in out.items() if x}
+
+
 def read_lists(wait_s: float | None = None) -> dict:
     """What's in the house, from Home Assistant's own lists, read now and saved.
     What things are called and what they hang from, never how they are: that's
@@ -767,7 +833,7 @@ def read_lists(wait_s: float | None = None) -> dict:
         labels = _rows(wire.ask("config/label_registry/list"), "label_id")
     if not states or not listed:
         raise Away(AWAY)                      # half a list would call a camera's light an ordinary one
-    things = {}
+    things, twins = {}, _twins(devices)
     for eid in {*states, *listed}:
         row, about = listed.get(eid, {}), states.get(eid, {}).get("attributes")
         about = about if isinstance(about, dict) else {}
@@ -781,11 +847,12 @@ def read_lists(wait_s: float | None = None) -> dict:
             "members": _ids(about.get("entity_id"))}
     lists = {"things": things,
              "devices": {i: {"name": clean_name(d.get("name_by_user") or d.get("name")), "area": d.get("area_id") or "",
-                             "via": d.get("via_device_id") or "", "labels": _ids(d.get("labels"))} for i, d in devices.items()},
+                             "via": d.get("via_device_id") or "", "part_of": d.get("parent_device_id") or "",
+                             "twins": twins.get(i, []), "labels": _ids(d.get("labels"))} for i, d in devices.items()},
              "areas": {i: {"name": clean_name(a.get("name")), "floor": a.get("floor_id") or "", "labels": _ids(a.get("labels"))}
                        for i, a in areas.items()},
              "floors": {i: clean_name(f.get("name")) for i, f in floors.items()},
-             "labels": {i: clean_name(x.get("name")) for i, x in labels.items()}}
+             "labels": {i: clean_name(x.get("name")) for i, x in labels.items()}, "unit": _unit(now)}
     if signed_in() != signed and (signed_in() is None or signed_in().address != signed.address):
         raise Away(AWAY)                      # disconnected, or another one, while it was being read
     with contextlib.suppress(OSError):
@@ -820,102 +887,208 @@ def _lists_due(now: float) -> bool:
     return signed is None or _house.get("for") != signed.address or at is None or not 0 <= now - at < LISTS_EVERY_S
 
 
-# On the same device as one of these, a light may be part of it: a camera's floodlight, a garage door's lamp.
-_GUARDED = frozenset({"alarm_control_panel", "camera", "cover", "lock", "siren"})
-# A light that's really something else underneath, or several.
-_NOT_ITSELF = frozenset({"group", "switch_as_x", "template"})
+def known_lists() -> dict:
+    """The lists to go by when somebody asks for something: the ones read last.
+    With none, they're read now, and if that can't be done, only how things are:
+    that much is enough for what's plainly a lock, a light, a fan or a thermostat.
+    Raises Trouble if nothing can be read at all."""
+    lists = saved_lists()
+    if lists:
+        return lists
+    signed = _ready()
+    try:
+        return read_lists(LISTS_NOW_S)
+    except Refused:
+        raise
+    except Trouble:
+        pass
+    with _minding(), _Talk(signed.address, signed.fingerprint) as talk:
+        _is_running(talk, signed)
+        _status, got = _get(talk, signed, "/api/states")
+    things = {}
+    for eid, row in _rows(got, "entity_id").items():
+        about = row.get("attributes") if isinstance(row.get("attributes"), dict) else {}
+        things[eid] = {"name": clean_name(about.get("friendly_name") or eid.partition(".")[2]), "group": "entity_id" in about,
+                       "members": _ids(about.get("entity_id"))}
+    if not things:
+        raise Away(AWAY)
+    _house["bare"] = {"for": signed.address, "lists": {"things": things, "bare": True}}
+    return _house["bare"]["lists"]
+
+
+def everything() -> pd.Sorted:
+    """What's in the house and what each thing is, by the lists as they are now
+    and what the owner put back in."""
+    lists, bare, signed = saved_lists(), _house.get("bare"), signed_in()
+    if not lists and bare and signed and bare["for"] == signed.address:
+        lists = bare["lists"]
+    return pd.sort(lists, house_rules.back())
 
 
 def plain_lights(lists: dict) -> dict[str, str]:
-    """{which: its name}: every light that's plainly just that. Not a group, not
-    hidden, disabled or a setting, not made out of something else, and not on a device
-    that has a lock, a door, a camera, an alarm or a siren."""
-    things = lists.get("things") if isinstance(lists, dict) else None
-    if not isinstance(things, dict):
-        return {}
-    guarded = {t.get("device") for eid, t in things.items() if eid.partition(".")[0] in _GUARDED} - {"", None}
-    return {eid: str(t.get("name") or "") or "a light" for eid, t in things.items()
-            if re.fullmatch(r"light\.[a-z0-9_]{1,200}", eid) and t.get("listed") and not t.get("group") and not t.get("members")
-            and not t.get("hidden") and not t.get("disabled") and not t.get("setting") and t.get("platform") not in _NOT_ITSELF
-            and t.get("device") not in guarded}
+    """{which: its name}: every light that's plainly just that, to try one in setup."""
+    return {t.id: t.name for t in pd.sort(lists).things.values()
+            if t.kinds == {pd.LIGHT} and t.domain == "light" and t.alone and not t.members}
 
 
 def picked() -> tuple[str, str]:
-    """(which light the owner picked, its name), or ("", "")."""
+    """(which light the owner tried in setup, its name), or ("", "")."""
     light = setting()["light"]
     return (light, plain_lights(saved_lists()).get(light) or "the light") if light else ("", "")
 
 
 # ---- the one door out -------------------------------------------------------------------------------------
 
-def _why_not(who, action: str, things: list, level) -> str:
+def fahrenheit(t: float, unit: str) -> float:
+    return t * 9 / 5 + 32 if unit.endswith("C") else t
+
+
+def in_unit(f: float, unit: str) -> float:
+    return round((f - 32) * 5 / 9 * 2) / 2 if unit.endswith("C") else f
+
+
+def _is_number(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _bad(action: str, given: dict) -> str:
+    """Why these settings can't go with this action, or ""."""
+    if action in ("on", "set"):
+        level = given.get("level")
+        ok = set(given) <= {"level"} and (level is None and action == "on" or isinstance(level, int) and not isinstance(level, bool)
+                                          and (0 if action == "set" else 1) <= level <= 100)
+        return "" if ok else "How bright, how fast or how far open goes from 1 to 100 percent."
+    if action == "temperature":
+        ok = set(given) in ({"temperature"}, {"low", "high"}) and all(_is_number(v) for v in given.values())
+        return "" if ok and given.get("low", 0) <= given.get("high", 0) else "Say one temperature, or a low and a high."
+    if action == "mode":
+        return "" if set(given) == {"mode"} and given["mode"] in MODES else "That isn't something a thermostat can be set to."
+    return "" if not given else NOT_THAT
+
+
+def _why_not(who, action: str, things: list, given: dict, locked: bool, unit: str) -> str:
     """Why this isn't sent, or "". Asked again just before it goes."""
     if state() == OFF:
         return NOT_CONNECTED
-    if action not in (*ACTIONS, "look") or not isinstance(things, list) or len(things) != 1 or not isinstance(things[0], str):
+    if action not in (*ACTIONS, "look") or not isinstance(things, list) or not 0 < len(things) <= MOST_THINGS:
         return NOT_THAT
-    if level is not None and (action != "on" or isinstance(level, bool) or not isinstance(level, int) or not 1 <= level <= 100):
-        return "How bright goes from 1 to 100 percent."
-    if things[0] not in plain_lights(saved_lists()):
-        return "That light isn't one the assistant can reach any more. The owner can pick another in setup, Home Assistant."
+    here = everything().things
+    for thing in things:
+        t = here.get(thing) if isinstance(thing, str) else None
+        if t is None or t.members or action != "look" and t.domain not in ACTIONS[action]:
+            return NOT_THAT
+        if action == "set" and pd.BLIND not in t.kinds:
+            return "Only a blind goes partway."
+    bad = "" if action == "look" else _bad(action, given)
+    if bad:
+        return bad
     if who is AT_SETUP:
+        return "" if action in ("on", "off", "look") and set(things) <= set(plain_lights(saved_lists())) else NOT_THAT
+    why = lockdown.refused(who, "mcp__house__look" if action == "look" else "mcp__house__control")
+    if why:
+        return why
+    for thing in things:
+        got = house_rules.judge(who, here[thing].kinds, "arm" if action.startswith("arm_") else action, locked=locked)
+        if not got.ok:
+            return got.why
+    return _too_far(who, given, locked, unit) if action == "temperature" else ""
+
+
+def _too_far(who, given: dict, locked: bool, unit: str) -> str:
+    far = house_rules.limits(who, locked=locked)
+    if far is None:
+        return "The owner hasn't said how low and how high the temperature may go from here."
+    if far[0] > far[1]:
+        return "By the owner's answers no temperature can be set from here at this moment."
+    if all(in_unit(far[0], unit) <= t <= in_unit(far[1], unit) for t in given.values()):
         return ""
-    if things[0] != setting()["light"]:
-        return NOT_THAT
-    return lockdown.refused(who, "mcp__house__set_light")
+    return f"From here it goes between {in_unit(far[0], unit):g} and {in_unit(far[1], unit):g} degrees, by the owner's answer."
 
 
-def _allowed(who, action: str, things: list, level) -> None:
-    why = _why_not(who, action, things, level)
+def _allowed(*asked) -> None:
+    why = _why_not(*asked)
     if why:
         raise NotAllowed(why)
 
 
+def _as_read(thing: str, name: str, got) -> Result:
+    """One thing's state as this program passes it on: known words and numbers, never anything else it says."""
+    domain, about = thing.partition(".")[0], got.get("attributes") if isinstance(got, dict) else None
+    about = about if isinstance(about, dict) else {}
+    now = got.get("state") if isinstance(got, dict) else None
+    if now == "unavailable" or not isinstance(now, str):
+        return Result(SILENT, name, thing=thing)
+    if now not in STATES[domain]:
+        return Result(DONE, name, thing=thing, code=bool(about.get("code_format")))
+    level, raw = None, about.get({"light": "brightness", "fan": "percentage", "cover": "current_position"}.get(domain, ""))
+    if _is_number(raw) and 0 <= raw <= 255 and (now == "on" or domain == "cover"):
+        level = max(1, round(raw * 100 / 255)) if domain == "light" else min(100, round(raw))
+    target, warm = (), None
+    if domain == "climate":
+        two = (about.get("target_temp_low"), about.get("target_temp_high"))
+        target = two if all(map(_is_number, two)) else (about["temperature"],) if _is_number(about.get("temperature")) else ()
+        warm = about.get("current_temperature") if _is_number(about.get("current_temperature")) else None
+    return Result(DONE, name, now, level, thing, target, warm, bool(about.get("code_format")))
+
+
 def _how_it_is(talk: _Talk, signed: SignedIn, thing: str, name: str) -> Result:
     status, got = _get(talk, signed, f"/api/states/{quote(thing)}")
-    now = got.get("state") if status == 200 and isinstance(got, dict) else None
     if status == 404:
         raise Trouble(f"Home Assistant doesn't have {name} any more.")
-    if now not in ("on", "off"):
-        raise Trouble(f"Home Assistant is answering, but {name} isn't.")
-    about = got.get("attributes")
-    bright = about.get("brightness") if isinstance(about, dict) else None
-    fits = isinstance(bright, (int, float)) and not isinstance(bright, bool) and 0 <= bright <= 255
-    return Result(DONE, name, now == "on", max(1, round(bright * 100 / 255)) if now == "on" and fits else None)
+    return _as_read(thing, name, got if status == 200 else None)
 
 
-def look(who, thing: str) -> Result:
-    """How it is right now, read this moment."""
-    return _through(who, "look", [thing], None)
+def look(who, things: list[str], locked: bool = False) -> list[Result]:
+    """How each of these is right now, read this moment."""
+    return _through(who, "look", things, {}, locked)
 
 
-def act(who, action: str, things: list[str], level: int | None = None) -> Result:
+def act(who, action: str, things: list[str], given: dict | None = None, locked: bool = False) -> list[Result]:
     """Does one thing to each of these, for the line that asked (`who`, or
-    AT_SETUP). DONE only when it was read back. Trouble if it wasn't sent."""
+    AT_SETUP). `given` is {"level"}, {"temperature"}, {"low", "high"} (in the
+    home's own unit) or {"mode"}. `locked`: it was asked on a locked phone. What
+    came of each comes back in the same order: DONE only when it was read back.
+    Trouble if nothing was sent."""
+    given = dict(given or {})
     try:
-        got = _through(who, action, things, level)
+        got = _through(who, action, things, given, locked)
     except Trouble as e:
-        _write_down(who, action, things, level, f"not sent: {type(e).__name__}" if type(e) is not Trouble else f"not sent: {e}")
+        _write_down(who, action, things, given, f"not sent: {type(e).__name__}" if type(e) is not Trouble else f"not sent: {e}")
         raise
-    _write_down(who, action, things, level, got.did)
-    if got.did == DONE:
+    for one in got:
+        _write_down(who, action, [one.thing], given, one.did)
+    did = next((one for one in got if one.did == DONE), None)
+    if did:
         with contextlib.suppress(OSError):
-            json_state.write(_folder() / "worked.json", {"light": things[0], "when": f"{datetime.now():%B %-d}"})
+            json_state.write(_folder() / "worked.json", {"name": did.name, "when": f"{datetime.now():%B %-d}"})
     return got
 
 
-def _write_down(who, action, things, level, came: str) -> None:
+def _write_down(who, action, things, given, came: str) -> None:
     """In the owner-only records: which device, what, whose line, and what came of it."""
-    which = ", ".join(clean_name(str(t).replace("_", " ").replace(".", " "), 60) for t in things) if isinstance(things, list) else ""
-    flight_recorder.record(None if who is AT_SETUP else who, f"house: {which} {action}" + (f" at {level} percent" if level else ""),
+    which = ", ".join(clean_name(str(t).replace("_", " ").replace(".", " "), 60) for t in things[:20]) if isinstance(things, list) else ""
+    how = ", ".join(clean_name(v, 20) + (" percent" if k == "level" else "") for k, v in given.items() if v is not None)
+    flight_recorder.record(None if who is AT_SETUP else who, f"house: {which} {action}" + (f" at {how}" if how else ""),
                            ("tried in setup, " if who is AT_SETUP else "") + came)
 
 
-def _through(who, action: str, things: list, level) -> Result:
+def _wait_s(domain: str, action: str) -> float:
+    return LOCK_S if domain == "lock" else WAY_S if action in ("open", "close") else ACT_S
+
+
+def _data(domain: str, given: dict) -> dict:
+    """The settings as Home Assistant calls them. There's no such thing here as a code."""
+    if "level" in given:
+        return {LEVELS[domain]: given["level"]} if domain in LEVELS and given["level"] is not None else {}
+    return {{"low": "target_temp_low", "high": "target_temp_high", "mode": "hvac_mode"}.get(k, k): v for k, v in given.items()}
+
+
+def _through(who, action: str, things: list, given: dict, locked: bool) -> list[Result]:
     began = time.monotonic()
     signed = _ready()
     with _minding(), _Talk(signed.address, signed.fingerprint) as talk:
-        _is_running(talk, signed)
+        meant = everything().things           # what they are now is what whoever asked was judged by
+        unit = _is_running(talk, signed)
         signed = signed_in() or signed
         if _lists_due(time.time()) and not 0 <= time.time() - _house.get("tried", 0) < LISTS_REST_S:
             try:                              # it's been away, or it's a while since: what's there may have changed
@@ -924,50 +1097,120 @@ def _through(who, action: str, things: list, level) -> Result:
                 raise
             except Trouble:                   # then the last ones count, and Keeper goes on trying
                 _house["tried"] = time.time()
-        _allowed(who, action, things, level)
-        thing = things[0]
-        name = plain_lights(saved_lists())[thing]
-        was = _how_it_is(talk, signed, thing, name)
+        asked = who, action, things, given, locked, unit
+        _allowed(*asked)
+        here = everything().things
+        if any(t in meant and meant[t].kinds != here[t].kinds for t in things):
+            raise NotAllowed(NOW_ELSE)
+        if action == "look" and len(things) > 5:
+            rows = _rows(_get(talk, signed, "/api/states")[1], "entity_id")
+            return [_as_read(t, here[t].name, rows.get(t)) for t in things]
+        was = {}
+        for t in things:
+            try:
+                was[t] = _how_it_is(talk, signed, t, here[t].name)
+            except Trouble as e:              # one that's gone doesn't keep the others from being done
+                if len(things) == 1 or isinstance(e, (Away, Refused)):
+                    raise
+                was[t] = Result(SILENT, here[t].name, thing=t)
         if action == "look":
-            return was
-        domain, service, _ = ACTIONS[action]
-        what = {"entity_id": thing, **({"brightness_pct": level} if level is not None else {})}
-        access = _token(talk, signed)
-        _allowed(who, action, things, level)  # once more, as it goes
-        now = signed_in()
-        if now is None or (now.address, now.client) != (signed.address, signed.client):
-            raise NotAllowed(NOT_CONNECTED)
-        if time.monotonic() - began > LATE_S:
-            raise Away(AWAY)
-        try:
-            if talk.http.sock is None:
-                talk._open()                  # nothing has been sent yet if this can't
-            status, _ = talk.ask("POST", f"/api/services/{domain}/{service}", access=access, data=what, wait_s=ACT_S)
-        except _Lost:                         # it may have got there or not, and it's never sent twice
-            _went_away()
-            return Result(CANT_TELL, name)
-        try:
-            return _read_back(talk, signed, thing, name, action, level, status == 200)
-        except (Trouble, _Lost):
-            return Result(CANT_TELL, name)
+            return [was[t] for t in things]
+        came = {t: r for t, r in ((t, _no_need(action, here[t], was[t])) for t in things) if r}
+        lots: dict = {}                       # one request for all of a kind
+        for t in dict.fromkeys(things):
+            if t not in came:
+                lots.setdefault(here[t].domain, []).append(t)
+        lost = sent = False
+        for domain, some in lots.items():
+            if lost:                          # an earlier one got no answer, so the rest isn't sent after it
+                came.update({t: Result(NOT_SENT, here[t].name, thing=t) for t in some})
+                continue
+            try:
+                took = _send(talk, signed, asked, began, domain, ACTIONS[action][domain], {"entity_id": some, **_data(domain, given)},
+                             _wait_s(domain, action))
+            except Trouble:
+                if not sent:
+                    raise
+                lost = True                   # some of it was sent, so what came of that is still told
+                came.update({t: Result(NOT_SENT, here[t].name, thing=t) for t in some})
+                continue
+            sent = True
+            if took is None:
+                lost = True
+                came.update({t: Result(CANT_TELL, here[t].name, thing=t) for t in some})
+                continue
+            until = time.monotonic() + (SETTLE_S if took else 0)
+            for t in some:
+                try:
+                    came[t] = _read_back(talk, signed, here[t], action, given, took, until)
+                except (Trouble, _Lost):
+                    came[t] = Result(CANT_TELL, here[t].name, thing=t)
+        return [came[t] for t in things]
 
 
-def _read_back(talk: _Talk, signed: SignedIn, thing: str, name: str, action: str, level, took: bool) -> Result:
-    until = time.monotonic() + (SETTLE_S if took else 0)
+def _no_need(action: str, thing: pd.Thing, was: Result) -> Result | None:
+    """What came of it already, when nothing is to be sent; None to go ahead."""
+    if was.did == SILENT:
+        return was
+    if action not in ("open", "close") or thing.kinds.isdisjoint(pd.WAYS):
+        return None
+    if was.now in _BECOMES[action]:
+        return Result(ALREADY, was.name, was.now, was.level, thing.id)
+    if was.now in _ON_ITS_WAY[action]:
+        return Result(MOVING, was.name, was.now, was.level, thing.id)
+    return None if was.now == ("closed" if action == "open" else "open") else Result(UNSURE, was.name, was.now, thing=thing.id)
+
+
+def _send(talk: _Talk, signed: SignedIn, asked: tuple, began: float, domain: str, service: str, what: dict, wait_s: float) -> bool | None:
+    """Whether Home Assistant took it, or None if that can't be told. Nowhere else is anything sent."""
+    access = _token(talk, signed)
+    _allowed(*asked)                          # once more, as it goes
+    now = signed_in()
+    if now is None or (now.address, now.client) != (signed.address, signed.client):
+        raise NotAllowed(NOT_CONNECTED)
+    if time.monotonic() - began > LATE_S:
+        raise Away(AWAY)
+    try:
+        if talk.http.sock is None:
+            talk._open()                      # nothing has been sent yet if this can't
+        return talk.ask("POST", f"/api/services/{domain}/{service}", access=access, data=what, wait_s=wait_s)[0] == 200
+    except _Lost:                             # it may have got there or not, and it's never sent twice
+        _went_away()
+        return None
+
+
+def _is_right(now: Result, action: str, given: dict) -> bool:
+    if action in ("on", "off"):
+        level = given.get("level")
+        return now.now in _BECOMES[action] and (level is None or now.level is None or abs(now.level - level) <= 2)
+    if action == "set":
+        return now.level is not None and abs(now.level - given["level"]) <= 3
+    if action == "temperature":
+        want = tuple(given[k] for k in ("temperature", "low", "high") if k in given)
+        return len(now.target) == len(want) and all(abs(a - b) <= 0.5 for a, b in zip(now.target, want))
+    if action == "open" and now.level is not None and now.level < 95:
+        return False                          # it calls itself open however little it is
+    return now.now == given["mode"] if action == "mode" else now.now in _BECOMES[action]
+
+
+def _read_back(talk: _Talk, signed: SignedIn, thing: pd.Thing, action: str, given: dict, took: bool, until: float) -> Result:
     while True:
-        now = _how_it_is(talk, signed, thing, name)
-        right = now.on == (action == "on") and (level is None or now.level is None or abs(now.level - level) <= 2)
-        if right:
+        now = _how_it_is(talk, signed, thing.id, thing.name)
+        if now.did == SILENT:
+            return Result(CANT_TELL, thing.name, thing=thing.id)
+        if _is_right(now, action, given):
             return now
         if time.monotonic() >= until:
-            return Result(CANT_TELL if took else DIDNT, name, now.on, now.level)
+            moving = took and (now.now in _ON_ITS_WAY.get(action, ()) or action == "set" and now.now in ("opening", "closing"))
+            did = MOVING if moving else DIDNT if not took or now.now == "jammed" else CANT_TELL
+            return dataclasses.replace(now, did=did)
         time.sleep(LOOK_AGAIN_S)
 
 
-def worked() -> str:
-    """The day the light that's picked now was last worked and read back, or ""."""
+def worked() -> tuple[str, str]:
+    """(what was last worked and read back, the day), or ("", "")."""
     got = json_state.read(_folder() / "worked.json", {})
-    return str(got.get("when") or "") if isinstance(got, dict) and got.get("light") == setting()["light"] != "" else ""
+    return (str(got.get("name") or "something"), str(got.get("when") or "")) if isinstance(got, dict) and got else ("", "")
 
 
 # ---- keeping in touch ---------------------------------------------------------------------------------------

@@ -13,7 +13,8 @@ assistant: the shared Mac in the room, or one person's phone.
    "lines": {"mac": {"shared": true, "device": "the Mac"},
              "sam-phone": {"person": "sam", "device": "Sam's iPhone", "on": ["mail"]}},
    "quiet": {"from": "21:30", "to": "07:00"},
-   "mac_use": {"only_owner": true, "mail": "read", "calendar": "off", "people": ["sam"], "owner": "sam"}}
+   "mac_use": {"only_owner": true, "mail": "read", "calendar": "off", "people": ["sam"], "owner": "sam"},
+   "house": {"odd": ["23:00", "05:00"], "lines": {"mac": {"who": "", "answers": {...}}}, ...}}
 
 What a line may do has two halves, and it needs both: CEILING below, in code,
 says which tiers may ever have a thing; "on" in the file says whether it's
@@ -28,6 +29,10 @@ file says.
 included: whether what's connected through Home Assistant can be worked from
 there. Nobody is kept from it here, because who may is the owner's to say: it's
 off on every line until they switch it on for that one (setup_home.py).
+What may be done there, by whom and when is in the "house" part, the owner's
+own answers, which house_rules.py reads and keeps. They're looked after the way
+"mac_use" is, below: saving anything else leaves them as they are. When a line
+goes, or is somebody else's, what was answered for it goes too.
 
 "mac_use" is the owner's own answer to how the Mac is used and what of
 theirs it may open there, item by item (mac_use.py asks it at the Mac's
@@ -164,6 +169,7 @@ class Household:
     lines: dict[str, Line] = field(default_factory=dict)
     quiet: tuple[time, time] | None = None
     mac_use: dict = field(default_factory=dict)   # the owner's answer, as written; see mac_level()
+    house: object = None                      # their answers about the house, as written; see house_rules.py
     problem: str = ""                         # why the file wasn't used, if it wasn't
 
 
@@ -226,7 +232,7 @@ def parse(data) -> Household:
     mac_use = data.get("mac_use")
     return Household(_words(data.get("assistant"), "the assistant's name"), data["kind"], folk,
                      {lid: _line(lid, d, folk) for lid, d in lines.items()}, quiet,
-                     dict(mac_use) if isinstance(mac_use, dict) else {})
+                     dict(mac_use) if isinstance(mac_use, dict) else {}, data.get("house"))
 
 
 def path() -> Path:
@@ -272,27 +278,42 @@ def save(data: dict, mac_use=_KEEP) -> Household:
     """Checks it first, so what's on disk was always good when it was written.
     Only setup and the owner's approved changes call this. The owner's answer
     about the Mac is kept as it is on disk (none, if the file can't be read)
-    unless `mac_use` is given, which only mac_use.py does."""
+    unless `mac_use` is given, which only mac_use.py does; so are their answers
+    about the house."""
     with _alone():
         return _save(data, mac_use)
 
 
-def change(what, mac_use=_KEEP) -> Household:
-    """Saves what `what` makes of the file as it stands right now."""
+def change(what, mac_use=_KEEP, house=None) -> Household:
+    """Saves what `what` makes of the file as it stands right now. `house` makes
+    the new answers about the house out of the ones there; only house_rules.py
+    gives it."""
     with _alone():
-        return _save(what(raw()), mac_use)
+        return _save(what(raw()), mac_use, house)
 
 
-def _save(data: dict, mac_use) -> Household:
-    data = {k: v for k, v in data.items() if k != "mac_use"}
+def _save(data: dict, mac_use, house=None) -> Household:
+    data, was = {k: v for k, v in data.items() if k not in ("mac_use", "house")}, raw()
     if mac_use is _KEEP:
-        mac_use = raw().get("mac_use")
+        mac_use = was.get("mac_use")
     if isinstance(mac_use, dict):
         data["mac_use"] = mac_use
+    answers = house(was.get("house")) if house else was.get("house")
+    if answers is not None:                   # a damaged one stays as it is: closed, until it's answered again
+        data["house"] = _still_theirs(answers, data.get("lines"))
     text = json.dumps(data, indent=1, ensure_ascii=False)
-    house = parse(json_state.strict(text))
+    saved = parse(json_state.strict(text))
     private_logs.write(path(), text + "\n")
-    return house
+    return saved
+
+
+def _still_theirs(house, lines):
+    """The answers about the house, without those for a line that's gone or that somebody else has now. One that makes no
+    sense stays, so the house stays closed until the owner answers again."""
+    if not (isinstance(house, dict) and isinstance(house.get("lines"), dict) and isinstance(lines, dict)):
+        return house
+    return {**house, "lines": {lid: d for lid, d in house["lines"].items() if isinstance(lines.get(lid), dict) and
+                               (not isinstance(d, dict) or d.get("who") in (str(lines[lid].get("person") or ""), None))}}
 
 
 # ---- the questions everything else asks ------------------------------------------------------

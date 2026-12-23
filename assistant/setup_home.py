@@ -1,27 +1,25 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Setup's step for the house: Home Assistant connected, and one light.
+"""Setup's step for the house: Home Assistant connected, and who may do what.
 
   connect    an account made in Home Assistant just for the assistant, where
              Home Assistant is (heard on the network or typed, and confirmed),
              then the sign-in on Home Assistant's own page in the browser
-  the light  which one, out of those that are plainly just a light
-  a try      it's switched, read back, and put back the way it was
-  the lines  where it may be asked for: this Mac, and each phone, one by one
+  a try      one light, out of those that are plainly just a light: it's
+             switched, read back, and put back the way it was
+  the lines  where the house may be asked for: this Mac, and each phone, one by one
+  the rest   who may do what there, which is the owner's to say (setup_house.py)
 
 It's asked only when they said there's a Home Assistant here, or when it's
-opened by itself. A phone added later is asked about then (unasked).
-
-Who may do what in the house is the owner's to say, so no rule about it is
-built in here. Until this can ask them, one light is all there is to reach.
-Questions about the rest go in LATER_QUESTIONS, after the lines.
+opened by itself. A phone added later is asked about then (unasked), and so is
+anything new in the house that nobody has answered for.
 """
 from __future__ import annotations
 
 import contextlib
 import subprocess
 
-from assistant import config, home_assistant as ha, household, install_steps, setup_extras, what_they_have
+from assistant import config, home_assistant as ha, home_basics, household, install_steps, setup_extras, setup_house, what_they_have
 from assistant.setup_engine import DONE, ONE_OF, WATCH, Asking, Now, Part, Pick, Question, Session, card, yes_no
 
 STEP = "Home Assistant"
@@ -30,18 +28,18 @@ ASKED = "house lines"                         # the lines they've been asked abo
 KEPT = "home administrator"                   # they said to keep an administrator's account
 LATER = Pick("later", "not now", "Setup keeps this for later.", also=("later",))
 CARD = card(
-    "Turn one light on and off, or dim it, by asking. It's the first piece: the rest of the house comes later, and only with your "
-    "answers about who may do what.",
+    "Lights, blinds, the thermostat, locks, garage doors, cameras' switches and the alarm, by asking. Who may do what, and when, is "
+    "yours to say: nothing opens until you've answered.",
     "Home Assistant, already running at home, and five minutes to make an account in it for the assistant.",
     "up to you",
-    "Whoever can ask the assistant can work that light. The sign-in this Mac keeps could reach more than the light, so give "
-    "that account no administrator rights. The assistant itself reaches nothing but the one light.")
+    "It can do what your answers allow, for whoever is asking there. The sign-in this Mac keeps could reach more of the house than "
+    "that, so give that account no administrator rights. If you switch off both \u201cask before acting\u201d and \u201cfresh words\u201d, "
+    "something it reads could work a light or the thermostat, never a lock, a door, a camera or the alarm.")
 MAKE_IT = (
     "The assistant gets an account of its own, so Home Assistant's own history shows what it did, and you can take it out any time.",
     "In Home Assistant, signed in as yourself: Settings, People, Add person. Give it the assistant's name, turn on \u201cAllow login\u201d, "
     "and make a user name and a long password. Leave \u201cAdministrator\u201d off. We suggest turning on \u201cLocal access only\u201d.",
     "Keep the password in your password manager. You type it once, on Home Assistant's own page, never here.")
-LATER_QUESTIONS: tuple = ()                   # generators taking the session, asked after the lines
 
 
 def _connected() -> bool:
@@ -49,8 +47,8 @@ def _connected() -> bool:
 
 
 def unasked() -> list[str]:
-    """The lines nobody has been asked about since the light was picked."""
-    if not _connected() or not ha.setting()["light"]:
+    """The lines nobody has been asked about yet."""
+    if not _connected():
         return []
     from assistant import setup_engine
     asked = setup_engine.progress(())["answers"].get(ASKED)
@@ -59,11 +57,12 @@ def unasked() -> list[str]:
 
 def stands(answers: dict) -> bool:
     """Whether what was answered still counts: "there's none here" doesn't once
-    they've said there is, and "on" doesn't once there's a new phone."""
+    they've said there is, and "on" doesn't once there's a new phone, or a
+    first gate, that nobody has answered for."""
     has = answers.get("has")
     if answers.get(STEP) == NONE_HERE:
         return not (isinstance(has, dict) and has.get("home assistant"))
-    return answers.get(STEP) != ON or not unasked()
+    return answers.get(STEP) != ON or not (unasked() or home_basics.unanswered())
 
 
 # ---- where it is ------------------------------------------------------------------------------------
@@ -159,10 +158,10 @@ def _account(s: Session) -> Asking:
     return False
 
 
-# ---- the light -----------------------------------------------------------------------------------------
+# ---- a light to try -----------------------------------------------------------------------------------------
 
 def _pick(s: Session) -> Asking:
-    """The one light, tried and read back. False if they leave it."""
+    """One light, tried and read back, if they like. False when what's in the house can't be read."""
     while True:
         try:
             lights = ha.plain_lights(ha.read_lists())
@@ -173,36 +172,37 @@ def _pick(s: Session) -> Asking:
         if lights:
             break
         if not (yield yes_no("home.no lights", "Look again?", False, about=(
-                "Home Assistant has no light there that's plainly just a light. Groups are left out, and so is a light on the same "
-                "device as a camera, a lock, a door, an alarm or a siren.",))):
-            return False
+                "Home Assistant has no light there that's plainly just a light, so there's nothing safe to try it on. Everything else still "
+                "works.",))):
+            return True
     now = ha.setting()["light"]
     ordered = sorted(lights.items(), key=lambda x: (x[1].lower(), x[0]))
     got = yield Question(
-        "home.light", "Which light?", ONE_OF, keep=now if now in lights else "later", no=setup_extras.FROM_THE_LIST, about=(
-            "One light, to begin with. It's the only thing in the house the assistant can reach.",),
-        picks=(LATER, *setup_extras.as_picks(((eid, name, eid) for eid, name in ordered), but=("not now", "later"))))
+        "home.light", "Try it on which light?", ONE_OF, keep=now if now in lights else "later", no=setup_extras.FROM_THE_LIST, about=(
+            "It's switched over for a few seconds, then put back the way it was.",),
+        picks=(Pick("later", "not now", "Goes on without trying.", also=("later",)), *setup_extras.as_picks(((eid, name, eid) for eid, name in ordered), but=("not now", "later"))))
     if got == "later":
-        return False
+        return True
     config.apply(home_assistant={"light": got})
     s.kept += 1
-    if (yield yes_no("home.try", "Try it now?", True, about=(
-            "It's switched over for a few seconds, then put back the way it was.",))):
-        s.say(_try(got))
+    s.say(_try(got))
     return True
 
 
 def _try(light: str) -> str:
     try:
-        was = ha.look(ha.AT_SETUP, light)
-        got = ha.act(ha.AT_SETUP, "off" if was.on else "on", [light])
-        back = ha.act(ha.AT_SETUP, "on" if was.on else "off", [light], was.level if was.on else None)
+        was = ha.look(ha.AT_SETUP, [light])[0]
+        got = ha.act(ha.AT_SETUP, "off" if was.on else "on", [light])[0]
+        level = {"level": was.level} if was.on and was.level else None
+        back = ha.act(ha.AT_SETUP, "on" if was.on else "off", [light], level)[0]
     except ha.Trouble as e:
-        return f"That didn't work. {e} It stays picked, and you can try it again: setup, which light."
+        return f"That didn't work. {e} You can try it again any time: setup, a light to try."
+    if got.did in (ha.SILENT, ha.NOT_SENT):
+        return f"{got.name} isn't answering Home Assistant, so nothing was sent. If it's unplugged, or off at the wall, try it again after."
     if got.did != ha.DONE:
         return f"It was sent, but {got.name} didn't say it changed. If you saw it change, it only says so slowly."
     return f"It worked: {got.name} went {'on' if got.on else 'off'}, and said so itself." + (
-        "" if back.did == ha.DONE else " It may not be back the way it was, so have a look.")
+        "" if back.did in (ha.DONE, ha.ALREADY) else " It may not be back the way it was, so have a look.")
 
 
 # ---- where it may be asked for ----------------------------------------------------------------------------
@@ -218,25 +218,34 @@ def _lines(s: Session, only: list[str] | None = None) -> Asking:
         if only is not None and lid not in only:
             continue
         if lid == household.MAC:
-            ask, about = "Can it be worked from this Mac?", ("Anyone in the room can ask here, a visitor included.",)
+            ask, about = "Can the house be worked from this Mac?", ("Anyone in the room can ask here, a visitor included.",)
         else:
             mine = here.person and here.person.tier == household.OWNER
             ask = "And from your phone?" if mine else "And from this phone?"
-            about = ("At home or away. Whoever holds it unlocked can ask.",) if mine else (Now(f"It's {household.speaker(lid)}'s."),)
+            about = ("At home or away. What may be done there is asked next.",) if mine else (Now(f"It's {household.speaker(lid)}'s."),)
         on = on | {lid} if (yield yes_no(f"home.line.{lid}", ask, lid in on, about=about)) else on - {lid}
         household.set_house_lines(on)
         s.kept += 1
     s.answers[ASKED] = sorted({*(asked if isinstance(asked, list) else ()), *(only if only is not None else house.lines)})
     if not on:
-        s.say("Then nobody can ask for it yet. Switch it on any time: setup, where the light can be asked for.")
+        s.say("Then nobody can ask for it yet. Switch it on any time: setup, where the house can be asked for.")
     return True
+
+
+def _lines_and_who(s: Session) -> Asking:
+    return (yield from _lines(s)) and (yield from setup_house.ask(s))
+
+
+def _left_and_who(s: Session) -> Asking:
+    return (yield from setup_house.left_out(s)) and (yield from setup_house.ask(s))
 
 
 # ---- changing it later ---------------------------------------------------------------------------------------
 
 def _off(s: Session) -> Asking:
     if not (yield yes_no("home.off", "Disconnect Home Assistant?", False, about=(
-            "The assistant can't reach the light any more. Its sign-in is handed back to Home Assistant to cancel, and deleted here.",))):
+            "The assistant can't reach the house any more. Its sign-in is handed back to Home Assistant to cancel, and deleted here. "
+            "Your answers about who may do what stay, for if you connect it again.",))):
         return True
     household.set_house_lines(())
     back = ha.disconnect()
@@ -274,12 +283,15 @@ def home(s: Session, part: str) -> Asking:
         s.say("This waits for the household step.")
         return False
     if part and _connected():
-        return (yield from {"light": _pick, "lines": _lines, "address": _moved, "off": _off}[part](s))
+        return (yield from {"who": setup_house.change, "lines": _lines_and_who, "odd": setup_house.odd, "screen": setup_house.screen,
+                            "left": _left_and_who, "light": _pick, "address": _moved, "off": _off}[part](s))
     s.all_of_it()
     new = unasked()
-    if s.answers.get(STEP) == ON and new and s.only != STEP:       # a phone added since
-        return (yield from _lines(s, new))
-    if not (yield yes_no("home", "Connect Home Assistant?", _connected(), card=CARD, title="Home Assistant, one light")):
+    if s.answers.get(STEP) == ON and s.only != STEP and (new or home_basics.unanswered()):      # a phone added since, or a first gate
+        if new and not (yield from _lines(s, new)):
+            return False
+        return (yield from setup_house.ask(s))
+    if not (yield yes_no("home", "Connect Home Assistant?", _connected(), card=CARD, title="Home Assistant")):
         if _connected():
             return (yield from _off(s))
         s.answers[STEP] = NO
@@ -295,11 +307,8 @@ def home(s: Session, part: str) -> Asking:
             s.say("It's connected already.")
     if not fine and not (yield from _sign_in(s)):
         return False
-    if not (yield from _pick(s)) or not (yield from _lines(s)):
+    if not (yield from _pick(s)) or not (yield from _lines(s)) or not (yield from setup_house.ask(s)):
         return False
-    for ask in LATER_QUESTIONS:
-        if not (yield from ask(s)):
-            return False
     s.answers[STEP] = ON
     return True
 
@@ -308,7 +317,8 @@ def home_now(_: dict) -> str:
     now = ha.state()
     if now == ha.OFF:
         return "not connected"
-    return "needs signing in again" if now == ha.NEEDS_SIGN_IN else "connected" if ha.setting()["light"] else "no light picked"
+    return "needs signing in again" if now == ha.NEEDS_SIGN_IN else (
+        "connected, with something you haven't answered" if home_basics.unanswered() else "connected")
 
 
 def _where_now() -> str:
@@ -316,7 +326,11 @@ def _where_now() -> str:
     return f"{n} place{'' if n == 1 else 's'}" if n else "nowhere"
 
 
-PARTS = (Part("light", "which light", lambda: ha.picked()[1] or "none", _connected),
-         Part("lines", "where the light can be asked for", _where_now, _connected),
+PARTS = (Part("who", "who may do what in the house", setup_house.now, _connected),
+         Part("lines", "where the house can be asked for", _where_now, _connected),
+         Part("odd", "the odd hours", setup_house.hours, _connected),
+         Part("screen", "what the Mac's screen says about the house", setup_house.screen_now, _connected),
+         Part("left", "switches and lights left out", setup_house.left_now, _connected),
+         Part("light", "a light to try", lambda: ha.picked()[1] or "none", _connected),
          Part("address", "Home Assistant's address", lambda: ha.address() or "not known", _connected),
          Part("off", "disconnect Home Assistant", lambda: home_now({}), _connected))

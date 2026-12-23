@@ -458,25 +458,32 @@ class Brain:
     async def _time(self, _call, _id, _context) -> dict:
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": hooks.stamp()}}
 
-    def _they_asked(self, kind: str, tool: str) -> bool:
+    def _they_asked(self, kind: str, tool: str, given: dict) -> bool:
         """This turn's own words ask for it, or are a plain yes to what they were just asked."""
         words, read = self.guard.words, bool(self.guard.outside or self.guard.mark)
-        return web_guard.asked_for(kind, words, tool, named=read) or (
+        return web_guard.asked_for(kind, words, tool, named=read, given=given) or (
             self.guard.answering and not self.guard.outside and yes_words.is_yes(words))
+
+    def _house_goes(self, tool: str, given: dict) -> bool:
+        return (web_guard.action(tool, given) != "house" or home_basics.refused_anyway(self.line, tool, given)
+                or self._they_asked("house", tool, given))
 
     async def _permit(self, tool: str, given: dict, _context):
         """Only reached by a call that passed _before. Reading the web, mail or
         a calendar isn't acting, asking to spend is itself a question, and so
         is seeing what they just asked to see. The browser asks for itself:
-        a press there needs a yes of its own (phone_browser.py). The light goes
-        ahead when their own words asked for it: a question back each time would
-        drive people mad."""
+        a press there needs a yes of its own (phone_browser.py). So does the
+        house for anything that opens a way in or touches a camera or the
+        alarm (home_basics.py), and what the owner's answers refuse goes to it
+        too, to be refused there. Everyday things in the house go ahead when
+        their own words asked: a question back each time would drive people
+        mad."""
         server = lockdown.split(tool)[0]
         shows = tool in lockdown.SHOWS and not given.get("update")          # writing over a saved document is more than showing it
         if (server in ("spend", "browser") or shows or tool in lockdown.ALWAYS + lockdown.WEB
                 or server and not web_guard.action(tool, given)):
             return PermissionResultAllow()
-        if server == "house" and self._they_asked("house", tool):
+        if server == "house" and await asyncio.to_thread(self._house_goes, tool, given):
             return PermissionResultAllow()
         if self.job and hooks.job_allows(tool, given, CFG["agent_dir"]):
             return PermissionResultAllow()    # the short list a job may do by itself (deferred.py)

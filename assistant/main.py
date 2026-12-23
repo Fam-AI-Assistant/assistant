@@ -94,7 +94,7 @@ import time
 from pathlib import Path
 
 from assistant import (
-    backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, home_assistant, household, job_names,
+    backups, canvas, console, dashboards, deferred, desk as desk_mod, flight_recorder, heartbeat, home_assistant, house_rules, household, job_names,
     line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     ui_control, upkeep, usage_gate, usage_meters, web_search)
@@ -696,6 +696,7 @@ async def run(*, voice: bool = True, stop: asyncio.Event | None = None, signals_
              "the screen's list of jobs": asyncio.ensure_future(keep_jobs_shown(stop)),
              "the orb's alerts": asyncio.ensure_future(orb_controls.keep_swept(stop)),
              "the link to Home Assistant": asyncio.ensure_future(home_assistant.Keeper().run(stop)),
+             "the house's alerts": asyncio.ensure_future(house_rules.Teller().run(stop)),
              "the Mac's line": asyncio.ensure_future(run_mac(stop, voice, jobs.wake)),
              "the phones' lines": asyncio.ensure_future(phones.run(stop))}
     if CFG["show_usage"]:

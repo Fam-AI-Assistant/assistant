@@ -1,7 +1,8 @@
 # Copyright (C) 2026 Project Maintainers
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The link to Home Assistant and the one light: signing in, what's ever sent,
-what's said when it doesn't answer, and who can ask. The Home Assistant here is
+"""The link to Home Assistant, tried on one light: signing in, what's ever sent,
+what's said when it doesn't answer, and who can ask. Locks, cameras and the
+owner's answers are in test_house_tools.py and test_house_rules.py. The Home Assistant here is
 made up, runs on this Mac for the length of a test, and has a made-up house in
 it. No real one is ever looked for."""
 import asyncio
@@ -40,10 +41,11 @@ from cryptography.x509.oid import NameOID
 
 from assistant import (
     backups, brain as brain_mod, closing_check, config, credentials, flight_recorder, home_assistant as ha, home_basics, hooks,
-    household as hh, lockdown, private_logs, setup, setup_engine, setup_home, setup_steps, system_check, web_guard, what_they_have)
+    house_rules, household as hh, lockdown, private_logs, setup, setup_engine, setup_home, setup_steps, system_check, web_guard, what_they_have)
 
 LAMP = "light.den_lamp"
-SET, LOOK = home_basics.SET, home_basics.LOOK
+SET, LOOK = home_basics.CONTROL, home_basics.LOOK
+LAMP_ON = {"do": "on", "what": ["den lamp"]}
 
 
 def light(name, device="", **row):
@@ -116,7 +118,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not self.let_in(ours):
             return None
         if self.path == "/api/config":
-            return self.say(200, {"state": ours.running, "version": "2026.12.1"})
+            return self.say(200, {"state": ours.running, "version": "2026.12.1", "unit_system": {"temperature": ours.unit}})
+        if self.path == "/api/states":
+            return self.say(200, ours.lists("get_states"))
         got = ours.states.get(self.path.rpartition("/")[2])
         return self.say(200, {"state": got[0], "attributes": got[1]}) if got else self.say(404, {"message": "Entity not found."})
 
@@ -129,10 +133,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         what = json.loads(body)
         if ours.on_light == "hangs up before":
             return self.hang_up()
-        if ours.on_light in ("does it", "hangs up after") and what["entity_id"] in ours.states:
-            on = self.path.endswith("turn_on")
-            about = {"brightness": round(what["brightness_pct"] * 2.55) if "brightness_pct" in what else 128} if on else {}
-            ours.states[what["entity_id"]] = ("on" if on else "off", about)
+        if ours.on_light in ("does it", "hangs up after"):
+            ours.does(self.path.rpartition("/")[2], what)
         if ours.on_light == "hangs up after":
             return self.hang_up()
         return self.say(400 if ours.on_light == "can't" else 200, [])
@@ -203,9 +205,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 class MadeUpHome:
     """A made-up Home Assistant, on this Mac only."""
 
-    def __init__(self, certificate=None):
-        self.states = {k: (v[0], dict(v[1])) for k, v in THINGS.items()}
-        self.rows = {k: copy.deepcopy(v[2]) for k, v in THINGS.items() if v[2]}
+    def __init__(self, certificate=None, things=None, devices=None, areas=None, floors=None, labels=None):
+        things = THINGS if things is None else things
+        self.states = {k: (v[0], dict(v[1])) for k, v in things.items()}
+        self.rows = {k: copy.deepcopy(v[2]) for k, v in things.items() if v[2]}
+        self.devices = devices or [{"id": "d-lamp", "name": "Lamp", "area_id": "den"}]
+        self.areas = areas or [{"area_id": "den", "name": "Den", "floor_id": "ground"}]
+        self.floors, self.labels = floors, labels             # None: an older one, that has none
+        self.unit, self.stuck = "°F", set()                    # stuck: what never does as it's told
         self.heard, self.wire, self.tokens, self.access, self.codes = [], [], {}, set(), {}
         self.providers = (200, {"providers": [{"type": "homeassistant"}], "preselect_remember_me": False})
         self.running, self.on_light, self.hangs_up_at = "RUNNING", "does it", ""
@@ -251,16 +258,38 @@ class MadeUpHome:
         if asked == "auth/current_user":
             return {"id": "u1", "name": "Juniper", "is_admin": self.admin}
         if asked == "get_config":
-            return {"state": self.running}
+            return {"state": self.running, "unit_system": {"temperature": self.unit}}
         if asked == "get_states":
             return [{"entity_id": k, "state": s, "attributes": a} for k, (s, a) in self.states.items()]
         if asked == "config/entity_registry/list":
             return [{"entity_id": k, **v} for k, v in self.rows.items()]
         if asked == "config/device_registry/list":
-            return [{"id": "d-lamp", "name": "Lamp", "area_id": "den"}]
+            return self.devices
         if asked == "config/area_registry/list":
-            return [{"area_id": "den", "name": "Den", "floor_id": "ground"}]
-        return None                                # an older one, with no floors or labels
+            return self.areas
+        return {"config/floor_registry/list": self.floors, "config/label_registry/list": self.labels}.get(asked)
+
+    def does(self, service, what):
+        """What a real one's devices would do. A camera only ever says it's idle."""
+        now = {"lock": "locked", "unlock": "unlocked", "open_cover": "open", "close_cover": "closed", "alarm_disarm": "disarmed",
+               "alarm_trigger": "triggered", "turn_on": "on", "turn_off": "off"}
+        for eid in what["entity_id"] if isinstance(what["entity_id"], list) else [what["entity_id"]]:
+            state, about = self.states.get(eid, ("", {}))
+            domain = eid.partition(".")[0]
+            if eid not in self.states or domain == "camera" or eid in self.stuck:
+                continue
+            if domain == "light":
+                on = service == "turn_on"
+                about = {"brightness": round(what["brightness_pct"] * 2.55) if "brightness_pct" in what else 128} if on else {}
+            if service == "set_cover_position":
+                state, about = "open" if what["position"] else "closed", {**about, "current_position": what["position"]}
+            if service == "set_temperature":
+                about = {**about, **{k: v for k, v in what.items() if k != "entity_id"}}
+            if service == "set_hvac_mode":
+                state = what["hvac_mode"]
+            if service.startswith("alarm_arm_"):
+                state = "armed_" + service.removeprefix("alarm_arm_")
+            self.states[eid] = (now.get(service, state), about)
 
     def worked(self):
         """Everything that was ever asked to change, whatever it was."""
@@ -311,11 +340,31 @@ class AHome:
             return page.finish()
 
     def connect(self, home, fingerprint=""):
-        """Signed in, with the den lamp picked."""
+        """Signed in, with the den lamp picked, and every line answered as we'd suggest."""
         self.sign_in(home, fingerprint)
         ha.read_lists()
+        self.as_suggested()
         config.apply(home_assistant={"light": LAMP})
         home.heard.clear()
+
+
+    def as_suggested(self, *lines):
+        """The owner took our suggestions, for these lines or every one the house is on for."""
+        def made(house):
+            for lid in lines or hh.house_lines():
+                person = hh.line(lid).person
+                house["lines"][lid] = {"who": person.id if person else "", **copy.deepcopy(house_rules.suggested(hh.MAC if lid == hh.MAC else hh.tier(lid)))}
+                if lid == hh.MAC:
+                    house["lines"][lid]["people"] = sorted(hh.load().people)
+            return house
+        house_rules.save(made)
+
+    def ask(self, tool, given, line=OWNER, said="turn on the lamp", **who):
+        """What the tool says, and whether anything was sent or read."""
+        who = home_basics.Asked(line, lambda: (said, "t1"), **who)
+        if tool == home_basics.LOOK:
+            return home_basics.look(who, given)
+        return asyncio.run(home_basics.work(who, tool, given))
 
 
 class Connected(AHome, Case):
@@ -327,8 +376,11 @@ class Connected(AHome, Case):
     def turn(self, said="turn on the lamp"):
         return lambda: (said, "t1")
 
-    def set(self, line=OWNER, said="turn on the lamp", **given):
-        return home_basics.set_light(line, given, self.turn(said))
+    def set(self, line=OWNER, said="turn on the lamp", on=True, **more):
+        return self.ask(SET, {"do": "on" if on else "off", "what": ["den lamp"], **more}, line, said).text
+
+    def look(self, line=OWNER, said="is the lamp on?"):
+        return self.ask(LOOK, {"what": ["den lamp"]}, line, said).text
 
 
 class SigningIn(AHome, Case):
@@ -474,7 +526,7 @@ class WhereItIs(AHome, Case):
         self.assertIn("doesn't know", ha.not_it(home.address))
         self.assertEqual(ha.not_it(home.address, mark), "")
         self.connect(home, mark)
-        self.assertEqual(ha.act(OWNER, "on", [LAMP]).did, ha.DONE)
+        self.assertEqual(ha.act(OWNER, "on", [LAMP])[0].did, ha.DONE)
         home.stop()
         home.certificate = other
         home.start()
@@ -501,7 +553,7 @@ class WhereItIs(AHome, Case):
         ha._access.clear()
         self.assertEqual(ha.address(), home.address)
         self.assertEqual(ha.setting()["light"], LAMP)
-        self.assertEqual(ha.act(OWNER, "on", [LAMP]).did, ha.DONE)
+        self.assertEqual(ha.act(OWNER, "on", [LAMP])[0].did, ha.DONE)
 
     def test_changing_the_settings_cant_send_the_sign_in_anywhere_else(self):
         home, stranger = self.a_home(), self.a_home()
@@ -524,28 +576,28 @@ class WhatItCanReach(Connected):
             self.assertNotIn(f'"{state}"', kept)
         self.assertEqual(ha.saved_lists()["areas"]["den"]["name"], "Den")
 
-    def test_only_the_one_light_and_only_those_two_things_ever_leave(self):
+    def test_only_whats_on_the_list_ever_leaves(self):
         self.set(on=True)
-        self.set(on=True, brightness=40)
+        self.set(on=True, level=40)
         self.set(on=False)
-        for what, things, level in (("on", ["light.front_door_light"], None), ("on", ["lock.front"], None), ("on", [LAMP, LAMP], None),
+        for what, things, level in (("on", ["scene.movie"], None), ("on", ["script.x"], None), ("on", ["light.upstairs"], None), ("on", ["lock.front"], None), 
                                     ("on", [], None), ("on", "all", None), ("on", ["all"], None), ("toggle", [LAMP], None),
                                     ("unlock", [LAMP], None), ("on", [LAMP], 0), ("on", [LAMP], 101), ("on", [LAMP], True),
                                     ("on", [LAMP], "50"), ("off", [LAMP], 50), ("on", [["x"]], None), ("on", None, None),
-                                    ("look", ["light.front_door_light"], None), ("look", ["lock.front"], None)):
+                                    ("look", ["scene.movie"], None), ("look", ["light.upstairs"], None)):
             with self.assertRaises(ha.Trouble, msg=(what, things, level)):
-                ha.look(OWNER, things[0]) if what == "look" else ha.act(OWNER, what, things, level)
+                ha.look(OWNER, things) if what == "look" else ha.act(OWNER, what, things, None if level is None else {"level": level})
         self.assertEqual(self.home.worked(), [
-            ("/api/services/light/turn_on", {"entity_id": LAMP}),
-            ("/api/services/light/turn_on", {"entity_id": LAMP, "brightness_pct": 40}),
-            ("/api/services/light/turn_off", {"entity_id": LAMP})])
+            ("/api/services/light/turn_on", {"entity_id": [LAMP]}),
+            ("/api/services/light/turn_on", {"entity_id": [LAMP], "brightness_pct": 40}),
+            ("/api/services/light/turn_off", {"entity_id": [LAMP]})])
         self.assertEqual(set(self.home.wire) - {"auth/current_user", "get_config", "get_states"},
                          {f"config/{x}_registry/list" for x in ("entity", "device", "area", "floor", "label")})
 
     def test_a_light_that_turns_out_to_be_part_of_a_camera_is_let_go_of(self):
         self.home.rows["camera.new"] = light("New camera", "d-lamp")
         ha._house.pop("at")
-        self.assertIn("isn't one the assistant can reach any more", self.set(on=True))
+        self.assertIn("another kind of thing", self.set(on=True))
         self.assertEqual(self.home.worked(), [])
 
     def test_a_camera_that_was_switched_off_there_still_counts(self):
@@ -574,7 +626,7 @@ class WhatItCanReach(Connected):
         ha.read_lists()
         name = ha.picked()[1]
         self.assertRegex(name, r"^[\w '&-]{1,40}$")
-        self.assertIn(name, home_basics.about(OWNER))
+        self.assertIn(name, self.ask(LOOK, {}).text)
         for raw, want in ((None, ""), (5, "5"), ("  Sam's   lamp ", "Sam's lamp"), ("\x1b[1mDen\x07", "1mDen")):
             self.assertEqual(ha.clean_name(raw), want)
 
@@ -582,17 +634,17 @@ class WhatItCanReach(Connected):
 class WorkingIt(Connected):
     def test_its_done_only_once_its_read_back(self):
         self.assertEqual(self.set(on=True), "Done, and read back: Den lamp is on, at 50 percent.")
-        self.assertEqual(self.set(on=True, brightness=20), "Done, and read back: Den lamp is on, at 20 percent.")
+        self.assertEqual(self.set(on=True, level=20), "Done, and read back: Den lamp is on, at 20 percent.")
         self.assertEqual(self.set(on=False), "Done, and read back: Den lamp is off.")
-        self.assertEqual(home_basics.look_at_light(OWNER, self.turn()), "Read just now: Den lamp is off.")
+        self.assertEqual(self.look(), "Read just now: Den lamp is off.")
 
     def test_it_never_says_it_changed_when_that_cant_be_told(self):
         self.home.on_light = "nothing happens"
         said = self.set(on=True)
-        self.assertIn("whether Den lamp changed can't be told", said)
+        self.assertIn("whether Den lamp turned on can't be told", said)
         self.assertNotIn("Done", said)
         self.home.on_light = "can't"
-        self.assertIn("couldn't do it: Den lamp is off", self.set(on=True))
+        self.assertIn("Den lamp didn't do it: it is off", self.set(on=True))
 
     def test_one_that_breaks_off_is_never_sent_twice(self):
         for how in ("hangs up before", "hangs up after"):
@@ -607,10 +659,10 @@ class WorkingIt(Connected):
 
     def test_a_light_that_isnt_answering_or_is_gone(self):
         self.home.states[LAMP] = ("unavailable", {})
-        self.assertIn("Home Assistant is answering, but Den lamp isn't", self.set(on=True))
+        self.assertIn("Den lamp isn't answering", self.set(on=True))
         del self.home.states[LAMP]
         self.assertIn("doesn't have Den lamp any more", self.set(on=True))
-        self.assertIn("Don't say how it was before", home_basics.look_at_light(OWNER, self.turn()))
+        self.assertIn("How it was before isn't said", self.look())
         self.assertEqual(self.home.worked(), [])
 
     def test_the_short_part_running_out_is_nothing_to_notice(self):
@@ -629,7 +681,7 @@ class WorkingIt(Connected):
     def test_whats_written_down(self):
         rows = []
         with mock.patch.object(flight_recorder, "record", side_effect=lambda *a, **k: rows.append(a)):
-            self.set(on=True, brightness=30)
+            self.set(on=True, level=30)
             self.home.stop()
             self.set(on=False)
         self.assertEqual(rows, [(OWNER, "house: light den lamp on at 30 percent", "done"),
@@ -646,7 +698,7 @@ class WhenItDoesntAnswer(Connected):
         self.assertTrue(said.startswith("Not done. Home Assistant isn't answering. Everything else still works."), said)
         self.assertTrue(ha.away_since())
         self.assertEqual(ha.state(), ha.READY)                             # away isn't signed out
-        self.assertIn("isn't answering", home_basics.look_at_light(OWNER, self.turn()))
+        self.assertIn("isn't answering", self.look())
 
     def test_what_couldnt_go_isnt_done_later(self):
         self.home.stop()
@@ -705,7 +757,7 @@ class WhenItDoesntAnswer(Connected):
         self.assertEqual(ha.state(), ha.NEEDS_SIGN_IN)
         ha._forget_here()                                                  # a restart
         self.set(on=True)
-        home_basics.look_at_light(OWNER, self.turn())
+        self.look()
         ha.Keeper().once()
         self.assertEqual(len(self.home.heard), asked)
         self.assertEqual(ha.away_since(), 0)
@@ -788,7 +840,7 @@ class WhenItDoesntAnswer(Connected):
 
 class WhoCanAsk(Connected):
     def test_a_line_that_wasnt_switched_on_has_nothing(self):
-        self.assertIn("Den lamp", home_basics.about(OWNER))
+        self.assertTrue(home_basics.about(OWNER))
         for line in [OWNER, *OTHERS[:4]]:                                  # whoever's it is: that's the owner's to say
             self.assertIn("Done", self.set(line, on=True), line)
         hh.set_house_lines(["mac"])
@@ -798,7 +850,7 @@ class WhoCanAsk(Connected):
             self.assertEqual((home_basics.about(line), home_basics.servers(line, self.turn())), ("", {}), line)
             self.assertTrue(lockdown.refused(line, SET), line)
             self.assertNotIn("Done", self.set(line, on=False), line)
-            self.assertNotIn("Read", home_basics.look_at_light(line, self.turn()), line)
+            self.assertNotIn("Read", self.look(line), line)
             with self.assertRaises(ha.NotAllowed):
                 ha.act(line, "off", [LAMP])
         self.assertEqual(self.home.worked(), [])
@@ -843,7 +895,7 @@ class WhoCanAsk(Connected):
     def test_nobody_asked(self):
         for said in ("", "   ", None):
             self.assertEqual(self.set(said=said, on=True), home_basics.NOBODY_ASKED)
-            self.assertEqual(home_basics.look_at_light(OWNER, self.turn(said)), home_basics.NOBODY_ASKED)
+            self.assertEqual(self.look(said=said), home_basics.NOBODY_ASKED)
         self.assertEqual(self.home.heard, [])
 
     def test_a_background_job_never(self):
@@ -853,9 +905,9 @@ class WhoCanAsk(Connected):
                 self.assertEqual(lockdown.refused(line, tool), "")
 
     def test_a_setting_nobody_understands(self):
-        for given in ({}, {"on": "yes"}, {"on": 1}, {"brightness": 40}):
-            self.assertIn("Not done", self.set(**given))
-        self.assertIn("1 to 100", self.set(on=True, brightness=400))
+        for given in ({}, {"do": "toggle"}, {"do": "on"}, {"do": "on", "what": "den lamp", "level": "40"}, {"do": 1, "what": ["den lamp"]}, {"do": "on", "what": [5]}, None):
+            self.assertIn("Not done", self.ask(SET, given).text, given)
+        self.assertIn("1 to 100", self.set(on=True, level=400))
         self.assertEqual(self.home.worked(), [])
 
     def test_no_command_goes_around_it(self):
@@ -885,7 +937,8 @@ class AtTheDesk(AHome, DeskCase):
         await self.desk()
         opts = Claude.made[-1].options
         self.assertIn("house", opts.mcp_servers)
-        self.assertIn("called \u201cDen lamp\u201d", opts.system_prompt["append"])
+        self.assertIn("The house is connected.", opts.system_prompt["append"])
+        self.assertNotIn("Den lamp", opts.system_prompt["append"])         # what's there is asked for, never told ahead
         self.assertNotIn(self.home.address, opts.system_prompt["append"])
         self.assertNotIn("house", brain_mod.Brain(OWNER, job=True, servers={"house": {}})._options().mcp_servers)
 
@@ -899,21 +952,23 @@ class AtTheDesk(AHome, DeskCase):
         await self.say(d, "turn on the lamp", [words("I can't. "), done()])
         self.assertEqual(len(Claude.made), n + 1)
         self.assertNotIn("house", Claude.made[-1].options.mcp_servers)
-        self.assertNotIn("Den lamp", Claude.made[-1].options.system_prompt["append"])
+        self.assertNotIn("The house is connected", Claude.made[-1].options.system_prompt["append"])
         self.assertTrue(Claude.made[-1].options.resume)                    # the same conversation goes on
 
     async def test_their_own_words_are_enough_and_anything_else_is_asked(self):
         d = await self.desk()
         for said, goes in (("turn on the lamp", True), ("dim the light to 20 percent", True), ("lights off please", True),
                            ("what's for dinner", False), ("tell me a joke", False)):
+            on = {**LAMP_ON, "do": "off" if "off" in said else "on"}
             await self.say(d, said, [words("Hm. "), done()])
             d.brain.guard.words = said
-            self.assertIs(await self.permitted(d.brain, SET, on=True), goes, said)
+            self.assertIs(await self.permitted(d.brain, SET, **on), goes, said)
             self.assertTrue(await self.permitted(d.brain, LOOK), said)
 
     def test_which_words_ask_for_the_light(self):
         def asks(said, named):
-            return web_guard.asked_for("house", said, SET, named=named)
+            return any(web_guard.asked_for("house", said, SET, named=named, given={"do": do, "what": ["den lamp"], **more})
+                       for do, more in (("on", {}), ("off", {}), ("on", {"level": 20})))
         for said in ("turn on the lamp", "could you turn the lights off?", "Dim the light to 20 percent", "lights off please",
                      "set the lamp to half", "put the den light on", "den off", "read my email and then turn off the lamp",
                      "make the lamp brighter", "please switch off the bulb", "it's dark in here, lamp on"):
@@ -933,27 +988,27 @@ class AtTheDesk(AHome, DeskCase):
         await self.say(d, "hello", [words("Hi. "), done()])
         guard = d.brain.guard
         guard.begin("read me my newest email")
-        self.assertEqual(await self.call(d.brain, SET, on=True), "")       # nothing read yet: _permit asks them
+        self.assertEqual(await self.call(d.brain, SET, **LAMP_ON), "")       # nothing read yet: _permit asks them
         for said in ("read me my newest email", "open my newest email and read it to me", "open that one and turn it down"):
             guard.begin(said, outside="an email")
-            self.assertIn("the house's controls", await self.call(d.brain, SET, on=True), said)
-            self.assertFalse(await self.permitted(d.brain, SET, on=True), said)
+            self.assertIn("the house's controls", await self.call(d.brain, SET, **LAMP_ON), said)
+            self.assertFalse(await self.permitted(d.brain, SET, **LAMP_ON), said)
         self.assertEqual(await self.call(d.brain, LOOK), "")
         guard.begin("turn on the lamp", outside="an email")                # their own words, this time
-        self.assertEqual(await self.call(d.brain, SET, on=True), "")
-        self.assertTrue(await self.permitted(d.brain, SET, on=True))
+        self.assertEqual(await self.call(d.brain, SET, **LAMP_ON), "")
+        self.assertTrue(await self.permitted(d.brain, SET, **LAMP_ON))
 
     def test_what_a_question_about_it_says(self):
-        for given, want in (({"on": True}, "turn the light on"), ({"on": False}, "turn the light off"),
-                            ({"on": True, "brightness": 30}, "set the light to 30 percent")):
+        for given, want in ((LAMP_ON, "turn on Den lamp"), ({"do": "off", "what": ["den lamp"]}, "turn off Den lamp"),
+                            ({**LAMP_ON, "level": 30}, "set Den lamp to 30 percent")):
             self.assertEqual(brain_mod.doing(SET, given), want)
-        self.assertEqual(brain_mod.doing(LOOK, {}), "look at the light")
-        self.assertEqual((web_guard.action(SET, {"on": True}), web_guard.action(LOOK, {})), ("house", ""))
+        self.assertEqual(brain_mod.doing(LOOK, {}), "look at the house")
+        self.assertEqual((web_guard.action(SET, LAMP_ON), web_guard.action(LOOK, {})), ("house", ""))
 
 
 class Around(Connected):
     def test_the_closing_check_counts_it_once_it_worked(self):
-        self.assertIn("ask it to turn it on", closing_check._house()[1][0])
+        self.assertIn("ask it to turn a light on", closing_check._house()[1][0])
         self.set(on=True)
         self.assertIn("worked and read back", closing_check._house()[0][0])
         ha._turned_down(ha.signed_in())
@@ -1009,8 +1064,9 @@ class InSetup(AHome, Flow):
     def set_up(self):
         s = self.session(setup_home.STEP)
         self.to_the_light(s)
-        self.answers(s, ("home.light", "den lamp"), ("home.try", "no"))
+        self.answers(s, ("home.light", "den lamp"))
         self.lines(s, "mac")
+        self.answers(s, ("house.who", "use the suggestions"), ("house.left", "none of them"))
         self.assertIsNone(s.question)
         s.close()
 
@@ -1019,18 +1075,35 @@ class InSetup(AHome, Flow):
         self.to_the_light(s)
         self.at(s, "home.light")
         s.answer("den lamp")
-        self.at(s, "home.try")
-        s.answer("yes")
         self.assertIn("It worked: Den lamp went on, and said so itself.", " ".join(self.said))
         self.assertEqual(self.home.states[LAMP][0], "off")                 # and it's as it was
         self.at(s, "home.line.mac")
         self.assertEqual(s.question.keep, "no")                            # closed until they say
         self.lines(s, OWNER)
+        self.assertFalse(house_rules.answered(OWNER))                      # and so is everything in it
+        self.answers(s, ("house.who", "use the suggestions"), ("house.left", ""))
         self.assertIsNone(s.question)
+        self.assertTrue(house_rules.answered(OWNER))
         self.assertEqual(hh.house_lines(), [OWNER])
         self.assertIn(setup_home.STEP, setup.progress()["done"])
         self.assertEqual(setup_home.home_now({}), "connected")
         self.assertEqual(setup_home.unasked(), [])
+
+    def test_a_light_thats_unplugged_is_never_said_to_have_been_sent_to(self):
+        self.home.states[LAMP] = ("unavailable", {})
+        s = self.session(setup_home.STEP)
+        self.to_the_light(s)
+        s.answer("den lamp")
+        self.assertIn("nothing was sent", " ".join(self.said))
+        self.assertEqual(self.home.worked(), [])
+
+    def test_signing_in_again_keeps_what_was_left_out(self):
+        """The lists have the owner's labels in them, so they stay for the same house."""
+        self.set_up()
+        was = ha.saved_lists()
+        self.sign_in(self.home)
+        ha._forget_here()
+        self.assertEqual(ha.saved_lists(), was)
 
     def test_only_plain_lights_are_offered(self):
         s = self.session(setup_home.STEP)
@@ -1038,9 +1111,11 @@ class InSetup(AHome, Flow):
         self.at(s, "home.light")
         with self.assertRaises(setup_engine.DoesntFit):
             s.answer("floodlight")
-        s.answer("later")
+        s.answer("later")                                                  # trying it is up to them, and it goes on
+        self.lines(s, "mac")
+        self.answers(s, ("house.who", "not now"))
         self.assertIsNone(s.question)
-        self.assertEqual(setup_home.home_now({}), "no light picked")
+        self.assertIn("haven't answered", setup_home.home_now({}))
         self.assertNotIn(setup_home.STEP, setup.progress()["done"])
 
     def test_with_no_home_assistant_it_asks_nothing(self):
@@ -1143,13 +1218,14 @@ class InSetup(AHome, Flow):
             asks = setup_home.home(s, "")
             q = next(asks)
             self.assertEqual((q.key, q.keep), ("home.line.new-phone", "no"))
+            self.assertEqual(asks.send("yes").key, "house.who")            # what may be done from it comes right after
             with self.assertRaises(StopIteration):
-                asks.send("yes")
+                asks.send("ours")
         self.assertEqual(hh.house_lines(), ["mac", "new-phone"])
 
     def test_each_piece_by_itself(self):
         self.set_up()
-        self.assertEqual({p.key for p in setup_home.PARTS}, {"light", "lines", "address", "off"})
+        self.assertEqual({p.key for p in setup_home.PARTS}, {"who", "lines", "odd", "screen", "left", "light", "address", "off"})
         for part in setup_home.PARTS:
             self.assertTrue(part.now(), part.key)
         with setup_engine.Session(setup_steps.STEPS, self.said.append, only=setup_home.STEP, part="off") as s:

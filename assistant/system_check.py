@@ -25,8 +25,8 @@ import sys
 import time
 
 from assistant import (
-    alerts, backups, choices, config, credentials, heartbeat, home_assistant, household, install_steps, line_watchdog, orb_controls,
-    phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
+    alerts, backups, choices, config, credentials, heartbeat, home_assistant, home_basics,
+    house_rules, household, install_steps, line_watchdog, orb_controls, phone_door, phone_feed, private_logs, signin_expiry, tailscale_watch, vendor_status)
 
 ITEMS = ("everything", "running", "orb", "signin", "services", "disk", "install", "setup", "alerts",
          "backups", "privacy")
@@ -153,10 +153,16 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
                  "python -m assistant.mac_use, typed at the Mac)."))
     at = home_assistant.state()               # it isn't asked anything: only whether the owner has something to do
     if at == home_assistant.NEEDS_SIGN_IN:
-        probs.append("Home Assistant turned down the assistant's sign-in, so the light can't be worked until the owner signs in "
+        probs.append("Home Assistant turned down the assistant's sign-in, so the house can't be worked until the owner signs in "
                      "again (./setup.sh open Home Assistant)")
     else:
         fine.append("Home Assistant: " + ("not connected." if at == home_assistant.OFF else "signed in."))
+    if at != home_assistant.OFF and house_rules.read().damaged:
+        probs.append("the owner's answers about who may do what in the house can't be read, so all of it is closed until they answer again "
+                     "(./setup.sh open Home Assistant)")
+    elif at != home_assistant.OFF and (left := home_basics.unanswered()):
+        fine.append(f"The owner hasn't answered everything about who may do what in the house on {len(left)} of the places it can be asked "
+                    "for, so what's not answered is closed there (./setup.sh open Home Assistant).")
     return probs, fine
 
 

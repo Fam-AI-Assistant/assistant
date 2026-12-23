@@ -157,27 +157,71 @@ services connected to your Claude account. That last one can be a bank, or anyth
 unlocked phone could ask about it. The shell, the Mac's files and the settings
 are never on a phone.
 
-**The house, one light to begin with** (`home_assistant.py`, `home_basics.py`).
-If you have Home Assistant, setup can connect it. We suggest:
+**The house: who may do what is yours to say** (`house_rules.py`,
+`setup_house.py`). If you have Home Assistant, setup can connect it, and then
+asks about each kind of thing you have, for this Mac and each phone. There are
+four answers: yes; yes, and tell me; no, and tell me; no. Any of them can be
+given for anybody, each can differ at odd hours and on a locked phone, and until
+you've answered, that thing stays closed there. Change any of it at the
+keyboard, any time: `./setup.sh open home assistant`. What we suggest, and why:
 
-- An account in Home Assistant made just for the assistant, not an
+| | On your phone, or another adult's | On a child's or guest's phone, and at the Mac | Why |
+|---|---|---|---|
+| Lights, fans, switches, blinds | Yes | Yes | Little can go wrong |
+| The temperature | Yes, 50 to 90 °F | Yes, 62 to 78 °F | A slip or a joke can't freeze or bake the house |
+| Heat, cool or off | No | No | Off in winter can freeze the pipes |
+| Lock, or close a way in | Yes | Yes, and tell me at odd hours | Locking up should never be hard |
+| Unlock, or open a garage door, a gate, a door or a motorized window | Yes | Yes, and tell me at odd hours | Nobody should be shut out, but you'd want to know at 2 AM. At the Mac it means a visitor can too |
+| Ask what's on, locked or open, or whether the cameras and alarm are on | Yes | Yes | They can see most of it by looking |
+| Change a camera, even its privacy mode | Yes | No, and tell me | Anyone in the room could turn a camera off |
+| Arm or disarm the alarm, or quiet a siren | Yes | No, and tell me | Somebody who got into the house could tell the Mac to disarm it |
+| Set off the alarm or a siren | No | No | A mistake, or a child, could bring the police |
+
+And beside those:
+
+- **On a locked phone:** lights, locking, closing, and 62 to 78 °F, on any
+  phone. For an adult's, everything else waits until it's unlocked. For a
+  child's or guest's, opening things and asking wait too. Whoever picks the
+  phone up, or is heard by it, can ask.
+- **Odd hours:** 11 PM to 5 AM.
+- **The same thing over and over:** the fourth try on one thing in half a minute
+  is refused, for a child, a guest and the Mac. Never locking or closing.
+- **Always check before unlocking or opening:** off. It asks by itself when
+  somebody's words didn't name the door.
+- **What the Mac's screen says of an alert about the house:** only that something
+  happened, since everybody sees it. Which thing it was, and who asked, goes to
+  your phone and your email.
+- **An account in Home Assistant made just for the assistant,** not an
   administrator's. The sign-in is kept on this Mac, and whoever got hold of it
-  could do whatever that account can.
-- https if you've set Home Assistant up with it. Most homes use http, and then
+  could do whatever that account can: every lock, camera and alarm in the house.
+- **https,** if you've set Home Assistant up with it. Most homes use http, and then
   somebody already on your home network could read the sign-in.
-- Pick where the light may be asked for one place at a time: this Mac, and each
-  phone. All of them are off until you do. At the Mac that means anyone in the
-  room.
+- **Two labels in Home Assistant** (`protected_devices.py`): "Assistant off"
+  leaves a thing out, and "Assistant protected" treats it like a camera. Use
+  them for what the assistant can't know, like a smart plug a camera hangs from.
+  Lights, fans and switches that look like they do something else ("garage
+  opener", "freezer") are left out until you put them back in setup.
 
-Some of it isn't a switch. The light is worked only in a turn where somebody
-spoke, never by a background job. If their words didn't ask for it, it asks
-first; only with both "Ask before acting" and "After outside text, acting needs
-fresh words" switched off could something it read work the light. It never says the light changed unless it read that back, and a request that can't
-go through is dropped, not done later. The sign-in goes only to the address and
-the certificate you said yes to. Claude's own connector for Home Assistant is
-refused everywhere, for good: it hands over the whole house, and goes around
-your answers. The rest of the house comes later, with questions of its own about
-who may do what.
+Opening something up later, or having less of it told to you, sends you a
+security alert, in case it wasn't you. Your first answers don't.
+
+**What isn't a setting about the house, and why.** None of these says who's
+allowed. They make your answers hold. It's still your code to change.
+
+| Fixed | Where | Why |
+|---|---|---|
+| Somebody has to have asked, in that turn. To unlock, open, disarm, or change a camera, their words have to say what to do and to which one, or they get asked and say yes. "Unlock everything" isn't done | `home_basics.py`, `house_words.py` | Or an email, a television or a misheard word opens a door |
+| What it reads can't work the house. The one honest limit: with both "Ask before acting" and "After outside text, acting needs fresh words" off, something it read could work a light, a fan, a blind, a switch or the thermostat, never the rest | `web_guard.py`, `brain.py` | It can't tell a good page from a bad one |
+| Nothing is done late, sent twice, or answered from memory | `home_assistant.py` | A door mustn't unlock ten minutes after you gave up |
+| It never says something happened unless it read it back | `home_assistant.py` | A wrong "locked" is worse than none |
+| Background jobs can't touch the house, not even to look | `lockdown.py` | Nobody's there to ask |
+| No code for a lock or an alarm is ever asked for, kept or sent | `home_basics.py` | It would end up in the kept conversation. Use the keypad, or set a default code in Home Assistant, which then works for whoever you said yes to |
+| One thing at a time from a short list: never a scene, script or automation, and Claude's own connector for Home Assistant is refused everywhere | `home_assistant.py`, `household.py` | Any of them could do what you said no to |
+| The sign-in goes only to the address and the certificate you said yes to | `home_assistant.py` | Anything on your network can say it's Home Assistant |
+| No answer is closed, and answers that can't be read close the whole house. They're changed at the keyboard only | `house_rules.py`, `hooks.py` | So it's you who decides, not whoever is talking |
+
+It hasn't been tried on a real Home Assistant yet, so try each lock and door
+once while you're standing beside it.
 
 **On a locked phone, "Hey" and its name gets plain questions only**
 (`handsfree.py`, `locked_brain.py`). The app can't listen for its name yet, so
@@ -189,7 +233,8 @@ do. We suggest:
   the phone's menu, locked or not, until it's been quiet for ten minutes. Each
   answer starts the ten again.
 - After that, a locked phone gets facts, spelling, sums and jokes, from
-  something that has no tools, none of your notes and no idea who you are.
+  something that has none of your notes and no idea who you are. The house, if
+  you connected it, goes by your answers for a locked phone, above.
   Anything else asks you to unlock the phone, and what you said waits two
   minutes for you to send it.
 - It answers aloud. Headphones in your ears don't count as unlocking it.
