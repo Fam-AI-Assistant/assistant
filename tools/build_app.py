@@ -529,7 +529,8 @@ def build(asked: str = "", account: str = "", say=print) -> str:
 
 
 LOSES = ("With a free account the assistant can't push to the phone. Reminders still ring there, once the phone has them, but anything "
-         "unexpected reaches you by email while the app is closed.")
+         "unexpected reaches you by email while the app is closed. If you're on the family map, your dot stops when the app runs out, "
+         "until it's put on again.")
 
 
 def _version() -> str:

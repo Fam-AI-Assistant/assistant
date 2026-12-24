@@ -210,6 +210,7 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(siri, .answer("You asked: how far is the moon."))
         XCTAssertEqual(said().suffix(2), ["how far is the moon", "You asked: how far is the moon."])
         try await handsFree(settings, talk) { await until($0, $1, line: $2) }
+        try await map(settings, talk) { await until($0, $1, line: $2) }
         talk.wentAway()
     }
 
@@ -250,6 +251,63 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(stops, ["off"])
         try await there.woke([.init(at: Date().timeIntervalSince1970, what: .nearly, sure: 0.7, check: "other", locked: true)])
         try await there.handsFreeOff()
+    }
+
+    /// The family map: their own yes, a spot in the middle of an ocean, a place, and stopping, by the button and by saying so.
+    private func map(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
+        let spot = Adrift(), there = try XCTUnwrap(settings.makeClient())
+        var kept = SharingKept(), rings: [Date?] = [], heard = 0
+        let location = LocationSync(settings: settings, spot: spot, store: .init(read: { .kept(kept) }, write: { kept = $0 }),
+                                    reminder: SharingReminder { rings.append($0) }, prove: { _ in .yes })
+        spot.access = .always
+        await location.cameBack()
+        let how = try XCTUnwrap(location.how, "\(String(describing: settings.trouble))")
+        XCTAssertTrue(how.ask && !how.shares && !how.looks && how.filevault == true)
+        XCTAssertEqual(location.sheet, .card)
+        do {
+            _ = try await there.familyMap()
+            XCTFail("it's shown before a yes")
+        } catch { XCTAssertEqual(error as? DoorError, .notHere) }
+
+        func share(line: UInt = #line) async throws -> MapPage.Dot? {
+            try await Task.sleep(nanoseconds: 1_100_000_000)                // a yes in the same second as a stop is older than it
+            let took = await location.agree(Set(how.card.names.map(\.id)))
+            XCTAssertTrue(took, location.note ?? "", line: line)
+            XCTAssertTrue(location.how?.shares == true && location.how?.looks == true, line: line)
+            try await Task.sleep(nanoseconds: 1_100_000_000)
+            spot.onFix?(Fix(at: Date(), lat: -30.5, lon: -120.25, acc: 20))
+            await until("the Mac has it", { kept.points.isEmpty && kept.last > 0 }, line)
+            return try await there.familyMap().people.first { $0.me }?.dot
+        }
+        let dot = try await share()
+        XCTAssertEqual([dot?.lat, dot?.lon], [-30.5, -120.25])
+        XCTAssertEqual(try XCTUnwrap(rings.last ?? nil).timeIntervalSinceNow, 86_400, accuracy: 60)      // the first reminder is the day after
+        let took: MapNothing? = await location.change(MapAsk(what: "add_place", name: "The raft", lat: -30.5, lon: -120.25, radius: 150))
+        XCTAssertNotNil(took)
+        spot.onFix?(Fix(at: Date(), lat: -30.5, lon: -120.25, acc: 20))
+        await until("it's watched", { spot.watched.count == 1 }, #line)
+        let page = try await there.familyMap()
+        XCTAssertEqual(page.people.first { $0.me }?.dot?.place, "The raft")
+        XCTAssertEqual(page.places.map(\.name), ["The raft"])
+        let alerts: MapAlerts? = await location.change(MapAsk(what: "alerts"))
+        XCTAssertEqual(alerts?.news, [])
+        location.stop()
+        XCTAssertEqual(spot.did.last, "stop")
+        await until("the Mac hears", { kept.owes.isEmpty }, #line)
+        await location.refresh()
+        XCTAssertEqual(location.how?.shares, false)
+
+        _ = try await share()
+        talk.wasPrivate = { heard += 1 }
+        talk.draft = "stop sharing my location"
+        talk.send()
+        await until("it's done", { heard == 1 }, #line)
+        XCTAssertTrue(talk.turns.last?.isPrivate == true)
+        await location.refresh()
+        XCTAssertEqual(location.how?.shares, false)
+        XCTAssertFalse(kept.on)
+        XCTAssertEqual(spot.did.last, "stop")
+        XCTAssertNil(settings.trouble)
     }
 
     /// A photo they show it, a document the assistant puts up, the app's own

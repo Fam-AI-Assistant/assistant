@@ -103,6 +103,9 @@ final class FreeAlerts {
     private let sleep: (Double) async -> Void
     /// Whether what's new is still being put up.
     var isShowing: () -> Bool = { false }
+    /// What else a check is good for.
+    var alsoWakes: () async -> Void = {}
+    private var waking = false
 
     /// Each one this phone holds or has rung, and when.
     private var times: [String: Double]
@@ -229,6 +232,11 @@ final class FreeAlerts {
     /// Asks once what's new, puts it up, and says what's held. Whether the Mac answered.
     func check() async -> Bool {
         settings.load()
+        waking = true
+        Task {
+            await alsoWakes()
+            waking = false
+        }
         guard settings.mayAsk, let client = settings.makeClient() else { return false }
         do {
             try await inbox.refresh(client)
@@ -239,7 +247,7 @@ final class FreeAlerts {
         }
         woke()
         var waited = 0.0
-        while running != nil || isShowing() || inbox.isTelling, waited < FreeAlerts.checkMost, !Task.isCancelled {
+        while running != nil || waking || isShowing() || inbox.isTelling, waited < FreeAlerts.checkMost, !Task.isCancelled {
             await sleep(0.2)
             waited += 0.2
         }

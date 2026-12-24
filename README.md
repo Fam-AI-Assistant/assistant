@@ -321,6 +321,7 @@ with `./run.sh`, it's Terminal that has to be allowed, and then start it again.
 | Mend it | [Troubleshooting](TROUBLESHOOTING.md). Start with `.venv/bin/python -m assistant.system_check` |
 | See every rule it keeps to, and why | [Our recommendations](RECOMMENDATIONS.md) |
 | Put it on your iPhone | [Your iPhone](docs/phone.md) and [the app](docs/iphone-app.md) |
+| See who's where, if each of them says yes | [The family map](docs/location.md) |
 | Know when to leave, with the traffic | [Traffic](docs/traffic.md) |
 | Put a live globe on the screen | [The globe](docs/globe.md) |
 | Connect your house | [Home Assistant](docs/home-assistant.md) |

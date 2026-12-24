@@ -58,6 +58,7 @@ final class Surface: ObservableObject {
         case pictures(PictureSet)
         case browser(BrowserSession)
         case messages
+        case map(MapPage)
 
         /// Its name for the Mac (ui_control.SEEN).
         var what: String {
@@ -68,6 +69,7 @@ final class Surface: ObservableObject {
             case .pictures: return "pictures"
             case .browser: return "browser"
             case .messages: return "messages"
+            case .map: return "map"
             }
         }
 
@@ -79,6 +81,7 @@ final class Surface: ObservableObject {
             case .pictures(let p): return p.words.isEmpty ? "Pictures" : p.words.prefix(1).uppercased() + p.words.dropFirst()
             case .browser: return "Browser"
             case .messages: return "Messages"
+            case .map: return "The family map"
             }
         }
 
@@ -93,7 +96,7 @@ final class Surface: ObservableObject {
     }
 
     /// What this app can draw, as the Mac asks it to be said (assistant/app_versions.py).
-    static let can = ["documents", "panels", "pictures", "browser"]
+    static let can = ["documents", "panels", "pictures", "browser", "map"]
     /// How long what's up may go without being asked for again.
     static let fresh: Double = 60
     /// How long a command waits for its screen to be there. The Mac waits six seconds.
@@ -116,6 +119,14 @@ final class Surface: ObservableObject {
     @Published private(set) var cameFor = 0
 
     func bringForward() { cameFor += 1 }
+
+    /// Whether this phone may show the family map (LocationSync). When it may not, nothing here says there is one.
+    @Published var mapOffered = false {
+        didSet { if !mapOffered, layers.contains(where: { $0.what == "map" }) { away { $0.what == "map" } } }
+    }
+
+    /// Why the map that's up is empty.
+    @Published private(set) var mapTrouble: String?
 
     /// What of the phone's own is over all of this: "settings", or "other".
     @Published var cover: String? {
@@ -196,6 +207,7 @@ final class Surface: ObservableObject {
         (settings.hasPage, leaving, owesClosed, atHome, glance) = (false, nil, false, true, nil)
         (telling, refreshing, told, toldGo, lastShown, looked) = (nil, nil, nil, nil, nil, false)
         (layers, opening, note, folded, toClose, done, drawn) = ([], nil, nil, [], [], DoneCommands(), nil)
+        (mapOffered, mapTrouble) = (false, nil)
     }
 
     // MARK: on the screen, and off it
@@ -214,6 +226,9 @@ final class Surface: ObservableObject {
         stopFollowing()
         refreshing?.cancel()
         refreshing = nil
+        // Where everybody is doesn't stay in the phone, nor in iOS's picture of the app. It's asked for again.
+        for (i, thing) in layers.enumerated() { if case .map = thing { layers[i] = .map(.blank) } }
+        mapTrouble = nil
     }
 
     private var isSeen: Bool { onScreen && cover == nil }
@@ -393,6 +408,10 @@ final class Surface: ObservableObject {
         }
     }
 
+    func openMap() {
+        open("map", orElse: "The family map isn't on for this phone.") { .map(try await $0.familyMap()) }
+    }
+
     func openPictures() {
         open("pictures", orElse: "No pictures are up. Ask for some, and they're here.") {
             guard let set = try await $0.picturesToShow() else { throw DoorError.notHere }
@@ -539,7 +558,14 @@ final class Surface: ObservableObject {
                 await refresh(client)
                 await sleep(Surface.fresh)
             }
+            if !Task.isCancelled, !settings.mayAsk, top == .map(.blank) { mapTrouble = DoorError.notPaired.words }
         }
+    }
+
+    /// What's on top, asked for again at once.
+    func askAgain() {
+        mapTrouble = nil
+        keepFresh(now: true)
     }
 
     /// An answer may have changed what's on the first screen.
@@ -575,9 +601,17 @@ final class Surface: ObservableObject {
                 let now = try await client.pictures()
                 guard still() else { break }
                 if now == nil { layers.removeLast(); changed() } else if now?.key != p.key, let new = try await client.picturesToShow(), still() { put(.pictures(new)) }
+            case .map:
+                let got = try await client.familyMap()
+                if still() { (layers[layers.count - 1], mapTrouble) = (.map(got), nil) }
             case .browser, .messages: break   // the conversation's own asking keeps these fresh
             }
-        } catch { if mine == whose { quieted(error) } }          // what's up stays, and says when it's from
+        } catch {
+            guard mine == whose else { return }
+            quieted(error)
+            if case .map = was, error as? DoorError == .notHere, still() { away { $0.what == "map" } }       // it isn't theirs to see any more
+            else if was == .map(.blank), still() { mapTrouble = (error as? DoorError ?? .trouble).words }
+        }                                     // else what's up stays, and says when it's from
     }
 
     // MARK: what the Mac wants up
@@ -660,6 +694,7 @@ final class Surface: ObservableObject {
             } isIt: { if case .document(let d) = $0 { return c.document == nil || d.id == c.document } else { return false } }
         case ("show", "messages"):
             return await show { try await inbox.refresh(client); return .messages }
+        case ("show", "map"): return await show { .map(try await client.familyMap()) }
         case ("show", "documents"): return await show { .documents(try await client.documents()) }
         case ("show", let what?):
             guard let panel = SurfacePanel(rawValue: what) else { return .notHere }
@@ -742,12 +777,15 @@ final class Surface: ObservableObject {
 /// What's on top, under its title.
 struct SurfaceStage: View {
     @ObservedObject var surface: Surface
+    let location: LocationSync
     let thing: Surface.Thing
 
     var body: some View {
         VStack(spacing: 0) {
             if case .browser(let session) = thing {
                 BrowserScreen(session: session, assistant: surface.settings.assistant) { surface.putAway() }
+            } else if case .map = thing {
+                titled.plainWhenAway()
             } else {
                 titled
             }
@@ -785,6 +823,7 @@ struct SurfaceStage: View {
         case .panel(let page): PanelView(page: page, folded: surface.folded) { surface.fold($0) }.id(page.panel)
         case .pictures(let set): PicturesView(set: set) { await surface.sharp($0) }.id(set.key)
         case .messages: MessagesView(inbox: surface.inbox, covered: surface.cover != nil)
+        case .map(let page): FamilyMapView(location: location, page: page, again: { surface.askAgain() }, trouble: surface.mapTrouble)
         case .browser: EmptyView()            // it has its own top
         }
     }
@@ -797,6 +836,7 @@ struct SurfaceMenu: View {
     var body: some View {
         Menu {
             Button { surface.openMessages() } label: { Label("Messages", systemImage: "envelope") }
+            if surface.mapOffered { Button { surface.openMap() } label: { Label("The family map", systemImage: "map") } }
             if surface.hasBrowser { Button { surface.openBrowser() } label: { Label("Browser", systemImage: "globe") } }
             if surface.hasDocuments { Button { surface.openDocuments() } label: { Label("Documents", systemImage: "doc.text") } }
             if surface.hasPictures { Button { surface.openPictures() } label: { Label("Pictures", systemImage: "photo.on.rectangle") } }

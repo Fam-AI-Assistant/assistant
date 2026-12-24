@@ -24,6 +24,9 @@ enum Ending: String {
 enum Frame: Equatable {
     case heard(String)
     case said(String)
+    /// The same, with where somebody is in it. Shown and heard once, and kept nowhere.
+    case heardPrivately(String)
+    case saidPrivately(String)
     /// The sound after this is made at this many samples a second.
     case sound(rate: Double)
     case pcm(Data)
@@ -78,8 +81,9 @@ struct FrameReader {
     private static func json(_ data: Data) throws -> Frame {
         guard let said = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw Broken() }
         if let how = said["done"] as? String { return .done(Ending(rawValue: how) ?? .trouble) }
-        if let words = said["heard"] as? String { return .heard(words) }
-        if let words = said["said"] as? String { return .said(words) }
+        let alone = said["private"] as? Bool == true
+        if let words = said["heard"] as? String { return alone ? .heardPrivately(words) : .heard(words) }
+        if let words = said["said"] as? String { return alone ? .saidPrivately(words) : .said(words) }
         if said["sound"] != nil, let rate = said["rate"] as? Double, (8000...96_000).contains(rate) { return .sound(rate: rate) }
         if said["silent"] != nil { return .silent }
         if let q = said["ask"] as? [String: Any], let id = q["id"] as? String, let text = q["text"] as? String {

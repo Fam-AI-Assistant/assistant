@@ -12,6 +12,7 @@ struct ContentView: View {
     let push: PushManager
     let free: FreeAlerts
     let handsFree: HandsFreeController
+    @ObservedObject var location: LocationSync
     @State private var scanning = false
     @State private var showSettings = false
 
@@ -19,7 +20,7 @@ struct ContentView: View {
         NavigationStack {
             Group {
                 if settings.pairing != nil {
-                    ConversationView(settings: settings, conversation: conversation, surface: surface, handsFree: handsFree, recorder: recorder)
+                    ConversationView(settings: settings, conversation: conversation, surface: surface, handsFree: handsFree, location: location, recorder: recorder)
                 } else if settings.waiting {
                     Text(ContentView.locked).padding()
                 } else {
@@ -35,7 +36,17 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $scanning) { SetupScanSheet(settings: settings) }
-        .sheet(isPresented: $showSettings) { SettingsView(settings: settings, push: push).padPageSheet() }
+        .sheet(isPresented: $showSettings) { SettingsView(settings: settings, push: push, location: location).padPageSheet() }
+        .sheet(item: $location.sheet) { which in
+            switch which {
+            case .card: SharingCard(location: location) { location.sheet = nil }.interactiveDismissDisabled()
+            case .sharing:
+                NavigationStack {
+                    SharingPage(location: location).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { location.sheet = nil } } }
+                }
+                .plainWhenAway()
+            }
+        }
         .task { await cameBack() }
         .onAppActive { active in if active { Task { await cameBack() } } }
         // It locks, or something of iOS's comes over it: from here on it may be anybody talking.
@@ -44,11 +55,13 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             conversation.wentAway()
             surface.wentAway()
+            location.wentAway()
         }
-        .onChangeValue(of: scanning ? "other" : showSettings ? "settings" : nil) { surface.cover = $0 }
+        .onChangeValue(of: scanning || location.sheet != nil ? "other" : showSettings ? "settings" : nil) { surface.cover = $0 }
         .onChangeValue(of: settings.pairing?.host) { host in
             if host != nil { Task { await settings.look() } }
         }
+        .onChangeValue(of: settings.trouble) { if $0 == nil { location.answers() } }
         .onChangeValue(of: settings.mayAsk) { may in
             if may, conversation.onScreen { conversation.cameBack() }
         }
@@ -59,11 +72,15 @@ struct ContentView: View {
             Task {
                 await push.cameBack()
                 free.woke()                   // after they've been asked whether anything may ring
+                await location.cameBack()
             }
         }
         .onChangeValue(of: surface.cameFor) { _ in (scanning, showSettings) = (false, false) }
         .onOpenURL { url in
-            if CardLink(url) != nil { surface.bringForward() }
+            if CardLink(url) != nil {
+                surface.bringForward()
+                (location.sheet, location.mapSheet) = (nil, nil)
+            }
             switch CardLink(url) {
             case .conversation: surface.go(home: false)
             case .jobs: surface.open(.jobs)
@@ -122,6 +139,7 @@ struct ConversationView: View {
     @ObservedObject var conversation: Conversation
     @ObservedObject var surface: Surface
     @ObservedObject var handsFree: HandsFreeController
+    let location: LocationSync
     let recorder: AudioRecorder
     @FocusState private var typing: Bool
     @Environment(\.dynamicTypeSize) private var textSize
@@ -140,7 +158,7 @@ struct ConversationView: View {
             FloatStack {
                 if beside || surface.top == nil && !surface.atHome { said.floats(.said) }
                 if let up = surface.top {
-                    SurfaceStage(surface: surface, thing: up)
+                    SurfaceStage(surface: surface, location: location, thing: up)
                         .frame(minHeight: 0, alignment: .top)
                         .clipped()                                         // a long question in large text may leave it little room
                         .overlay(alignment: .leading) { if beside { Rectangle().fill(Color(.separator)).frame(width: 0.5) } }

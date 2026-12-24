@@ -23,9 +23,9 @@ from tests import fence  # noqa: F401 (first: it moves the assistant off its rea
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, phone_door,
-                       phone_home, phone_pair, phone_turns, private_logs, secret_shapes as ss, ui_control, vlog, wake_name,
-                       yes_words as yw)
+from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, location,
+                       location_alerts, location_sharing, phone_door, phone_home, phone_pair, phone_turns, private_logs,
+                       secret_shapes as ss, ui_control, vlog, wake_name, yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -324,6 +324,15 @@ class TheApp(unittest.TestCase):
         self.assertEqual(there, {"id": devices.id_of(key), "digits": phone_pair.digits("made-up-code", key),
                                  "signedWords": hashlib.sha256(words).hexdigest()})
 
+    def test_what_a_yes_to_the_family_map_signs(self):
+        for signs, file in ((location_sharing.SIGNS, "LocationSync.swift"), (location_alerts.ALERT_SIGNS, "FamilyMap.swift")):
+            self.assertIn(f"static let signs = {json.dumps(signs)}\n", self.swift(f"AssistantApp/{file}"))
+        self.assertLess(self.number("oldest", "LocationSync.swift"), location.OLDEST_S + 1)
+        most = re.search(r"static let most = (\d+)", self.swift("AssistantApp/LocationSync.swift"))[1]
+        self.assertLessEqual(int(most), location.POINTS_MOST)
+        radii = re.search(r"static let radii = \[(.+)\]", self.swift("AssistantApp/FamilyMap.swift"))[1]
+        self.assertTrue(all(location.RADIUS[0] <= int(r) <= location.RADIUS[1] for r in radii.split(",")))
+
     def test_its_menu_is_the_macs(self):
         menu = re.findall(r'^        \("(\w+)", "[^"]+"\),$', self.swift("AssistantApp/SettingsView.swift"), re.M)
         self.assertEqual(menu, list(household.PHONE_ITEMS))
@@ -362,6 +371,7 @@ class TheApp(unittest.TestCase):
                          {p for p, (_, _, can) in ui_control.PLACES.items() if can == "panels"})
         for place in (p for p, (_, _, can) in ui_control.PLACES.items() if can != "panels"):
             self.assertIn(f'("show", "{place}")', self.swift("AssistantApp/Surface.swift"))
+        self.assertIn('("show", "map")', self.swift("AssistantApp/Surface.swift"))
         self.assertLessEqual(self.names(r"static let can = \[(.+)\]", "Surface.swift"), set(app_versions.CAN))
         self.assertEqual(self.names(r"static let going: .+ = \[(.+)\]", "JobDetailView.swift"), set(phone_home.OPEN_JOBS))
         self.assertIn(f"static let most = {phone_turns.PHOTO_MOST:_}", self.swift("AssistantApp/ShowMe.swift"))

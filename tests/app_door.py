@@ -13,7 +13,7 @@ It prints two settings. With those in front of xcodebuild's own words, the
 app's DoorTests do the whole thing for real: scan, wait, get in, talk, show it a
 photo, have a document and pictures put up, have the assistant open a page and
 press something on it, hear of an alert and clear it, ask as Siri does, talk
-hands-free with the phone locked and not, leave.
+hands-free with the phone locked and not, share where it is and stop, leave.
 Without them they're skipped. Each start is good for one run.
 
 Claude, the voice and the listening are stand-ins. The sound is all zeros, since
@@ -34,8 +34,9 @@ from tests.test_brain import Claude, done, words
 import numpy as np
 
 from assistant import (
-    alerts, brain, canvas, config, devices, household, json_state, locked_brain, main as program, messages, phone_browser, phone_door,
-    phone_feed, phone_screens, phone_turns, pictures, reminders, safe_web, screen_tools, tailnet, usage_meters)
+    alerts, brain, canvas, config, devices, household, json_state, location_sharing, locked_brain, main as program, messages, phone_browser,
+    phone_door, phone_feed, phone_location, phone_screens, phone_turns, pictures, private_logs, reminders, safe_web, screen_tools, tailnet,
+    usage_meters)
 
 HOST = "home-mac.made-up.ts.net"
 QUESTION = "Can I turn on the porch lamp?"
@@ -91,7 +92,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
     def open(self):
         screens = phone_screens.Screens()
         self.phones = phone_turns.Phones(program.conversation_tools, self.wake, screens)
-        self.routes = phone_door.ROUTES + self.phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes()
+        self.routes = phone_door.ROUTES + self.phones.routes() + phone_feed.routes() + screens.routes() + phone_browser.routes() + phone_location.routes()
         door = phone_door.Server(0, tailnet.Me(HOST, test_phone_door.LOGIN), self.routes)
         self.addCleanup(door.close)
         return door
@@ -110,6 +111,11 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         self.patch(locked_brain, "answer", AMac.plain)
         self.patch(usage_meters, "read_now", lambda now=None: None)      # there's no Claude here to ask
         self.patch(safe_web, "problem", lambda url, strict=True: "" if safe_web.site(url) == "example.com" else "it isn't the made-up page")
+        for name, says in (("TMUTIL", ""), ("FDESETUP", "true")):       # Time Machine and FileVault are this Mac's own business
+            tool = private_logs.HOME / f"stand-in-{name.lower()}"
+            tool.write_text(f'#!/bin/sh\necho "{says}"\n')
+            tool.chmod(0o755)
+            self.patch(location_sharing, name, str(tool))
         stop = asyncio.Event()
         running = asyncio.ensure_future(self.phones.run(stop))
         try:
@@ -126,6 +132,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         house = json.loads(json.dumps(household.raw()))
         house["lines"][line]["on"].append("hands_free")
         household.save(house)
+        location_sharing.answer(on=True)
         with mock.patch.object(alerts, "notify", test_reminders.Shown()), mock.patch.object(alerts, "_send_email"):
             TELL_THE_OWNER("The porch door", "It was left open.", security=True)
             TELL_THE_OWNER("Another phone tried", "It was refused.", security=True, only_at_the_mac=True)

@@ -151,7 +151,7 @@ final class PushManager: NSObject, ObservableObject {
         guard await notices.allowed() else { return false }
         let words: String
         switch how {
-        case .answer: words = "Your answer's ready."
+        case .answer, .inside: words = "Your answer's ready."
         case .question: words = "It needs a yes or no from you."
         case .later, .no: words = "Open the app to see how it went."
         }
@@ -233,6 +233,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UNUserNotificationCenter.current().delegate = Parts.shared.push       // before launching ends, or a tap that opened the app is lost
         Parts.shared.free.register()
+        Parts.shared.location.start()         // before launching ends too: iOS may have started the app because the phone moved
         return true
     }
 

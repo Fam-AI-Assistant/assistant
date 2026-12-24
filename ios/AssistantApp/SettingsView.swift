@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var push: PushManager
+    @ObservedObject var location: LocationSync
     @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
     @State private var askedToLeave = false
@@ -41,6 +42,7 @@ struct SettingsView: View {
                     mac
                     if let me = settings.me { may(me) }
                     if settings.me?.hands_free != nil { handsFree }
+                    if location.how != nil || location.kept.on { sharing }        // stopping doesn't wait for the Mac
                     if push.allowed == false { alerts }
                     off
                 } else if settings.waiting {
@@ -57,6 +59,7 @@ struct SettingsView: View {
             .sheet(isPresented: $scanning) { SetupScanSheet(settings: settings) }
             .task { await settings.look() }
         }
+        .plainWhenAway()                      // who can see them is in here too
     }
 
     private var mac: some View {
@@ -100,6 +103,16 @@ struct SettingsView: View {
                  + "or two hours pass without a word to it. What's heard stays on this phone unless it follows the name or an answer. "
                  + "It uses more battery. How long a conversation stays open, and what a locked phone may do, are set at the Mac.")
         }
+    }
+
+    /// With the family map off, there's nothing here about it.
+    private var sharing: some View {
+        Section {
+            NavigationLink { SharingPage(location: location) } label: {
+                LabeledContent("Share where you are", value: location.how?.shares ?? location.kept.on ? "On" : "Off")
+            }
+            .accessibilityIdentifier("openSharing")
+        } footer: { Text("Who can see where this phone is, and stopping it.") }
     }
 
     private var alerts: some View {

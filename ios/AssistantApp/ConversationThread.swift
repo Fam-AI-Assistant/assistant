@@ -39,6 +39,8 @@ struct Turn: Equatable, Identifiable {
     /// Asking what's finished, which shows nothing until there's something to tell.
     var tells = false
     var photo = false
+    /// It says where somebody is, so it's on this screen for a while and kept nowhere.
+    var isPrivate = false
     var state = State.sending
 
     var isOn: Bool { state == .sending || state == .working }

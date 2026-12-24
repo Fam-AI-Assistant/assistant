@@ -8,6 +8,8 @@ import Foundation
 ///
 ///   {"GET /me": {...}, "POST /say": {"frames": [{"heard": "..."}, ...]}}
 ///
+/// The family map is all on one route, so its answers are by what's asked there: "POST /map look".
+///
 /// What isn't there is waited for (/feed and /screen), said yes to (a POST), or
 /// isn't at the Mac. Only in a build for testing in the simulator, so there's
 /// no trace of it in one that's put on a phone.
@@ -34,12 +36,34 @@ final class MadeUpMac: URLProtocol {
     static let notices = Notices(mayAsk: { false }, ask: { false }, allowed: { true }, put: { _, _, _ in true }, take: { _ in }, there: { [] })
     static let ringer = Ringer(allowed: { true }, waiting: { [:] }, ring: { _, _ in true }, cancel: { _ in }, take: { _ in })
 
+    /// It's in the middle of an ocean, and iOS isn't asked. A yes is taken without a face.
+    @MainActor
+    static func location(_ settings: SettingsStore) -> LocationSync {
+        LocationSync(settings: settings, spot: Adrift(), store: .at(nil), reminder: SharingReminder { _ in }, prove: { _ in .yes })
+    }
+
+    @MainActor
+    private final class Adrift: Whereabouts {
+        var access = LocationAccess.notAsked
+        let isPrecise = true
+        var onFix: ((Fix) -> Void)?, onMove: (() -> Void)?, onLooked: (() -> Void)?, onAccess: (() -> Void)?
+        func ask() { access = .always; onAccess?() }
+        func watch(_: [WatchedPlace]) {}
+        func look() { onFix?(Fix(at: Date(), lat: -30, lon: -120, acc: 20)); onLooked?() }
+        func stop() {}
+    }
+
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
-        let what = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        var what = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        if what == "POST /map", let asked = body, let said = try? JSONDecoder().decode(MapAsk.self, from: asked) {
+            what += " \(said.what)"
+            if said.what == "end", said.who == nil { for all in ["how", "look"] { MadeUpMac.answers["POST /map \(all)"] = nil } }
+            if MadeUpMac.answers[what] == nil { return give(200, Data(#"{"do": "\#(said.what == "how" ? "stop" : "go")"}"#.utf8)) }
+        }
         guard let answer = MadeUpMac.answers[what] else {
             if what == "GET /feed" || what == "GET /screen" { return }
             return give(what.hasPrefix("POST") ? 200 : 404, Data(#"{"ok": true, "blocks": []}"#.utf8))
@@ -51,6 +75,15 @@ final class MadeUpMac: URLProtocol {
         } else {
             give(200, (try? JSONSerialization.data(withJSONObject: answer)) ?? Data())
         }
+    }
+
+    private var body: Data? {
+        guard let stream = request.httpBodyStream else { return request.httpBody }
+        var all = Data(), some = [UInt8](repeating: 0, count: 4096)
+        stream.open()
+        while case let n = stream.read(&some, maxLength: some.count), n > 0 { all.append(contentsOf: some[..<n]) }
+        stream.close()
+        return all
     }
 
     private static func frame(_ said: [String: Any]) -> Data {

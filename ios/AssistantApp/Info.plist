@@ -31,6 +31,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>$(ASSISTANT_NAME) uses the camera to scan the code your Mac shows when you add this phone, and to take a photo you want to show it. A photo you send goes to your own Mac, which has Claude look at it.</string>
+	<!-- Asked only once somebody here has said yes to being on the family map (LocationYes.swift). -->
+	<key>NSFaceIDUsageDescription</key>
+	<string>So that a yes to sharing where you are is really yours.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>To show where you are to the people you picked, and nobody else. It goes to the Mac $(ASSISTANT_NAME) runs on. You can stop any time, in the app.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>So that the people you picked see where you are when $(ASSISTANT_NAME) isn't open too. It looks when you've moved a good way, or come to or left a place, and goes only to the Mac it runs on. You can stop any time, in the app.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(ASSISTANT_NAME) listens only once you start it: with the talk button or the Action Button, until you press again or stop talking, or with hands-free, until you turn that off. What you say to it goes to your own Mac, and nowhere else.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -43,11 +50,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<array>
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).check</string>
 	</array>
-	<!-- "audio": so an answer that has begun, or is coming into headphones, goes on with the phone locked. "fetch": that look. -->
+	<!-- "audio": so an answer that has begun, or is coming into headphones, goes on with the phone locked. "fetch": that look.
+	     "location": so the one look after iOS says the phone has moved works with the app closed (LocationSync.swift). Nothing uses it before a yes. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>fetch</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

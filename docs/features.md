@@ -285,8 +285,8 @@ set up...".
   they picked, over Tailscale. Claude never hears it, and it's in no backup. It isn't a
   safety service: a phone that's off or out of signal says nothing.
 - **On and off:** `./setup.sh open family map`. Off deletes everything it kept. "Stop
-  sharing my location", said on a phone, stops it for whoever said it. *Not tried on a real
-  phone yet.*
+  sharing my location", said on a phone, stops it for whoever said it. The phone's side is in
+  [The family map, on the phone](location.md). *Not tried on a real phone yet.*
 
 ## Talking hands-free
 

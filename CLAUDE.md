@@ -23,6 +23,7 @@ recommend, warn once when something is risky, and then do what the owner picks.
 | What each other person here may have, adding and taking off | `docs/household.md` |
 | The phone, the house, hands-free | `docs/phone.md`, `docs/iphone-app.md`, `docs/home-assistant.md`, `docs/hands-free.md` |
 | What can be added, and what each thing costs and needs | `docs/features.md` |
+| The family map, on somebody's phone | `docs/location.md` |
 | Drive times, and reminders to leave | `docs/traffic.md` |
 | The globe, and the outside program behind it | `docs/globe.md` |
 | A floor plan of their home, which you'd build with them | `docs/floor-plan.md`. Work in the folder it says, not in this one |

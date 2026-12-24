@@ -23,6 +23,8 @@ final class AudioPlayer: ObservableObject {
     var letGo: () -> Void = { SoundSession.shared.letGo() }
 
     private var clips: [(id: String, clip: SoundClip)] = []
+    /// Heard once at most, then gone.
+    private var once: Set<String> = []
     private var stream: Sounding?
     private var interrupted = false
     private var round = 0
@@ -45,7 +47,7 @@ final class AudioPlayer: ObservableObject {
 
     /// Whether all of it is here to be heard again.
     func has(_ id: String) -> Bool {
-        clips.contains { $0.id == id && $0.clip.whole && !$0.clip.pcm.isEmpty }
+        !once.contains(id) && clips.contains { $0.id == id && $0.clip.whole && !$0.clip.pcm.isEmpty }
     }
 
     /// Whether any of it is.
@@ -56,6 +58,9 @@ final class AudioPlayer: ObservableObject {
 
     /// What's being heard at this moment.
     var wave: [Float]? { state == .playing ? stream?.wave : nil }
+
+    /// This one isn't to be heard again.
+    func hearOnce(_ id: String) { once.insert(id) }
 
     func forget(_ id: String) { clips.removeAll { $0.id == id && id != message } }
 
@@ -84,7 +89,9 @@ final class AudioPlayer: ObservableObject {
         round += 1
         stream?.onEnd = nil
         stream?.stop()
+        let was = message
         (stream, message, state, interrupted) = (nil, nil, .idle, false)
+        if let was, once.contains(was) { forget(was) }
     }
 
     func pause() {

@@ -46,6 +46,7 @@ struct SiriAsk {
         switch how {
         case .answer(let words): return .answer(SiriAsk.short(words))
         case .question(let words): return .over("It needs a yes or no first: \(words) Open the app to answer.")
+        case .inside: return .over("That's only shown in the app. Open it to see.")
         case .later: return .over(tells ? "Still working on it. You'll get a notification when it's done." : "Still working on it. The answer will be in the app.")
         case .no: return .over("That didn't work out. Open the app to see it.")
         }

@@ -27,12 +27,16 @@ final class Conversation: ObservableObject {
     static let worthKeeping = 1.5
     /// How long after they last talked finished jobs are still told out loud.
     static let talkedLately: TimeInterval = 600
+    /// How long an answer nobody keeps stays on the screen. The Mac forgets it as soon.
+    static let privateFor: Double = 120
 
     /// What came of something asked from outside the app (SiriAsk).
     enum Outside: Equatable {
         case answer(String)
         /// It wants a yes or no first.
         case question(String)
+        /// Where somebody is: only the app itself shows that.
+        case inside
         case later
         case no
     }
@@ -63,6 +67,8 @@ final class Conversation: ObservableObject {
     /// Whether somebody is saying something hands-free now. An answer waits for them to finish.
     var isHearing: () -> Bool = { false }
     var ended: ((_ id: String, _ words: Bool, _ how: SafeSend.Over) -> Void)?
+    /// An answer with where somebody is in it, or that changed who sees them, is over.
+    var wasPrivate: (() -> Void)?
 
     let settings: SettingsStore
     let player: AudioPlayer
@@ -88,6 +94,8 @@ final class Conversation: ObservableObject {
     private var toStop: Set<String> = []
     /// What was heard hands-free, in memory only.
     private var overheard: [String: Data] = [:]
+    /// Messages with something in them that's kept nowhere, not here either.
+    private var alone: Set<String> = []
     private var newestBefore = ""
     private var offered: Set<String> = []
     private var micFor: Question?
@@ -164,7 +172,7 @@ final class Conversation: ObservableObject {
         fetch?.cancel()
         going.values.forEach { $0.cancel() }
         (feed, fetch, going, offered, finished, toldAbout) = (nil, nil, [:], [], [], [])
-        (had, toStop, tellAgain, overheard) = ([:], [], .distantPast, [:])
+        (had, toStop, tellAgain, overheard, alone) = ([:], [], .distantPast, [:], [])
         for id in outside.keys { outside[id] = .some(.no) }
         late = [:]
         dropMic()
@@ -195,6 +203,7 @@ final class Conversation: ObservableObject {
 
     func cameBack() {
         onScreen = true
+        for t in turns where t.isPrivate && !t.isOn { clearSoon(t.id) }
         ears?.end(letGo: player.state == .idle)
         if store.waiting {
             store.load(now: now())
@@ -213,6 +222,8 @@ final class Conversation: ObservableObject {
 
     func wentAway() {
         onScreen = false
+        clearPrivate()
+        for i in turns.indices where turns[i].isPrivate { turns[i].pieces = [] }        // one that isn't over: not in iOS's picture of the app
         feed?.cancel()
         feed = nil
         if mic != .shut, !micByButton { cutOff() }
@@ -257,7 +268,7 @@ final class Conversation: ObservableObject {
             guard mine == whose else { return }
             thread.newest(page)
             turns.removeAll { t in
-                guard case .over = t.state else { return false }
+                guard case .over = t.state, !t.isPrivate else { return false }
                 return thread.has(t.id)
             }
             settings.saw(nil)
@@ -308,6 +319,7 @@ final class Conversation: ObservableObject {
 
     private func begin(_ p: Pending, posted: Bool = false, said: Date? = nil) {
         hush()
+        clearPrivate()
         left = nil
         newest = p.id
         had[p.id] = nil
@@ -350,7 +362,7 @@ final class Conversation: ObservableObject {
         let said: Outside
         switch how {
         case .lostTouch: said = .later                                  // it's asked for again when the app is opened
-        case .ended(.answered), .ended(.stopped): said = words.isEmpty ? .no : .answer(words)
+        case .ended(.answered), .ended(.stopped): said = alone.contains(id) ? .inside : words.isEmpty ? .no : .answer(words)
         default: said = .no
         }
         if outside[id] != nil { outside[id] = .some(said) }
@@ -417,6 +429,15 @@ final class Conversation: ObservableObject {
                 }
             }
         case .said(let words): change(id) { $0.pieces.append(.init(mine: false, words: words)) }
+        case .heardPrivately(let words):      // not in the store: what's sent again, if it comes to that, is what they said
+            isAlone(id)
+            guard !words.isEmpty else { break }
+            change(id) { t in
+                if t.pieces.first?.mine == true { t.pieces[0] = .init(mine: true, words: words) } else { t.pieces.insert(.init(mine: true, words: words), at: 0) }
+            }
+        case .saidPrivately(let words):
+            isAlone(id)
+            change(id) { $0.pieces.append(.init(mine: false, words: words)) }
         case .sound(let rate): player.clip(id).rate(rate)
         case .pcm(let sound):
             player.clip(id).add(sound)
@@ -436,14 +457,50 @@ final class Conversation: ObservableObject {
         }
     }
 
+    // MARK: what's kept nowhere
+
+    private func isAlone(_ id: String) {
+        alone.insert(id)
+        player.hearOnce(id)
+        change(id) { $0.isPrivate = true }
+    }
+
+    /// Off the screen, those that are over: the conversation has what the Mac keeps in their place.
+    private func clearPrivate(_ which: String? = nil) {
+        for t in turns where t.isPrivate && (which == nil ? !t.isOn : which == t.id) {
+            var broke = t.isOn
+            if case .waits = t.state { broke = true }
+            if broke {                        // it may be sent or asked for again: what they said stays for that, and what was answered goes
+                change(t.id) { $0.pieces.removeAll { !$0.mine } }
+                continue
+            }
+            turns.removeAll { $0.id == t.id }
+            if player.message != t.id { player.forget(t.id) }
+            if left?.id == t.id { left = nil }
+        }
+    }
+
+    private func clearSoon(_ id: String) {
+        guard onScreen else { return }        // it's still to be seen
+        Task {
+            await sleep(Conversation.privateFor)
+            clearPrivate(id)
+        }
+    }
+
     private func over(_ id: String, _ how: SafeSend.Over) {
         defer {
+            if alone.contains(id) {
+                clearSoon(id)
+                if how != .lostTouch { wasPrivate?() }
+            }
             finished()
             if going.isEmpty, player.state == .idle { ears?.end(letGo: true) }
         }
         guard let p = store[id] else { return }
         tellOutside(id, how)
-        defer { if !p.tells { ended?(id, p.words != nil, how) } }
+        let taken = p.words != nil || alone.contains(id)
+        defer { if !p.tells { ended?(id, taken, how) } }
         if asking?.message == id, how != .lostTouch { asking = nil }
         if player.knows(id), how != .lostTouch { player.clip(id).end(whole: false) }
         if p.tells {
@@ -461,7 +518,7 @@ final class Conversation: ObservableObject {
             if case .refused(let e) = how { settings.saw(e) }
             return
         }
-        if let heard = p.how, how != .lostTouch, p.words == nil || heard.source == .follow && how == .ended(.nothing),
+        if let heard = p.how, how != .lostTouch, !taken || heard.source == .follow && how == .ended(.nothing),
            heard.locked || heard.source == .follow || [.ended(.answered), .ended(.stopped), .ended(.nothing)].contains(how) {
             return neverMind(p, heard, how)
         }
@@ -476,7 +533,7 @@ final class Conversation: ObservableObject {
                 tellWhatFinished()
             }
         case .ended(.nothing):
-            if p.words == nil, p.spoken >= Conversation.worthKeeping { return wait(p, .noWords) }
+            if !taken, p.spoken >= Conversation.worthKeeping { return wait(p, .noWords) }
             forget(id)
             note = "I didn't catch that."
         case .ended(.lost), .ended(.trouble): wait(p, .lost)
@@ -819,7 +876,7 @@ final class Conversation: ObservableObject {
             player.play(message)
             return
         }
-        guard let message, now().timeIntervalSince(at) < PendingStore.sameId, let client = settings.makeClient() else { return read(row, words) }
+        guard let message, !alone.contains(message), now().timeIntervalSince(at) < PendingStore.sameId, let client = settings.makeClient() else { return read(row, words) }
         getting = row
         fetch = Task {
             player.forget(message)
