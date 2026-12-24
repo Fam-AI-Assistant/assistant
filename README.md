@@ -1,4 +1,4 @@
-# A home assistant for your own Mac
+# A family AI assistant on your own Mac
 
 It runs on a Mac you own, with your own Claude plan. You talk to it out loud
 (hold a key, talk, let go) or type to it on a page in your browser, and it
