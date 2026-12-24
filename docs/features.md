@@ -277,7 +277,8 @@ set up...".
 - **It needs:** the assistant's app on each phone, in a version that can show the map: setup
   asks about it only once somebody's phone has one. Then each person's own yes, on their
   own phone, and the names of who may see them. A child's is yours to turn on.
-- **It costs:** nothing, and some of each phone's battery. An app put on with a free Apple
+- **It costs:** nothing, and some of each phone's battery, more if you share drives: GPS
+  is on while a phone is in a car, and only then. An app put on with a free Apple
   account stops after seven days, and so does this. With one, nothing can be pushed, so an
   alert waits in the app, or comes as an email that only says to look there: we'd leave
   alerts off.

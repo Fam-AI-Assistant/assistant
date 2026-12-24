@@ -366,12 +366,12 @@ class TheProject(unittest.TestCase):
     def test_it_says_why_it_asks_where_the_phone_is(self):
         """Without these words iOS never asks, and without "location" among the modes the app stops the moment it watches."""
         said = plistlib.loads((app.REPO / "ios/AssistantApp/Info.plist").read_bytes())
-        for key in ("NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSFaceIDUsageDescription"):
+        for key in ("NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSMotionUsageDescription", "NSFaceIDUsageDescription"):
             self.assertTrue(said[key])
         self.assertEqual(said["UIBackgroundModes"], ["audio", "fetch", "location"])
         told = plistlib.loads((app.REPO / "ios/AssistantApp/PrivacyInfo.xcprivacy").read_bytes())
         self.assertEqual([(d["NSPrivacyCollectedDataType"], d["NSPrivacyCollectedDataTypeTracking"]) for d in told["NSPrivacyCollectedDataTypes"]],
-                         [("NSPrivacyCollectedDataTypePreciseLocation", False)])
+                         [("NSPrivacyCollectedDataTypePreciseLocation", False), ("NSPrivacyCollectedDataTypeFitness", False)])
 
     def test_it_has_the_listeners_place_once(self):
         self.assertEqual((app.REPO / "ios/project.yml").read_text().count(app.ENGINE_GOES), 1)

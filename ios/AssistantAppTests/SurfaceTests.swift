@@ -11,11 +11,13 @@ class SurfaceCase: XCTestCase {
     var surface: Surface!
     var settings: SettingsStore!
     var blind = false
+    /// How long it meant to wait, each time.
+    var naps: [Double] = []
     private var watch: AnyCancellable?
 
     override func setUp() async throws {
         TalkingMac.start()
-        blind = false
+        (blind, naps) = (false, [])
         TalkingMac.does["GET /screen"] = { _ in .begins([]) }
         TalkingMac.does["GET /document"] = { _ in SurfaceCase.gives(["up": false]) }
         TalkingMac.does["GET /home"] = { _ in SurfaceCase.gives(["mark": "none", "tiles": []]) }
@@ -28,7 +30,7 @@ class SurfaceCase: XCTestCase {
         settings = SettingsStore(kept: .init(ready: { true }, read: { data.map(KeychainHelper.Found.item) ?? .nothing },
                                              write: { data = $0; return true }, delete: { data = nil; return true }),
                                  client: { BridgeClient(host: $0.host, port: $0.port, key: key, session: session) })
-        surface = Surface(settings: settings, sleep: { s in try? await Task.sleep(nanoseconds: UInt64(min(s, 0.02) * 1e9)) },
+        surface = Surface(settings: settings, sleep: { [weak self] s in self?.naps.append(s); try? await Task.sleep(nanoseconds: UInt64(min(s, 0.02) * 1e9)) },
                           load: { MadeUpSite.load($0, $1) })
         var last: String?
         watch = surface.$layers.receive(on: DispatchQueue.main).sink { [weak self] layers in

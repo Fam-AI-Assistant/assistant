@@ -37,7 +37,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>To show where you are to the people you picked, and nobody else. It goes to the Mac $(ASSISTANT_NAME) runs on. You can stop any time, in the app.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>So that the people you picked see where you are when $(ASSISTANT_NAME) isn't open too. It looks when you've moved a good way, or come to or left a place, and goes only to the Mac it runs on. You can stop any time, in the app.</string>
+	<string>So that the people you picked see where you are when $(ASSISTANT_NAME) isn't open too. It looks when you've moved a good way, or come to or left a place, and on a drive if you share those. It goes only to the Mac it runs on. You can stop any time, in the app.</string>
+	<!-- Asked only in a house that shares drives, and after a yes to that (LiveDrive.swift). -->
+	<key>NSMotionUsageDescription</key>
+	<string>To tell when this phone is in a car, so your drives show to the people you picked, and GPS stays off the rest of the time. Nothing else about how you move is looked at.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>$(ASSISTANT_NAME) listens only once you start it: with the talk button or the Action Button, until you press again or stop talking, or with hands-free, until you turn that off. What you say to it goes to your own Mac, and nowhere else.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -51,7 +54,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 		<string>$(PRODUCT_BUNDLE_IDENTIFIER).check</string>
 	</array>
 	<!-- "audio": so an answer that has begun, or is coming into headphones, goes on with the phone locked. "fetch": that look.
-	     "location": so the one look after iOS says the phone has moved works with the app closed (LocationSync.swift). Nothing uses it before a yes. -->
+	     "location": so the one look after iOS says the phone has moved works with the app closed (LocationSync.swift), and so does a drive (LiveDrive.swift). Nothing uses it before a yes. -->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

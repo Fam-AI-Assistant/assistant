@@ -42,6 +42,10 @@ After the yes, iOS asks its own questions. Choose **Allow While Using App**, the
 **Change to Always Allow**. With *While Using* alone the dot moves only while the
 app is open. With *Precise Location* off it's a wide circle, and never at a place.
 
+If your card said drives are shared too, iOS asks one more thing after that, or
+the next time you open the app: *Motion & Fitness*. The app uses it only to tell when the phone is in a
+car. Say no and there's still a dot, but no speed and no drives.
+
 ## Seeing the map
 
 Press the squares at the top, then *The family map*, or ask "Where's Alex?". The
@@ -52,9 +56,27 @@ last heard from. A gray dot is an old one.
 not sharing, not sharing with you, or a phone that has been silent for three
 days.
 
+Where drives are shared, somebody in a car has a car for a dot, with their speed and
+the line of the drive so far. The map is asked for again every fifteen seconds then,
+and every minute the rest of the time.
+
 A grown-up can save up to ten places, with *Add a place*, and ask to be told when
 somebody gets to one or leaves it. About another grown-up, that person has to say
 yes to it first.
+
+## Drives
+
+Only in a house that shares them, and only for somebody whose own card said so.
+*Drives*, under the map, lists the drives of the last days: when, how far, how long and
+the fastest. Press one to see where it went. How many days they're kept is on the card.
+
+- **It's numbers, never marks.** Nothing says a drive was good or bad, or too fast.
+- **A phone can't tell who's driving.** Riding along looks the same.
+- **The first stretch is often missing.** iOS wakes the app once the phone has gone
+  about half a kilometer, and only then does it ask whether it's in a car. A short
+  drive may not show at all.
+- **It's there ten minutes after it ends**, so a stop for gas doesn't make it two.
+- A bus or a taxi is a car to a phone. A train can be one too.
 
 ## Stopping
 
@@ -75,14 +97,26 @@ and then every month. Two weeks without opening it and the sharing ends by itsel
 - **When it looks:** when iOS says the phone has moved about half a kilometer, has
   come to or left somewhere it stays, or has crossed the edge of a saved place, and
   when the app is opened. It uses Wi-Fi and cell towers, not GPS, so the dot jumps
-  and can be a street off. In between, nothing runs.
+  and can be a street off. In between, nothing runs, but on a drive that's shared.
+- **GPS, only on a drive that's shared:** it goes on once the phone says it's in a car.
+  It goes off a minute after you walk, five minutes after the car stops for good, or
+  when nothing has moved for ten. It needs *Always*, *Precise Location* and *Motion &
+  Fitness*. While it's on, iOS may show that in its own way, and the app's Settings
+  say *GPS: On, for this drive*.
+- **What GPS takes:** we guess 4 to 8 percent of the battery for an hour's driving,
+  unplugged. It's a guess until somebody tries it on a real phone.
+- **A low battery:** at 20 percent, or in Low Power Mode, it looks and sends less often
+  on a drive. At 15 GPS goes off, and moves are told of 15 minutes apart, then 20 at 10
+  percent and 30 at 5. Coming to a saved place, or leaving one, is told of at once all the same.
+  On a charger none of this counts.
 - **When it says it's still there:** when iOS lets the closed app look in, which can
   be hours apart. A phone that lies on a desk all day may go gray.
 - **Swiped away:** an app you swipe out of the app switcher may not be woken until
   you open it again. Apple doesn't promise either way.
 - **A free Apple account:** the app stops after seven days, and so does the dot,
   until it's put on again.
-- **No signal:** what it saw waits on the phone, for a day at most.
+- **No signal:** what it saw waits on the phone, for a day at most, and about five hours
+  of driving.
 
 ## Where it goes
 
@@ -102,6 +136,7 @@ never says it: it says to open the app.
 |---|---|
 | Nothing about a map in the app | It's off at the Mac, or not offered to you. Close the app and open it again after switching it on |
 | "Location is switched off for this app" | iOS's Settings, then Apps, the assistant, Location, *Always* |
+| No speed and no drives, in a house that shares them | In iOS's Settings for the app: Location on *Always* with *Precise Location*, and *Motion & Fitness* on. Then a battery over 15 percent, or a charger |
 | A dot that's hours old | Open the app on that phone. Check that Tailscale is on there |
 | "Your sharing is on another phone of yours" | Stop it on that one first. Only one phone of yours says where you are |
 | "This changed while you were reading it" | Somebody was added or has a new phone. Read the page again |

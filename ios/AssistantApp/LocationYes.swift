@@ -31,7 +31,7 @@ enum SharingWords {
     static func seen(_ card: SharingNow.Card) -> String {
         card.drives
             ? "They'll see where you are, how fresh that is, your battery, how fast you're going in a car, and each drive: its route, miles, minutes and top speed. "
-              + "The phone can't tell whether you're driving or riding along."
+              + "The phone can't tell whether you're driving or riding along. In a car it uses GPS, so a long drive takes some of its battery."
             : "They'll see where you are, how fresh that is, and your battery."
     }
 
@@ -56,6 +56,16 @@ enum SharingWords {
         case true?: return nil
         case false?: return "\(mine ? "Your" : "\(owner)'s") Mac's disk isn't locked (FileVault is off), so whoever has that Mac could read what's on it, this too."
         case nil: return "Whether \(mine ? "your" : "\(owner)'s") Mac's disk is locked couldn't be told."
+        }
+    }
+
+    /// What's in the way of their drives, on this phone.
+    static func motion(_ access: ChipAccess) -> String? {
+        switch access {
+        case .on: return nil
+        case .off: return "Motion & Fitness is switched off for this app in iOS's Settings. This phone can't tell when it's in a car without it, so your speed and drives aren't shown."
+        case .none: return "This device can't tell when it's in a car, so its speed and drives aren't shown."
+        case .notAsked: return "iOS hasn't been asked yet whether this app may know when the phone is in a car. Until then your speed and drives aren't shown."
         }
     }
 
@@ -404,9 +414,10 @@ struct SharingPage: View {
 
     @ViewBuilder
     private var standing: some View {
-        if let words = SharingWords.access(location.access, precise: location.isPrecise) {
+        let words = [SharingWords.access(location.access, precise: location.isPrecise), location.sharesDrives ? SharingWords.motion(location.motion) : nil].compactMap { $0 }
+        if !words.isEmpty {
             Section {
-                Text(words)
+                ForEach(words, id: \.self) { Text($0) }
                 Link("Open iOS's Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
             } header: { Text("On this phone") }
         }

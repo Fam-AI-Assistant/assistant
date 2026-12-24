@@ -86,6 +86,38 @@ final class FamilyMapTests: MapPhoneCase {
         XCTAssertEqual(DotWords.initials("Alex van Doe"), "AV")
     }
 
+    func testInACarItSaysHowFastAndNoMore() {
+        let now = Date(timeIntervalSince1970: 1_798_000_000), t = now.timeIntervalSince1970
+        var d = dot(since: t - 10, heard: t - 10)
+        (d.car, d.speed) = (true, 20)
+        XCTAssertTrue(d.isDriving)
+        XCTAssertEqual(DotWords.line(d, me: false, now: now), "In a car, going \(DriveWords.speed(20)). Heard from just now.")
+        d.speed = nil
+        XCTAssertEqual(DotWords.line(d, me: false, now: now), "In a car. Heard from just now.")
+        (d.speed, d.car) = (20, false)
+        XCTAssertFalse(DotWords.line(d, me: false, now: now).contains("car"))
+        var old = dot(since: t - 3000, heard: t - 2400, old: true)
+        old.car = true
+        XCTAssertFalse(old.isDriving)
+        XCTAssertFalse(DotWords.line(old, me: false, now: now).contains("In a car"))
+    }
+
+    func testWhileSomebodyIsInACarTheMapIsAskedForMoreOften() async {
+        await share()
+        var driving = page
+        var people = page["people"] as! [[String: Any]]
+        people[1]["dot"] = (people[1]["dot"] as! [String: Any]).merging(["speed": 20.5, "car": true, "line": [[-30.5, -120.25], [-30.6, -120.25]]] as [String: Any]) { $1 }
+        driving["people"] = people
+        mac["look"] = { _ in SurfaceCase.gives(driving) }
+        surface.cameBack()
+        surface.openMap()
+        await until("it's up") { surface.top?.what == "map" && surface.top != .map(.blank) }
+        guard case .map(let got)? = surface.top else { return XCTFail("it isn't") }
+        XCTAssertEqual(got.people[1].dot?.line?.count, 2)
+        XCTAssertTrue(got.people[1].dot?.isDriving == true)
+        await until("sooner than a minute") { naps.contains(Surface.freshOnTheRoad) }
+    }
+
     func testEverybodyIsInTheFirstView() {
         let two = MapPage(people: [.init(id: "a", name: "A", me: true, dot: dot(heard: 1, lon: -120)), .init(id: "b", name: "B", me: false, dot: dot(heard: 1, lon: -119)),
                                    .init(id: "c", name: "C", me: false, dot: nil)], places: [], news: 0)

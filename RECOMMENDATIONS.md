@@ -264,6 +264,13 @@ my location" on your own phone stops it for everybody, locked or not, before the
 it, and nothing keeps that it was said. Nobody is messaged, and the assistant won't say when
 or why somebody stopped. A child can't stop it by themselves, and is told who can.
 
+**GPS is on only in a car, and a drive is numbers** (`LiveDrive.swift` and `DriveMap.swift`
+in the app, `live_drive.py`). A phone uses GPS only if its owner's own card said drives, you
+still share them, and its motion chip says it's in a car. It goes off by itself, and at 15
+percent of battery. The app shows how far, how long and how fast, and never says a drive was
+good or bad, since a phone can't tell who's driving. Without this, the map would empty
+everybody's battery, and somebody riding along would be told off for it.
+
 **Where people are is kept short, and only here** (`location.py`, `backups.py`,
 `hooks.py`). It keeps each person's latest spot, and deletes it after three silent days, or
 at once when they stop, unless they'd rather it ran out by itself. Of where they were before

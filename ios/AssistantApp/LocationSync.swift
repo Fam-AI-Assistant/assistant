@@ -13,6 +13,8 @@ struct Fix: Equatable {
     let lat, lon: Double
     /// How far off it may be, in meters.
     let acc: Double
+    /// In meters a second. Nil: it wasn't measured.
+    var speed: Double?
 }
 
 /// A saved place, as the Mac says it to a phone that watches for it. It has no name here.
@@ -38,10 +40,12 @@ protocol Whereabouts: AnyObject {
     func watch(_ places: [WatchedPlace])
     /// Where it is now, once.
     func look()
+    /// Where it is all the time, by GPS (LiveDrive.swift).
+    func gps(_ on: Bool)
     func stop()
 }
 
-/// Apple's. The cheap signals only: iOS wakes the app when the phone has moved
+/// Apple's. The cheap signals, and GPS only on a drive that's shared: iOS wakes the app when the phone has moved
 /// about half a kilometer, has come to or left somewhere it stays, or crosses
 /// the edge of a saved place. In between, nothing runs.
 @MainActor
@@ -62,6 +66,8 @@ final class ApplesWhereabouts: NSObject, Whereabouts, CLLocationManagerDelegate 
         return m
     }()
     private var asking = false
+    /// A look was asked for, and iOS hasn't answered.
+    private var isLooking = false
 
     var access: LocationAccess {
         switch manager.authorizationStatus {
@@ -104,10 +110,20 @@ final class ApplesWhereabouts: NSObject, Whereabouts, CLLocationManagerDelegate 
         }
     }
 
-    func look() { manager.requestLocation() }
+    func look() {
+        isLooking = true
+        manager.requestLocation()
+    }
+
+    func gps(_ on: Bool) {
+        manager.activityType = on ? .automotiveNavigation : .other
+        manager.desiredAccuracy = on ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
+        manager.pausesLocationUpdatesAutomatically = !on          // iOS wouldn't start them again by itself. LiveDrive ends them
+        if on { manager.startUpdatingLocation() } else { manager.stopUpdatingLocation() }
+    }
 
     func stop() {
-        manager.stopUpdatingLocation()
+        gps(false)
         manager.stopMonitoringSignificantLocationChanges()
         manager.stopMonitoringVisits()
         manager.monitoredRegions.filter { $0.identifier.hasPrefix(ApplesWhereabouts.mark) }.forEach { manager.stopMonitoring(for: $0) }
@@ -118,14 +134,23 @@ final class ApplesWhereabouts: NSObject, Whereabouts, CLLocationManagerDelegate 
 
     nonisolated func locationManager(_: CLLocationManager, didUpdateLocations got: [CLLocation]) {
         MainActor.assumeIsolated {
+            let answers = isLooking           // one asked for because of these isn't answered by them
+            if answers { isLooking = false }
             for l in got where l.horizontalAccuracy >= 0 {
-                onFix?(Fix(at: l.timestamp, lat: l.coordinate.latitude, lon: l.coordinate.longitude, acc: l.horizontalAccuracy))
+                onFix?(Fix(at: l.timestamp, lat: l.coordinate.latitude, lon: l.coordinate.longitude, acc: l.horizontalAccuracy,
+                           speed: l.speed >= 0 ? l.speed : nil))
             }
-            onLooked?()
+            if answers { onLooked?() }
         }
     }
 
-    nonisolated func locationManager(_: CLLocationManager, didFailWithError _: Error) { MainActor.assumeIsolated { onLooked?() } }
+    nonisolated func locationManager(_: CLLocationManager, didFailWithError _: Error) {
+        MainActor.assumeIsolated {
+            guard isLooking else { return }
+            isLooking = false
+            onLooked?()
+        }
+    }
 
     nonisolated func locationManager(_: CLLocationManager, didVisit v: CLVisit) {
         MainActor.assumeIsolated {
@@ -172,8 +197,9 @@ struct MapAsk: Codable, Equatable {
     var open: Bool?
     var name: String?, lat: Double?, lon: Double?, radius: Int?, place: String?
     var about: String?, when: String?, alert: String?, news: [String]?
+    var drive: String?
 
-    private enum CodingKeys: String, CodingKey { case what = "do", said, signature, who, forget, child, points, open, name, lat, lon, radius, place, about, when, alert, news }
+    private enum CodingKeys: String, CodingKey { case what = "do", said, signature, who, forget, child, points, open, name, lat, lon, radius, place, about, when, alert, news, drive }
 }
 
 /// Where this phone was, or with no spot in it, that it's still there.
@@ -182,6 +208,8 @@ struct MapPoint: Codable, Equatable {
     var lat: Double?, lon: Double?, acc: Double?, precise: Bool?
     var battery: Int?
     var charging, low: Bool
+    /// Only on a drive that's shared: how fast, in meters a second, and whether it's in the car just then.
+    var speed: Double?, car: Bool?
 }
 
 private struct MapHead: Decodable {
@@ -282,6 +310,8 @@ struct SharingKept: Codable, Equatable {
     var before: SharingYes?
     /// The newest spot there's been, by its time.
     var last = 0.0
+    /// The Mac keeps this phone's drives: the house shares them, and so did the yes.
+    var drives: Bool?
     /// The Mac has heard that iOS's own switch is off.
     var saidLost = false
     /// When the Mac first said it doesn't know this phone.
@@ -346,17 +376,18 @@ struct PhonePower: Equatable {
 /// Nothing is asked of iOS, and nothing is watched, until somebody has said yes
 /// on this phone (LocationYes.swift) and the Mac has taken it. A stop holds here
 /// the moment it's pressed, signal or not: what wasn't sent is gone, the
-/// watching ends, and the Mac is told before it hears anything else.
+/// watching ends, GPS too, and the Mac is told before it hears anything else.
 @MainActor
 final class LocationSync: ObservableObject {
     enum Sheet: String, Identifiable { case card, sharing; var id: String { rawValue } }
     /// What's over the map, of its own.
-    enum MapSheet: String, Identifiable { case alerts, places, add; var id: String { rawValue } }
+    enum MapSheet: String, Identifiable { case alerts, places, add, drives; var id: String { rawValue } }
     /// What came of asking for Face ID or the passcode.
     enum Proof { case yes, no, noPasscode }
 
-    /// As many as wait here, and for how long. The Mac takes nothing older.
-    static let most = 100
+    /// As many as go in one report, as many as wait here (some five hours on the road), and for how long. The Mac takes nothing older.
+    static let most = 200
+    static let waitMost = 2000
     static let oldest: TimeInterval = 86_400
     /// A "still here" on top of another this soon says nothing.
     static let apart: TimeInterval = 60
@@ -367,6 +398,9 @@ final class LocationSync: ObservableObject {
     @Published private(set) var how: SharingNow? { didSet { offers?(how?.looks == true) } }
     @Published private(set) var access = LocationAccess.notAsked
     @Published private(set) var isPrecise = true
+    @Published private(set) var motion = ChipAccess.notAsked
+    /// GPS is on, for a drive.
+    @Published private(set) var driving = false
     @Published private(set) var busy = false
     /// Why something here didn't work.
     @Published var note: String?
@@ -380,6 +414,9 @@ final class LocationSync: ObservableObject {
 
     let settings: SettingsStore
     private let spot: Whereabouts
+    private let chip: MotionChip
+    private var drive: LiveDrive!
+    private let isUp: () -> Bool
     private let store: SharingKept.Store
     private let reminder: SharingReminder
     private let prove: (String) async -> Proof
@@ -397,18 +434,28 @@ final class LocationSync: ObservableObject {
     private var round = 0
     private var looking: Task<Void, Never>?
     private var looks = 0
+    /// When the Mac last had a spot from here, and when one from a drive last went.
+    private var told: Date?, toldDrive: Date?
     private var offered = false
     private var awake = UIBackgroundTaskIdentifier.invalid
     private var watch: Any?
 
-    init(settings: SettingsStore, spot: Whereabouts, store: SharingKept.Store = .live, reminder: SharingReminder = .live,
+    init(settings: SettingsStore, spot: Whereabouts, chip: MotionChip? = nil, store: SharingKept.Store = .live, reminder: SharingReminder = .live,
          prove: @escaping (String) async -> Proof = Unlocking.prove, power: @escaping () -> PhonePower = { MainActor.assumeIsolated { PhonePower.now } },
          now: @escaping () -> Date = { Date() },
+         isUp: @escaping () -> Bool = { MainActor.assumeIsolated { UIApplication.shared.applicationState != .background } },
          sleep: @escaping (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) {
         (self.settings, self.spot, self.store, self.reminder, self.prove, self.power, self.now, self.sleep) = (settings, spot, store, reminder, prove, power, now, sleep)
+        (self.chip, self.isUp) = (chip ?? ApplesMotion(), isUp)
         whose = settings.pairing?.key
+        drive = LiveDrive(chip: self.chip, gps: { [weak spot] in spot?.gps($0) }, may: { [weak self] in self?.mayDrive == true }, power: power, now: now, sleep: sleep)
+        drive.changed = { [weak self] in self?.driving = $0 }
+        drive.over = { [weak self] in self?.look() }
         spot.onFix = { [weak self] in self?.came($0) }
-        spot.onMove = { [weak self] in self?.look() }
+        spot.onMove = { [weak self] in
+            self?.look()
+            self?.isItADrive(LiveDrive.tries)
+        }
         spot.onLooked = { [weak self] in self?.looks += 1 }
         spot.onAccess = { [weak self] in self?.accessChanged() }
         watch = settings.$held.sink { [weak self] held in MainActor.assumeIsolated { self?.pairedAs(held.pairing?.key) } }
@@ -422,6 +469,7 @@ final class LocationSync: ObservableObject {
         guard kept.on else { return }
         (access, isPrecise) = (spot.access, spot.isPrecise)
         spot.watch(kept.places)
+        isItADrive(LiveDrive.tries)           // iOS may have closed it on the road
     }
 
     private func load() {
@@ -435,6 +483,7 @@ final class LocationSync: ObservableObject {
             if late, kept.on {
                 (access, isPrecise) = (spot.access, spot.isPrecise)
                 spot.watch(kept.places)
+                isItADrive(LiveDrive.tries)
             }
         }
     }
@@ -459,6 +508,8 @@ final class LocationSync: ObservableObject {
     private func drop() {
         round += 1
         let owes = kept.owes
+        drive.stop()
+        (told, toldDrive) = (nil, nil)
         if kept.on || kept.yes != nil { spot.stop() }
         looking?.cancel()
         kept = SharingKept()
@@ -466,6 +517,7 @@ final class LocationSync: ObservableObject {
         save()
         reminder.set(nil)
         how = nil
+        letSleep()
     }
 
     // MARK: the app is opened
@@ -477,8 +529,10 @@ final class LocationSync: ObservableObject {
         await refresh()
         guard kept.on else { return }
         if access == .notAsked { spot.ask() }
+        askChip()
         stillHere()
         look()
+        isItADrive()
     }
 
     /// iOS let the closed app look in.
@@ -486,6 +540,7 @@ final class LocationSync: ObservableObject {
         load()
         guard !waiting, kept.on || !kept.owes.isEmpty else { return }
         stillHere()
+        isItADrive()
         send()
         await sending?.value
     }
@@ -627,6 +682,7 @@ final class LocationSync: ObservableObject {
                 round += 1                    // whatever was asked before it is out of date
                 kept.before = nil
                 let began = !kept.on && new.shares
+                if yes.size != "drives" { kept.drives = nil }       // less than before, whatever the Mac said last
                 if began { (kept.on, kept.points, kept.last) = (true, [], Double(yes.at)) }
                 took(.go(new))
                 if began {
@@ -679,9 +735,15 @@ final class LocationSync: ObservableObject {
 
     /// One thing asked or changed there, after whatever the Mac hasn't heard. Nil: it wasn't taken, and `note` says why.
     func change<T: Decodable & Sendable>(_ what: MapAsk) async -> T? {
-        guard !busy, let client = settings.makeClient() else { return nil }
+        guard !busy else { return nil }
         busy = true
         defer { busy = false }
+        return await tell(what)
+    }
+
+    /// The same, for something that's only looked at.
+    func tell<T: Decodable & Sendable>(_ what: MapAsk) async -> T? {
+        guard let client = settings.makeClient() else { return nil }
         note = nil
         do {
             try await settle()
@@ -694,6 +756,7 @@ final class LocationSync: ObservableObject {
             case .no(let why): note = LocationSync.words(why)
             }
         } catch {
+            guard !Task.isCancelled else { return nil }          // the page it was for has gone
             heard(error)
             note = (error as? DoorError ?? .trouble).words
         }
@@ -791,12 +854,64 @@ final class LocationSync: ObservableObject {
         let t = now()
         if fix.at > t { fix.at = t }
         // iOS hands over the last one it knew first. One from before the yes, or older than what the Mac has, is no news.
-        guard fix.at.timeIntervalSince1970 > kept.last else { return stillHere() }
+        guard fix.at.timeIntervalSince1970 > kept.last else { return drive.on ? () : stillHere() }
+        var going: (speed: Double?, car: Bool)?
+        if drive.on {
+            going = drive.took(fix)
+            guard going != nil else { return }
+        }
         kept.last = fix.at.timeIntervalSince1970
         var p = point(fix.at)
         (p.lat, p.lon, p.acc, p.precise) = (fix.lat, fix.lon, min(fix.acc.rounded(), 100_000), spot.isPrecise)
+        if let going {
+            (p.speed, p.car) = (going.speed.map { ($0 * 10).rounded() / 10 }, going.car)
+            let due = toldDrive.map { t.timeIntervalSince($0) >= drive.sendsEvery } ?? true
+            add(p, written: due)              // the file isn't written every ten seconds
+            guard due else { return }
+            toldDrive = t
+            return send()
+        }
         add(p)
+        // With hardly any battery left, a move by itself waits for the next one. A look is for a place's edge, or the app being open.
+        if looking == nil, let told, t.timeIntervalSince(told) < power().apart { return }
         send()
+        if looking == nil { isItADrive(LiveDrive.tries) }
+    }
+
+    // MARK: drives (LiveDrive.swift)
+
+    /// Their own yes said drives, and the house still shares them.
+    var sharesDrives: Bool { kept.on && kept.drives == true && kept.yes?.size == "drives" }
+
+    /// GPS may be used: that, the Mac still knows this phone, and iOS lets this app see both.
+    private var mayDrive: Bool {
+        sharesDrives && !waiting && settings.mayAsk && kept.refused == nil && spot.access == .always && spot.isPrecise && chip.access == .on
+    }
+
+    private func isItADrive(_ tries: Int = 1) {
+        guard mayDrive, !drive.on, !drive.isAsking else { return }
+        toldDrive = nil
+        stayAwake()
+        drive.ask(tries) { [weak self] in self?.letSleep() }
+    }
+
+    /// iOS's question about motion, once its others are answered. With less than Always and Precise there's no GPS, and nothing to ask.
+    private func askChip() {
+        motion = chip.access
+        guard sharesDrives, spot.access == .always, spot.isPrecise, motion == .notAsked, isUp() else { return }
+        chip.ask { [weak self] in
+            guard let self else { return }
+            motion = chip.access
+            isItADrive()
+        }
+    }
+
+    /// The Mac says how much of this phone it keeps.
+    private func keeps(_ size: String) {
+        guard (size == "drives") != (kept.drives == true) else { return }
+        kept.drives = size == "drives" ? true : nil
+        askChip()
+        if kept.drives == true { isItADrive() } else { drive.check() }
     }
 
     /// With no position in it. A phone at a desk all day has nothing else to say.
@@ -814,20 +929,19 @@ final class LocationSync: ObservableObject {
         return MapPoint(at: at.timeIntervalSince1970, battery: p.battery, charging: p.charging, low: p.low)
     }
 
-    private func add(_ p: MapPoint) {
+    private func add(_ p: MapPoint, written: Bool = true) {
         let from = now().timeIntervalSince1970 - LocationSync.oldest
-        kept.points = (kept.points.filter { $0.at > from } + [p]).suffix(LocationSync.most)
-        save()
+        kept.points = (kept.points.filter { $0.at > from } + [p]).suffix(LocationSync.waitMost)
+        if written { save() }
     }
 
     /// One look, with the app kept awake for it.
     private func look() {
         load()
         guard kept.on, !waiting, access == .always || access == .whileOpen else { return }
-        guard looking == nil else { return }
+        guard looking == nil, !drive.on else { return }       // on a drive GPS says it all
         stayAwake()
         let had = looks
-        spot.look()
         looking = Task {
             var waited = 0.0
             while looks == had, waited < LocationSync.lookMost, !Task.isCancelled {
@@ -837,11 +951,14 @@ final class LocationSync: ObservableObject {
             looking = nil
             send()
         }
+        spot.look()
     }
 
     private func accessChanged() {
         (access, isPrecise) = (spot.access, spot.isPrecise)
         guard kept.on else { return }
+        drive.check()
+        askChip()
         if access == .off { if !kept.saidLost { send() } } else if kept.saidLost {
             kept.saidLost = false
             save()
@@ -868,7 +985,7 @@ final class LocationSync: ObservableObject {
 
     private func deliver() async {
         settings.load()
-        for n in 0..<4 {
+        for n in 0..<(drive.on ? 1 : 4) {     // on a drive there's another in half a minute
             guard settings.pairing != nil, settings.mayAsk || refusedLongAgo, let client = settings.makeClient() else { return }
             do {
                 let owed = !kept.owes.isEmpty
@@ -927,23 +1044,33 @@ final class LocationSync: ObservableObject {
             kept.saidLost = true
             save()
         }
-        struct Got: Decodable { let places: [WatchedPlace]? }
-        let these = kept.points
-        guard !these.isEmpty else { return }
-        let said: MapSaid<Got>
+        while kept.on, mine == round, !kept.points.isEmpty { guard try await report(Array(kept.points.prefix(LocationSync.most)), client) else { return } }
+    }
+
+    /// True once the Mac has had these.
+    private func report(_ these: [MapPoint], _ client: BridgeClient) async throws -> Bool {
+        struct Got: Decodable { let places: [WatchedPlace]?, size: String? }
+        let mine = round, said: MapSaid<Got>
         do { said = try await client.map(MapAsk(what: "report", points: these)) } catch DoorError.went(wrong: 400) { said = .no("") }
-        guard mine == round else { return }
+        guard mine == round else { return false }
         kept.refused = nil
         switch said {
-        case .stop: drop()
-        case .notNow: break
+        case .stop:
+            drop()
+            return false
+        case .notNow: return false
         case .no, .go:
             kept.points.removeAll { these.contains($0) }
-            if case .go(let got) = said, let places = got.places, places != kept.places {       // not there: they can't be read just now
-                kept.places = places
-                spot.watch(places)
+            if these.contains(where: { $0.lat != nil }) { told = now() }
+            if case .go(let got) = said {
+                if let places = got.places, places != kept.places {       // not there: they can't be read just now
+                    kept.places = places
+                    spot.watch(places)
+                }
+                if let size = got.size { keeps(size) }
             }
             save()
+            return true
         }
     }
 
@@ -955,7 +1082,7 @@ final class LocationSync: ObservableObject {
     }
 
     private func letSleep(now: Bool = false) {
-        guard awake != .invalid, now || sending == nil && looking == nil else { return }
+        guard awake != .invalid, now || sending == nil && looking == nil && !drive.isAsking else { return }
         UIApplication.shared.endBackgroundTask(awake)
         awake = .invalid
     }

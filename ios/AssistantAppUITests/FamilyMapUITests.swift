@@ -124,6 +124,36 @@ final class FamilyMapUITests: ScreenCase {
         reach(app, "mapSharing", by: app.any("mapList"))
     }
 
+    func testDrivesAreListedAndOneIsOnAMap() throws {
+        let now = Date().timeIntervalSince1970
+        let card: [String: Any] = ["kind": "yes", "me": "me-mark", "size": "drives", "days": 7, "names": [["id": "alex", "name": "Alex", "child": false, "mark": "a"]]]
+        var map = FamilyMapUITests.map(), people = map["people"] as! [[String: Any]]
+        let line: [[Double]] = (0..<20).map { (n: Int) -> [Double] in [-30.5 - Double(n) * 0.004, -120.25 + Double(n % 5) * 0.003] }
+        let going: [String: Any] = ["at": now - 5, "heard": now - 5, "place": "", "speed": 20.0, "car": true, "line": line]
+        people[1]["dot"] = (people[1]["dot"] as! [String: Any]).merging(going) { $1 }
+        map["people"] = people
+        let drive: [String: Any] = ["id": "1798000000", "began": now - 7200, "ended": now - 5700, "metres": 16_000, "top": 27]
+        let whole: [String: Any] = drive.merging(["line": line] as [String: Any]) { $1 }
+        let says: [String: [String: Any]] = ["POST /map how": FamilyMapUITests.how(shares: true, ["card": card]), "POST /map look": map,
+                                             "POST /map drives": ["do": "go", "drives": [drive]], "POST /map drive": ["do": "go", "drive": whole]]
+        let app = try open(says)
+        app.any("screens").tap()
+        XCTAssertTrue(app.buttons["The family map"].waitForExistence(timeout: 10))
+        app.buttons["The family map"].tap()
+        XCTAssertTrue(app.any("person-alex").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.any("person-alex").label.contains("In a car, going"), app.any("person-alex").label)
+        keep(app, "a drive under way")
+        reach(app, "mapDrives", by: app.any("mapList"))
+        app.any("mapDrives").tap()
+        XCTAssertTrue(app.any("drive-1798000000").waitForExistence(timeout: 10))
+        keep(app, "the drives")
+        app.any("drive-1798000000").tap()
+        XCTAssertTrue(app.any("driveNumbers").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.any("driveNumbers").label.contains("in 25 minutes"), app.any("driveNumbers").label)
+        Thread.sleep(forTimeInterval: 2)
+        keep(app, "one drive")
+    }
+
     func testStoppingIsOnItsPage() throws {
         let app = try shared()
         reach(app, "mapSharing", by: app.any("mapList"))

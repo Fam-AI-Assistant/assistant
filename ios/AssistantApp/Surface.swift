@@ -99,6 +99,8 @@ final class Surface: ObservableObject {
     static let can = ["documents", "panels", "pictures", "browser", "map"]
     /// How long what's up may go without being asked for again.
     static let fresh: Double = 60
+    /// The same for the map, while somebody on it is in a car.
+    static let freshOnTheRoad: Double = 15
     /// How long a command waits for its screen to be there. The Mac waits six seconds.
     static let drawIn: TimeInterval = 4
 
@@ -556,11 +558,13 @@ final class Surface: ObservableObject {
             if !now { await sleep(Surface.fresh) }
             while !Task.isCancelled, settings.mayAsk, let client = settings.makeClient() {
                 await refresh(client)
-                await sleep(Surface.fresh)
+                await sleep(isOnTheRoad ? Surface.freshOnTheRoad : Surface.fresh)
             }
             if !Task.isCancelled, !settings.mayAsk, top == .map(.blank) { mapTrouble = DoorError.notPaired.words }
         }
     }
+
+    private var isOnTheRoad: Bool { if case .map(let page)? = top { return page.people.contains { $0.dot?.isDriving == true } } else { return false } }
 
     /// What's on top, asked for again at once.
     func askAgain() {

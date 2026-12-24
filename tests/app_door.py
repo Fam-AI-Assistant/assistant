@@ -132,7 +132,7 @@ class AMac(test_phone_pair.PairCase, test_jobs.DeskCase):
         house = json.loads(json.dumps(household.raw()))
         house["lines"][line]["on"].append("hands_free")
         household.save(house)
-        location_sharing.answer(on=True)
+        location_sharing.answer(on=True, size=location_sharing.DRIVES, days=7)
         with mock.patch.object(alerts, "notify", test_reminders.Shown()), mock.patch.object(alerts, "_send_email"):
             TELL_THE_OWNER("The porch door", "It was left open.", security=True)
             TELL_THE_OWNER("Another phone tried", "It was refused.", security=True, only_at_the_mac=True)

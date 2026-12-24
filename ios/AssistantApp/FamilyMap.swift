@@ -18,6 +18,10 @@ struct MapPage: Decodable, Equatable {
         let place: String
         /// Too long ago to go by.
         let old: Bool
+        /// On a drive that's shared: in meters a second, whether it's in a car, and where the drive went so far.
+        var speed: Double?, car: Bool?, line: [[Double]]?
+
+        var isDriving: Bool { car == true && !old }
     }
     struct Person: Decodable, Equatable, Identifiable {
         let id, name: String
@@ -102,7 +106,7 @@ enum DotWords {
     static func line(_ dot: MapPage.Dot?, me: Bool, now: Date = Date()) -> String {
         guard let dot else { return me ? "Your own dot isn't on the map" : "Not on your map" }
         let spot: String
-        if !dot.place.isEmpty { spot = "At \(dot.place) since \(time(dot.since, now: now))" } else if dot.heard - dot.since >= 600 {
+        if dot.isDriving { spot = "In a car" + (dot.speed.map { ", going \(DriveWords.speed($0))" } ?? "") } else if !dot.place.isEmpty { spot = "At \(dot.place) since \(time(dot.since, now: now))" } else if dot.heard - dot.since >= 600 {
             spot = "In one spot since \(time(dot.since, now: now))"
         } else { spot = "Not at a saved place" }
         return "\(spot). \(fresh(dot, now: now))"
@@ -147,6 +151,7 @@ struct FamilyMapView: View {
                     switch which {
                     case .alerts: AlertsPage(location: location, places: page.places)
                     case .places: PlacesPage(location: location, places: page.places)
+                    case .drives: DrivesPage(location: location, people: page.people)
                     case .add: AddPlace(location: location, start: center.at ?? page.people.first { $0.me }?.dot.map { .init(latitude: $0.lat, longitude: $0.lon) })
                     }
                 }
@@ -212,7 +217,7 @@ struct FamilyMapView: View {
             if let dot = one.dot { goes = .init(lat: dot.lat, lon: dot.lon, n: (goes?.n ?? 0) + 1) }
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(DotWords.initials(one.name)).font(.caption.weight(.bold)).foregroundStyle(.white).lineLimit(1).frame(width: badge, height: badge)
+                Group { if one.dot?.isDriving == true { Image(systemName: "car.fill") } else { Text(DotWords.initials(one.name)) } }.font(.caption.weight(.bold)).foregroundStyle(.white).lineLimit(1).frame(width: badge, height: badge)
                     .background(one.dot.map { !$0.old } == true ? Color.accentColor : Color.gray, in: Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(one.me ? "\(one.name) (you)" : one.name).font(.headline)
@@ -237,6 +242,7 @@ struct FamilyMapView: View {
     private var actions: some View {
         VStack(alignment: .leading, spacing: 0) {
             action(page.news > 0 ? "Alerts (\(page.news) new)" : "Alerts", "bell", "mapAlerts") { location.mapSheet = .alerts }
+            if location.how?.card.drives == true { action("Drives", "car", "mapDrives") { location.mapSheet = .drives } }
             if !page.places.isEmpty { action("Places", "mappin.and.ellipse", "mapPlaces") { location.mapSheet = .places } }
             if !isChild { action("Add a place", "plus.circle", "mapAdd") { location.mapSheet = .add } }
             sharing
@@ -264,10 +270,10 @@ struct DotsOnMap: UIViewRepresentable {
 
     final class Spot: MKPointAnnotation {
         let letters: String
-        let old: Bool
+        let old, driving: Bool
 
         init(_ one: MapPage.Person, _ dot: MapPage.Dot) {
-            (letters, old) = (DotWords.initials(one.name), dot.old)
+            (letters, old, driving) = (DotWords.initials(one.name), dot.old, dot.isDriving)
             super.init()
             (coordinate, title) = (.init(latitude: dot.lat, longitude: dot.lon), one.name)
         }
@@ -285,11 +291,13 @@ struct DotsOnMap: UIViewRepresentable {
         func mapView(_ map: MKMapView, viewFor it: MKAnnotation) -> MKAnnotationView? {
             guard let spot = it as? Spot else { return nil }
             let v = map.dequeueReusableAnnotationView(withIdentifier: "dot") as? MKMarkerAnnotationView ?? MKMarkerAnnotationView(annotation: it, reuseIdentifier: "dot")
-            (v.annotation, v.glyphText, v.markerTintColor, v.displayPriority, v.titleVisibility) = (it, spot.letters, spot.old ? .systemGray : .tintColor, .required, .visible)
+            v.glyphImage = spot.driving ? UIImage(systemName: "car.fill") : nil
+            (v.annotation, v.glyphText, v.markerTintColor, v.displayPriority, v.titleVisibility) = (it, spot.driving ? nil : spot.letters, spot.old ? .systemGray : .tintColor, .required, .visible)
             return v
         }
 
         func mapView(_ map: MKMapView, rendererFor it: MKOverlay) -> MKOverlayRenderer {
+            if let line = it as? MKPolyline { return LineOnMap.drawn(line) }
             guard let around = it as? Around else { return MKOverlayRenderer(overlay: it) }
             let r = MKCircleRenderer(circle: around), color = around.isPlace ? UIColor.systemOrange : UIColor.systemBlue
             (r.fillColor, r.strokeColor, r.lineWidth) = (color.withAlphaComponent(0.12), color.withAlphaComponent(0.6), 1)
@@ -317,6 +325,8 @@ struct DotsOnMap: UIViewRepresentable {
             for one in page.people {
                 guard let dot = one.dot else { continue }
                 map.addAnnotation(Spot(one, dot))
+                let line = LineOnMap.spots(dot.line ?? [])
+                if line.count > 1 { map.addOverlay(MKPolyline(coordinates: line, count: line.count)) }
                 if !dot.precise || dot.acc > 100 { map.addOverlay(Around(center: .init(latitude: dot.lat, longitude: dot.lon), radius: dot.acc)) }
             }
             for p in page.places {

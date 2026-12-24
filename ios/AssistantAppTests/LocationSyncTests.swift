@@ -20,14 +20,34 @@ final class Adrift: Whereabouts {
         if let here { onFix?(here) }
         onLooked?()
     }
+    func gps(_ on: Bool) { did.append(on ? "gps on" : "gps off") }
     func stop() { did.append("stop") }
     func says(_ now: LocationAccess) { access = now; onAccess?() }
+}
+
+/// The motion chip, made up.
+@MainActor
+final class Chip: MotionChip {
+    var access = ChipAccess.on
+    var says: Riding?
+    var asked = 0, looked = 0
+    private(set) var heard: ((Riding) -> Void)?
+
+    func ask(_ answered: @escaping () -> Void) {
+        asked += 1
+        access = .on
+        answered()
+    }
+    func newest() async -> Riding? { looked += 1; return says }
+    func follow(_ heard: ((Riding) -> Void)?) { self.heard = heard }
 }
 
 /// A phone, and a made-up Mac with a family map.
 @MainActor
 class MapPhoneCase: SurfaceCase {
-    var spot = Adrift()
+    var spot = Adrift(), chip = Chip()
+    var power = PhonePower(battery: 64, charging: false, low: true)
+    var isUp = true
     var location: LocationSync!
     var clock = Date(timeIntervalSince1970: 1_798_000_000)
     var rings: [Date?] = []
@@ -42,6 +62,7 @@ class MapPhoneCase: SurfaceCase {
     override func setUp() async throws {
         try await super.setUp()
         (spot, rings, asked, proof, kept, locked, clock) = (Adrift(), [], [], .yes, SharingKept(), false, Date(timeIntervalSince1970: 1_798_000_000))
+        (chip, power, isUp) = (Chip(), PhonePower(battery: 64, charging: false, low: true), true)
         mac = ["how": { _ in MapPhoneCase.how() }]
         TalkingMac.does["POST /map"] = { [weak self] a in self?.mac[a.said["do"] as? String ?? ""]?(a.said) ?? MapPhoneCase.go }
         open()
@@ -54,10 +75,10 @@ class MapPhoneCase: SurfaceCase {
     }
 
     func open() {
-        location = LocationSync(settings: settings, spot: spot,
+        location = LocationSync(settings: settings, spot: spot, chip: chip,
                                 store: .init(read: { [unowned self] in locked ? .cantTell : kept == SharingKept() ? .nothing : .kept(kept) }, write: { [unowned self] in kept = $0 }),
                                 reminder: SharingReminder { [unowned self] in rings.append($0) }, prove: { [unowned self] in asked.append($0); return proof },
-                                power: { PhonePower(battery: 64, charging: false, low: true) }, now: { [unowned self] in clock },
+                                power: { [unowned self] in power }, now: { [unowned self] in clock }, isUp: { [unowned self] in isUp },
                                 sleep: { _ in try? await Task.sleep(nanoseconds: 1_000_000) })
         location.offers = { [unowned self] in if surface.mapOffered != $0 { surface.mapOffered = $0 } }
     }

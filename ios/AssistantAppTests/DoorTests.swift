@@ -255,13 +255,15 @@ final class DoorTests: XCTestCase {
 
     /// The family map: their own yes, a spot in the middle of an ocean, a place, and stopping, by the button and by saying so.
     private func map(_ settings: SettingsStore, _ talk: Conversation, _ until: (String, () -> Bool, UInt) async -> Void) async throws {
-        let spot = Adrift(), there = try XCTUnwrap(settings.makeClient())
+        let spot = Adrift(), chip = Chip(), there = try XCTUnwrap(settings.makeClient())
         var kept = SharingKept(), rings: [Date?] = [], heard = 0
-        let location = LocationSync(settings: settings, spot: spot, store: .init(read: { .kept(kept) }, write: { kept = $0 }),
-                                    reminder: SharingReminder { rings.append($0) }, prove: { _ in .yes })
+        let location = LocationSync(settings: settings, spot: spot, chip: chip, store: .init(read: { .kept(kept) }, write: { kept = $0 }),
+                                    reminder: SharingReminder { rings.append($0) }, prove: { _ in .yes },
+                                    power: { PhonePower(battery: 64) })
         spot.access = .always
         await location.cameBack()
         let how = try XCTUnwrap(location.how, "\(String(describing: settings.trouble))")
+        XCTAssertTrue(how.card.drives)
         XCTAssertTrue(how.ask && !how.shares && !how.looks && how.filevault == true)
         XCTAssertEqual(location.sheet, .card)
         do {
@@ -291,7 +293,22 @@ final class DoorTests: XCTestCase {
         XCTAssertEqual(page.places.map(\.name), ["The raft"])
         let alerts: MapAlerts? = await location.change(MapAsk(what: "alerts"))
         XCTAssertEqual(alerts?.news, [])
+
+        chip.says = .car
+        spot.onMove?()
+        await until("GPS is on", { location.driving }, #line)
+        spot.onFix?(Fix(at: Date(), lat: -30.6, lon: -120.25, acc: 5, speed: 20))
+        await until("the Mac has it", { location.kept.points.isEmpty }, #line)
+        let going = try await there.familyMap().people.first { $0.me }?.dot
+        XCTAssertEqual([going?.lat, going?.speed], [-30.6, 20])
+        XCTAssertEqual(going?.isDriving, true)
+        let drives: MapDrives? = await location.tell(MapAsk(what: "drives", who: page.people.first { $0.me }?.id))
+        XCTAssertEqual(drives?.drives, [])                                  // it isn't over
+        let one: OneDrive? = await location.tell(MapAsk(what: "drive", who: page.people.first { $0.me }?.id, drive: "1798000000"))
+        XCTAssertNotNil(one)
+        XCTAssertNil(one?.drive)
         location.stop()
+        XCTAssertFalse(location.driving)
         XCTAssertEqual(spot.did.last, "stop")
         await until("the Mac hears", { kept.owes.isEmpty }, #line)
         await location.refresh()

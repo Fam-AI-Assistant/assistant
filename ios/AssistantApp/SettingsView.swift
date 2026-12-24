@@ -112,6 +112,7 @@ struct SettingsView: View {
                 LabeledContent("Share where you are", value: location.how?.shares ?? location.kept.on ? "On" : "Off")
             }
             .accessibilityIdentifier("openSharing")
+            if location.driving { LabeledContent("GPS", value: "On, for this drive") }
         } footer: { Text("Who can see where this phone is, and stopping it.") }
     }
 

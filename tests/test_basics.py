@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from assistant import (app_versions, canvas, config, credentials as cr, devices, household, keychain_guard as kg, location,
-                       location_alerts, location_sharing, phone_door, phone_home, phone_pair, phone_turns, private_logs,
+                       live_drive, location_alerts, location_sharing, phone_door, phone_home, phone_pair, phone_turns, private_logs,
                        secret_shapes as ss, ui_control, vlog, wake_name, yes_words as yw)
 
 REPO = Path(__file__).resolve().parent.parent
@@ -330,6 +330,7 @@ class TheApp(unittest.TestCase):
         self.assertLess(self.number("oldest", "LocationSync.swift"), location.OLDEST_S + 1)
         most = re.search(r"static let most = (\d+)", self.swift("AssistantApp/LocationSync.swift"))[1]
         self.assertLessEqual(int(most), location.POINTS_MOST)
+        self.assertGreaterEqual(self.number("every", "LiveDrive.swift"), live_drive.EVERY_S)
         radii = re.search(r"static let radii = \[(.+)\]", self.swift("AssistantApp/FamilyMap.swift"))[1]
         self.assertTrue(all(location.RADIUS[0] <= int(r) <= location.RADIUS[1] for r in radii.split(",")))
 

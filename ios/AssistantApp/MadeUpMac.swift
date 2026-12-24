@@ -50,6 +50,7 @@ final class MadeUpMac: URLProtocol {
         func ask() { access = .always; onAccess?() }
         func watch(_: [WatchedPlace]) {}
         func look() { onFix?(Fix(at: Date(), lat: -30, lon: -120, acc: 20)); onLooked?() }
+        func gps(_: Bool) {}
         func stop() {}
     }
 
