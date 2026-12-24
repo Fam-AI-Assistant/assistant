@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import random
 import re
 import signal
 import socket
@@ -42,14 +43,15 @@ def asked():
 
 
 def free_port() -> int:
-    """One of the kind the fence lets a test use, with the next one free too."""
+    """One of the kind the fence lets a test use, with the next one free too.
+    macOS gives them out in order, so the next one would go to whoever asks next, and other tests may be running."""
     while True:
+        port = random.choice(fence.OWN_PORTS[:-1])
         with socket.socket() as a, socket.socket() as b:
-            a.bind(("127.0.0.1", 0))
-            port = a.getsockname()[1]
             try:
+                a.bind(("127.0.0.1", port))
                 b.bind(("127.0.0.1", port + 1))
-            except (OSError, OverflowError):
+            except OSError:
                 continue
             return port
 
