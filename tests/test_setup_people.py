@@ -143,7 +143,7 @@ class TheFirstTime(People):
     def test_every_answer_they_can_have_is_asked_or_listed_as_not_yet(self):
         """A new item, or a new answer, gets its question."""
         asked = {r.key.partition(".")[0] for r in (*sp.ROWS, *sp._grown_up_rows(hh.load()))}
-        self.assertEqual(set(hh.ITEMS) - asked, {"files", "settings", "house", "tell_grown_up", *hh.ALWAYS_ON, "upkeep"})
+        self.assertEqual(set(hh.ITEMS) - asked, {"files", "settings", "house", "tell_grown_up", *hh.ALWAYS_ON, "upkeep", "location"})
         self.assertEqual(set(hh.Answers.__dataclass_fields__) - asked, {"given_as", "email"})      # an email is asked for by itself
         self.assertEqual({r.key.partition(".")[2] for r in sp.ROWS if r.key.startswith("hears.")}, set(hh.CAN_HEAR))
         self.assertEqual({r.key.partition(".")[2] for r in sp.ROWS if r.key.startswith("grown_ups_see.")}, set(hh.CAN_SEE))

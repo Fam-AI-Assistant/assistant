@@ -17,6 +17,9 @@ page, an email or a job's report can set it off:
                           the same as the orb's buttons (main.MacLine). On a
                           phone (phone_turns.PhoneLine) muted means its answers
                           come as words only
+  stop sharing my location  nobody sees where they are any more, and what was
+                          kept of it is deleted (location_tool.py). On a phone;
+                          nothing keeps that it was said. Starting is never out loud
   show the conversation, hide the conversation, close that, make that bigger
   or smaller, move that to the other screen, put that back beside the orb
                           the orb's panels, at the Mac, while one's there. With
@@ -64,6 +67,8 @@ _PHRASES = {verb: re.compile(p) for verb, p in {
     "unmute": r"unmute yourself",
     "replay": r"(?:say|repeat|replay) that again|(?:repeat|replay) that",
     "stop": r"stop talking",
+    "unshare": (r"stop (?:sharing|showing|sending) (?:my location|where i am)(?: (?:with|to) (?:everybody|everyone|anybody|anyone))?|"
+                r"(?:stop|turn off|switch off) (?:my )?location sharing|(?:turn|switch) (?:my )?location sharing off"),
 }.items()}
 _NAMED = {"the conversation": "conversation", "the chat": "conversation", "the pictures": "pictures",
           "the plan meters": "usage", "the usage meters": "usage", "the looks": "looks"}
@@ -90,6 +95,7 @@ _LOOKS = {do: re.compile(p) for do, p in {
 }.items()}
 _OPEN_LOOKS = re.compile(r"(?:change|show me|let me change) how (?:you look|the orb looks)")
 _EFFORT = re.compile(rf"set (?:the |your )?effort to ({'|'.join(EFFORTS)}|normal)")
+UNSHARE = "unshare"                           # done by the line itself too, and kept nowhere
 BUTTONS = ("mute", "unmute", "replay", "stop")    # done by the line itself, as the orb's buttons are
 # Cut off partway, these are dropped. The rest take a moment and are finished first: half
 # a model switch would leave it on one model believing it's on the other.

@@ -4,7 +4,7 @@
 
 Off until the owner turns it on for the house, and then off for each grown-up
 until they say yes themselves, on their own phone, to people they tick by name.
-Nothing here can turn it on yet: setup's step for it isn't built.
+Only setup turns it on, at the Mac's keyboard (setup_location.py).
 
   * Two grown-ups see each other only when each has ticked the other.
   * A child's is turned on by the owner, and starts once the child's own phone
@@ -73,6 +73,7 @@ CLOCK_S = 300                                 # how far a phone's clock may be f
 FIRST_LOOK_S, LOOK_EVERY_S, LOOK_WITHIN_S = 86400, 30 * 86400, 14 * 86400      # the phone's reminder
 SAID_MOST = 8000
 TMUTIL = "/usr/bin/tmutil"
+FDESETUP = "/usr/bin/fdesetup"
 _PERSON = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _MARK = re.compile(r"[0-9a-f]{16}")
 
@@ -128,6 +129,15 @@ def _out_of_time_machine() -> None:
         done = False
     if not done:
         raise CantTurnOn("this Mac wouldn't leave the map's folder out of Time Machine, so the map stays off")
+
+
+def filevault() -> bool | None:
+    """Whether this Mac's disk is locked while it's off (FileVault). None when it can't be told."""
+    try:
+        said = subprocess.run([FDESETUP, "isactive"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return {"true": True, "false": False}.get(said)
 
 
 # ---- the owner's answers --------------------------------------------------------------------------------
@@ -407,6 +417,10 @@ class Now:
             return False
         return phone.id == yes.phone or self.me(phone) in yes.phones
 
+    def asks(self, person: str) -> bool:
+        """Whether any phone of theirs may show the map, so whether they can ask about it at all."""
+        return any(p.person == person and self.looks(p) for p in self.phones.values())
+
     def shares(self, person: str) -> bool:
         """Whether this person's place is kept at all."""
         yes = self.yes.get(person)
@@ -455,6 +469,14 @@ class Now:
         d, _ = got
         return (all(d["with"].get(p.id) == self.told(p) for p in self.viewers(person))
                 and least(self.given.size, d["size"]) == self.given.size and (self.given.size != DRIVES or d["days"] >= self.given.days))
+
+
+def asks(person: str) -> bool:
+    """Now.asks, read fresh. No while anything it goes by can't be read."""
+    try:
+        return house().on and Now().asks(person)
+    except OSError:
+        return False
 
 
 # ---- what a phone says ---------------------------------------------------------------------------------------
@@ -592,6 +614,15 @@ def names(at: Path) -> list[str]:
         return sorted(p.name.removesuffix(".json") for p in at.iterdir() if _PERSON.fullmatch(p.name.removesuffix(".json")))
     except FileNotFoundError:
         return []
+
+
+def heard_from() -> bool:
+    """Whether any phone's place is kept just now, so whether one has got here. Not whose, or where."""
+    for who in names(folder() / "kept"):
+        with contextlib.suppress(OSError):    # it can be deleted between the two looks: somebody stopped
+            if any((folder() / "kept" / who).iterdir()):
+                return True
+    return False
 
 
 def _tidy(now: Now) -> int:

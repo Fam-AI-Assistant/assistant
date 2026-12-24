@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from assistant import (
-    boot_file, browse_gate, config, devices, hooks, household as hh, json_state, lockdown, private_logs, safe_web, spend_gate,
+    boot_file, browse_gate, config, devices, hooks, household as hh, json_state, location_sharing, lockdown, private_logs, safe_web, spend_gate,
     web_guard)
 
 ALL_ON = [f for f in hh.ITEMS]
@@ -97,6 +97,16 @@ class Lines(Case):
         for words in ("what did they say", "read me the page"):
             self.assertFalse(web_guard.asked_for("app", words, "mcp__phone__show_on_phone"), words)
         self.assertFalse(web_guard.asked_for("screen", "open my messages", "mcp__documents__settle_questions"))
+
+    def test_where_people_are_goes_by_who_said_yes_and_never_by_a_switch(self):
+        for line in [OWNER, *OTHERS]:         # every switch is on here, and nobody's phone has said yes
+            for job in (False, True):
+                self.assertTrue(lockdown.refused(line, "mcp__map__where_is", job=job), (line, job))
+        with mock.patch.object(location_sharing, "asks", lambda person: person == "sam"):
+            self.assertEqual(lockdown.refused(OWNER, "mcp__map__where_is"), "")
+            for line in OTHERS:
+                self.assertTrue(lockdown.refused(line, "mcp__map__where_is"), line)
+            self.assertEqual(lockdown.refused(OWNER, "mcp__map__where_is", job=True), lockdown.NO_JOBS_MAP)
 
     def test_a_tool_nobody_listed_is_refused_for_everyone(self):
         for line in [OWNER, *OTHERS]:

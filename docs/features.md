@@ -35,6 +35,7 @@ for a business: Google's page check, Tailscale and Open-Meteo say so.
 | [Backups](#backups) | Nothing, or the price of a drive | A drive, a GitHub account, or both |
 | [Your iPhone](#your-iphone) | Nothing, or $99 a year | Tailscale, Xcode and a cable |
 | [Something for each person](#something-for-each-person) | Nothing | Your answers, one person at a time |
+| [The family map](#the-family-map) | Nothing | An app that can show it, and each person's own yes |
 | [Talking hands-free](#talking-hands-free) | Nothing | The iPhone app first |
 | [Your house](#your-house) | Nothing, if you have Home Assistant | Home Assistant |
 | [A floor plan of your home](#a-floor-plan-of-your-home) | Nothing, unless you pay for a drawing | Home Assistant, and an afternoon or more |
@@ -264,6 +265,22 @@ set up...".
   adult's email goes from your own mail account.
 - **On and off:** `./setup.sh open each person`. Read [The people you live with](household.md)
   first. *Not tried with a real family yet.*
+
+## The family map
+
+- **What you get:** "Where's Alex?" on your own phone, answered out loud, and a map in the
+  app of whoever is on it.
+- **It needs:** the assistant's app on each phone, in a version that can show the map: setup
+  asks about it only once somebody's phone has one. Then each person's own yes, on their
+  own phone, and the names of who may see them. A child's is yours to turn on.
+- **It costs:** nothing, and some of each phone's battery. An app put on with a free Apple
+  account stops after seven days, and so does this.
+- **What leaves the Mac:** nothing about where anybody is, but to the phones of the people
+  they picked, over Tailscale. Claude never hears it, and it's in no backup. It isn't a
+  safety service: a phone that's off or out of signal says nothing.
+- **On and off:** `./setup.sh open family map`. Off deletes everything it kept. "Stop
+  sharing my location", said on a phone, stops it for whoever said it. *Not tried on a real
+  phone yet.*
 
 ## Talking hands-free
 

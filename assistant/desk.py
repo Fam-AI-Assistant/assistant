@@ -44,7 +44,7 @@ import time
 from assistant import brain as brain_mod
 from assistant import (
     compaction, console, deferred, desk_tools, family_tools, globe_tool, handsfree, home_basics, household, job_names, json_state,
-    line_walls_check, messages, notes_tool, notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, traffic, ui_control, vault_scope)
+    line_walls_check, location_tool, messages, notes_tool, notice_memory, panel_tools, reminder_tools, screen_text, screen_tools, system_check, traffic, ui_control, vault_scope)
 from assistant.config import CFG
 from assistant.vlog import log
 
@@ -138,7 +138,7 @@ def instruction(line: str | None) -> str:
         if household.may(line, "paid"):
             said.append("Searches past the free ones cost money. Before one, call ask_to_spend: it puts the question to them "
                         "itself and tells you what they said, so don't ask it yourself as well.")
-    said += [x for x in (home_basics.about(line), family_tools.about(line)) if x]
+    said += [x for x in (home_basics.about(line), family_tools.about(line), location_tool.about(line)) if x]
     if line == household.MAC:
         said.append(
             "Setup has a window of its own at the Mac, and the owner opens it: Control and a click on the orb, then the "
@@ -259,13 +259,16 @@ class Desk:
     """One line's front desk. `servers` are this program's own tools by their
     name in lockdown.SERVERS; `ask(question)` puts a question to the person;
     `wake()` tells the job runner to look again. `phone` is the screen of the
-    phone in their hand (ui_control.OnPhone), on a phone's line."""
+    phone in their hand (ui_control.OnPhone), on a phone's line, and
+    `privately()` a way to tell them what the conversation never gets
+    (phone_turns.PhoneLine.privately)."""
 
-    def __init__(self, line: str, *, servers: dict | None = None, ask=None, aloud: bool = True, wake=None, phone=None):
+    def __init__(self, line: str, *, servers: dict | None = None, ask=None, aloud: bool = True, wake=None, phone=None,
+                 privately=None):
         self.line, self.aloud, self.wake, self.phone = line, aloud, wake, phone
-        self._servers, self._ask = dict(servers or {}), ask
+        self._servers, self._ask, self._privately = dict(servers or {}), ask, privately
         for own in ("desk", "reminders", "messages", "screen", "documents", "drafts", "weather", "briefing", "upkeep",
-                    "traffic", "globe", "notes", "house", "lists", "day", "grown_ups", "child"):
+                    "traffic", "globe", "notes", "house", "lists", "day", "grown_ups", "child", "map"):
             # only the desk's own, below
             self._servers.pop(own, None)
         self.brain: brain_mod.Brain | None = None
@@ -273,9 +276,11 @@ class Desk:
         self.model, self.effort = "", None    # chosen out loud, for the day's conversation (console.py)
         self.bound = ""                       # whose conversation it is (household.binding)
         self.locked = False                   # what's being answered was said to a locked phone (phone_turns.py)
+        self.unlocked = False                 # ...or typed or said on one that's unlocked, whatever is counted as locked
         self.house = ""                       # what it was told about the house as it began (home_basics.about)
         self.notes = ""                       # ...and about whose notes it reaches, and who reaches theirs (vault_scope.about)
         self.family = ""                      # ...and about the family's own tools, and being a child's (family_tools.about)
+        self.map = ""                         # ...and about the family map (location_tool.about)
         self.rules: tuple = ()                # which of the switches were on, and what the wall check had closed (_rules)
         self.told: list[str] = []             # jobs the last tell_results claimed
         self.told_to = ""                     # ...from whose records
@@ -305,6 +310,7 @@ class Desk:
         servers.update(notes_tool.servers(self.line, self._turn, self._ask, self._asked_to_write))
         servers.update(family_tools.servers(self.line, self._turn))
         servers.update(home_basics.servers(self.line, self._turn, self._ask, lambda: self.locked))
+        servers.update(location_tool.servers(self.line, self._turn, self.phone, self._privately, lambda: self.unlocked))
         return brain_mod.Brain(self.line, servers=servers, ask=self._ask, aloud=self.aloud,
                                model=self.model or CFG["model"], effort=self.effort or "", resume=resume,
                                told=instruction(self.line), desk=True, bound=self.bound)
@@ -318,6 +324,7 @@ class Desk:
         self.day, self.bound = day, bound
         self.house, self.notes = home_basics.about(self.line), vault_scope.about(self.line)
         self.family, self.rules = family_tools.about(self.line), await asyncio.to_thread(self._rules)
+        self.map = await asyncio.to_thread(location_tool.about, self.line)
         self.brain = self._make(todays_session(self.line, bound=self.bound))
         await self.brain.start()
 
@@ -335,6 +342,8 @@ class Desk:
             await self.start()                # the same one, told what the owner says now about whose notes open to whom
         elif self.family != await asyncio.to_thread(family_tools.about, self.line):
             await self.start()                # the same one, with what the owner answered for them as it is now
+        elif self.map != await asyncio.to_thread(location_tool.about, self.line):
+            await self.start()                # the same one, with the family map there or gone since they last said yes or no
         elif self.rules != await asyncio.to_thread(self._rules):
             await self.start()                # the same one, asking first (or not) as it's answered now
 

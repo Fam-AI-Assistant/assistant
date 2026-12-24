@@ -117,6 +117,9 @@ SERVERS = {
     "day": Server("my_day", outside=False, acts="notes"),
     "grown_ups": Server(household.A_CHILDS, outside=False),
     "child": Server("about_child", outside=True),
+    # location_tool.py. It hands back one fixed sentence, whatever the answer was: the program tells the person itself.
+    # It's there by each person's own yes, on their own phone, and never in a background job.
+    "map": Server(household.THE_MAP, outside=False),
     GMAIL: Server("mail", outside=True, acts="message", looks=re.compile(r"(?:get|list|search|download)_\w+")),
     CALENDAR: Server("calendar", outside=True, acts="plans", looks=re.compile(r"(?:get|list|search|suggest)_\w+")),
 }
@@ -190,7 +193,7 @@ def at_mac(what: str, job: bool = False, then: str | None = None) -> str:
 
 def has(line: str | None, feature: str, job: bool = False, then: str | None = None) -> bool:
     """Whether a conversation on this line has this at all right now."""
-    if job and feature == household.HOUSE:
+    if job and feature in (household.HOUSE, household.THE_MAP):
         return False
     if line == household.MAC and feature in household.AT_THE_MAC:
         return at_mac(feature, job, then) != household.OFF
@@ -227,6 +230,7 @@ DESK_ON_A_PHONE = ("Neither the front desk nor a background job has that on a ph
 SMART_HOME = ("That's a connector for the whole house, and it's closed to the assistant on every line. What the owner connected "
               "in setup, if anything, is worked with this program's own tools. Say so plainly and don't look for another way to it.")
 NO_JOBS = "Background jobs never work or look at anything in the house. Say what's wanted, and the person asks for it themselves."
+NO_JOBS_MAP = "Background jobs never look at where anybody is. The person asks for it themselves, on their own phone."
 
 
 def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, then: str | None = None) -> str:
@@ -242,6 +246,8 @@ def refused(line: str | None, tool: str, desk: bool = False, job: bool = False, 
         return SMART_HOME
     elif job and server.feature == household.HOUSE:
         return NO_JOBS
+    elif job and server.feature == household.THE_MAP:
+        return NO_JOBS_MAP
     elif line == household.MAC and server.feature in household.AT_THE_MAC:
         level = at_mac(server.feature, job, then)
         ok = level in (household.CHANGE, household.ON) or level == household.READ and only_looks(tool)

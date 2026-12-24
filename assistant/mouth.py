@@ -219,16 +219,17 @@ def stream_elevenlabs(text: str, key: str, stopped, voice_id: str = ""):
         log(f"[mouth] ElevenLabs stopped part way through ({type(failed[0]).__name__})")
 
 
-def synth_stream(text: str, stopped=lambda: False, phone: bool = False):
+def synth_stream(text: str, stopped=lambda: False, phone: bool = False, private: bool = False):
     """(sample rate, sound) pieces for one stretch of text, as they're made. All
     at one rate: Kokoro takes over only if ElevenLabs sent nothing at all. Once
     `stopped()` says so, nobody is waiting for it any more. Nothing is played
-    here: a `phone`'s is sent to it (phone_turns.py)."""
+    here: a `phone`'s is sent to it (phone_turns.py). What's `private` (where
+    somebody is) is always said by the voice on this Mac, and never sent out."""
     global _el_resting_until
     text = for_speech(text)
     if not re.search(r"\w", text):
         return
-    key = _elevenlabs_key()
+    key = "" if private else _elevenlabs_key()
     if key:
         try:
             for pcm in stream_elevenlabs(text, key, stopped):

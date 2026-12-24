@@ -194,6 +194,28 @@ class Turns(PhoneCase):
         self.assertEqual(got[1:], [{"said": "Sure.", "n": 1}, {"silent": 1}, {"done": "answered"}])
         self.assertFalse([x for x in self.logged if "Hi there" in x])
 
+    async def test_whats_private_is_told_and_kept_nowhere(self):
+        """A stretch of an answer that's for the person alone: its own voice, and none of the answer written down."""
+        voices, m, told_them = [], str(uuid.uuid4()), []
+        self.patch(phone_turns, "_make_sound", lambda text, stopped: voices.append(("usual", text)) or iter([(24000, np.ones(4, np.int16))]))
+        self.patch(phone_turns, "_make_private_sound", lambda text, stopped: voices.append(("this Mac", text)) or iter([(24000, np.ones(4, np.int16))]))
+
+        async def tells():
+            tell = self.line.privately()
+            told_them.append(tell("The raft is blue.", "[a colour]", True))
+        self.assertIsNone(phone_turns.PhoneLine.privately(mock.Mock(mouth=None, told=None)))      # with nothing being answered
+        Claude.script = [[words("Let me look. "), tells, words("Anything else? "), done()]]
+        got = await self.say("what colour is it", sound=True, message=m)
+        self.assertEqual([(f["said"], f.get("private", False)) for f in got if isinstance(f, dict) and "said" in f],
+                         [("Let me look.", False), ("The raft is blue.", True), ("Anything else?", False)])
+        self.assertEqual((told_them, sorted(voices)), ([True], [("this Mac", "The raft is blue."), ("usual", "Anything else?"), ("usual", "Let me look.")]))
+        self.assertEqual(self.kept()[-1], (True, "Let me look. [a colour] Anything else?"))
+        await self.until(lambda: not self.phones.replies._saving and phone_replies.working() == 0)
+        for f in private_logs.HOME.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(b"raft", f.read_bytes(), f.name)
+        self.assertIsNone(self.line.privately())                            # and once it's over, there's nobody to tell
+
     async def test_something_said(self):
         m = str(uuid.uuid4())
         status, raw = await self.post(f"/talk?id={m}&sound=0", A_SECOND)
@@ -1050,6 +1072,7 @@ class Several(PhoneCase):
         self.assertEqual(said(await self.say("mute yourself", phone=self.theirs["pat"])), ["Muted."])
         self.assertIn(self.theirs["pat"].id, self.phones.lines["pat-phone"]._muted)
         line = self.phones.lines["pat-phone"]
+        self.assertTrue(line.needs_no_room("Stop sharing my location. Stop listening.", "", mock.Mock(source="wake")))
         self.assertFalse(line.needs_no_room("say that again", "", None))        # there's nothing to say again
         self.assertFalse(line.needs_no_room("what's for dinner", "", None))
         self.assertEqual(len(self.awake()), 3)

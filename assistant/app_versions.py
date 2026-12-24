@@ -20,7 +20,7 @@ import time
 from assistant import browse_gate, canvas, config, devices, phone_turns
 
 CAN = {"documents": "show documents", "pictures": "show pictures", "panels": "show the scores, news, markets and weather",
-       "browser": "open web pages"}
+       "browser": "open web pages", "map": "show the family map"}
 OURS = re.compile(r'^version = "([^"]+)"', re.M)
 _VERSION = re.compile(r"\d{1,4}(?:\.\d{1,4}){0,3}")
 BUILD_MOST = 10 ** 9

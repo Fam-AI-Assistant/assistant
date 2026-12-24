@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 
 from assistant import (
-    alerts, backups, config, credentials, devices, ha_events, heartbeat, home_assistant, home_basics, house_rules, household, install_steps, json_state, orb_controls, private_logs,
+    alerts, backups, config, credentials, devices, ha_events, heartbeat, home_assistant, home_basics, house_rules, household, install_steps, json_state, location_sharing, orb_controls, private_logs,
     signin_expiry, system_check)
 from assistant.vlog import log
 
@@ -272,6 +272,10 @@ def summary(now: float | None = None) -> tuple[list[str], list[str], list[str]]:
         not_yet.append("traffic: ask how long it takes to drive somewhere")
     if cfg["globe"]["on"]:
         not_yet.append("the globe, asked for out loud: \u201cshow me Paris on the globe\u201d")
+    if location_sharing.house().on:
+        seen = location_sharing.heard_from()
+        (tested if seen else not_yet).append("The family map: a phone has said where it is." if seen else
+                                             "the family map: say yes in the app on your own phone, then ask \u201cwhere am I?\u201d")
     back = came_back()
     if back:
         tested.append(f"A restart: on {backups.day(back)} everything came back by itself.")

@@ -232,8 +232,9 @@ everybody here until you delete it. Setup asks about that right then, and keeps 
 you say. Without it, a phone that left the house could still get in.
 
 **The family map is each person's own yes** (`location_sharing.py`, `location.py`,
-`phone_location.py`). It's off, and nothing turns it on yet: setup's step for it isn't
-built. This is how it will work. A grown-up is on it only after saying yes on their own
+`phone_location.py`, `setup_location.py`). It's off until you turn it on in setup, which
+offers it once somebody's phone has an app that can show it. Even then nobody is on it. A
+grown-up is on it only after saying yes on their own
 phone, to people they tick by name, and two of them see each other only when each has
 ticked the other. You can't say yes for them. Their yes is signed by that one phone, and it
 ends when the phone is taken off, when what they are here changes, or when they leave the
@@ -241,6 +242,26 @@ phone's reminder about it unopened for two weeks. A child's is yours to turn on,
 only after their own phone has shown them who can see it. Guests and the Mac never see it.
 Without this, somebody could be followed who never agreed to it, or who agreed once and
 forgot.
+
+**Turning FileVault on comes first** (`setup_location.py`). With it off, whoever has the
+Mac itself can read what's on it, where people are included, so setup asks whether to go on
+without. We recommend it and don't insist, since it costs something: after a power cut the
+Mac waits for a typed password, and the whole assistant waits with it.
+
+**The model never hears where anybody is** (`location_tool.py`). "Where's Alex?" on a phone
+is answered by the program itself, in the voice on this Mac, and the map opens. Your Claude
+account, the premium voice, the kept answers and the conversation's own record get nothing
+but "[where Alex was]". It names only the places you saved, and somebody who isn't sharing
+is told of in the same words as somebody who isn't sharing with whoever asked. It needs the
+phone unlocked and the person's own words, so a page, an email, a reminder or a job can't
+ask. At this Mac it's always "That's only on your own phones", and while this Mac is always
+listening the answer is shown on the phone and not said. Without this, where your family is
+would be in other companies' records, and in every conversation kept here.
+
+**Anybody can stop out loud, and nobody can start that way** (`console.py`). "Stop sharing
+my location" on your own phone stops it for everybody, locked or not, before the model hears
+it, and nothing keeps that it was said. Nobody is messaged, and the assistant won't say when
+or why somebody stopped. A child can't stop it by themselves, and is told who can.
 
 **Where people are is kept short, and only here** (`location.py`, `backups.py`,
 `hooks.py`). It keeps each person's latest spot, never where they were before, and deletes

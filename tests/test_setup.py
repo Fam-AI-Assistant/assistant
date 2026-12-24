@@ -124,7 +124,8 @@ class Typed(unittest.TestCase):
         "traffic": [""], "globe": [""], "looks": ["", ""], "backups": ["", ""],
         "each person": ["", "", "suggestions", "no"],   # the numbers for a child, then what Robin may have: no phone
         "start": ["yes"],
-        "phone": ["no"], "Home Assistant": [],          # with none here, it asks nothing
+        "phone": ["no"], "family map": [],              # with no phone that can show it, it asks nothing
+        "Home Assistant": [],          # with none here, it asks nothing
         "wake name": [],                                # nor with no app that listens
         "last check": ["restart"]}
     HOUSEHOLD = flat(*ANSWERS.values())

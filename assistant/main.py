@@ -104,7 +104,7 @@ from pathlib import Path
 
 from assistant import (
     backups, canvas, console, dashboards, deferred, desk as desk_mod, drive_watch, flight_recorder, ha_events, heartbeat, home_assistant, house_rules, household, job_names,
-    line_walls_check, line_watchdog, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_location, phone_screens, phone_turns,
+    line_walls_check, line_watchdog, location_tool, looks, messages, morning_recap, notes_tool, orb_controls, permissions, phone_browser, phone_door, phone_feed, phone_location, phone_screens, phone_turns,
     pictures, private_logs, reminders, screen_text, screen_tools, secret_shapes, setup_record, signals, spend_gate, talk_line, transcript,
     ui_control, upkeep, usage_gate, usage_meters, web_search)
 from assistant.config import CFG, REPO
@@ -215,6 +215,12 @@ class MacLine(talk_line.TalkLine):
         look = bool(verb) and verb.startswith("looks:")
         if look and not (self.line == household.MAC and orb_controls.can_be_seen()):
             verb, look = None, False          # nobody could see it change
+        if verb == console.UNSHARE:           # that's for their own phone. Nothing keeps that somebody tried it here
+            signals.add_said(True, location_tool.NOT_AT_THE_MAC)
+            self.mouth.say_aside(location_tool.NOT_AT_THE_MAC)
+            if not self.busy:
+                signals.set_state("idle")
+            return
         if self.waiting_answer and not verb:
             if spoke_from is None or spoke_from >= self._asked_at:
                 self._question.set_result(text)   # before anything waits, so it can't have run out meanwhile

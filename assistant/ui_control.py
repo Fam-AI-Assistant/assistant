@@ -47,10 +47,13 @@ CONTROLS = {
     "document": ("a document", "documents", "documents"),
     "pictures": ("the pictures", "web_search", "pictures"),
     "browser": ("the browser", "browser", "browser"),
+    "map": ("the family map", household.THE_MAP, "map"),      # only location_tool.py opens it
     "close": ("putting away what's up", None, None),
 }
-# What the app may say it has open (POST /showing), and how that's told.
-SEEN = {**{k: v[0] for k, v in PLACES.items()}, "document": "a document", "pictures": "pictures", "browser": "a web page",
+BY_NAME = ("document", "pictures", "map")     # each is a "show" too: only one thing is up at a time
+# What the app may say it has open (POST /showing), and how that's told. The pages about sharing where they are, and
+# "Is somebody making you do this?", say "other": which of those somebody has open is nobody's to know.
+SEEN = {**{k: v[0] for k, v in PLACES.items()}, "document": "a document", "pictures": "pictures", "browser": "a web page", "map": "the family map",
         "settings": "the app's settings", "question": "a question it asked them", "other": "something else in the app"}
 SHOW_WAIT_S = 6                               # for the phone to say it's up; it may still come after
 
@@ -101,8 +104,8 @@ class OnPhone:
              stopped: threading.Event | None = None) -> screen_queue.Command:
         """On its way. NotOnPhone if it can't be."""
         phone = self._ready(control, what or {})
-        do = "show" if control in ("document", "pictures") else control     # only one thing is up at a time
-        told = {**(what or {}), **({"what": control} if control in ("document", "pictures") else {})}
+        do = "show" if control in BY_NAME else control
+        told = {**(what or {}), **({"what": control} if control in BY_NAME else {})}
         return self.queue.put(phone, do, told, once=once, stopped=stopped)
 
     async def ask(self, control: str, what: dict | None = None, wait_s: float | None = None, *,

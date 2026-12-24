@@ -76,7 +76,7 @@ from pathlib import Path
 
 from assistant import (
     boot_file, choices, closing_check, config, connections, credentials, household, install_steps, looks, mac_use, obsidian,
-    orb_build, permissions, private_logs, setup_extras, setup_globe, setup_home, setup_people, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
+    orb_build, permissions, private_logs, setup_extras, setup_globe, setup_home, setup_location, setup_people, setup_phone, setup_record, signin_expiry, vault_scope, voice_samples,
     wake_name,
     what_they_have)
 from assistant.setup_engine import (
@@ -923,6 +923,7 @@ STEPS = (
          stands=lambda _: not setup_people.unanswered()),
     Step("start", _start, _start_now),
     Step("phone", setup_phone.phone, setup_phone.phone_now, parts=setup_phone.PARTS, stands=setup_phone.stands),
+    Step(setup_location.STEP, setup_location.family_map, setup_location.now_words, parts=setup_location.PARTS, stands=setup_location.stands),
     Step(setup_home.STEP, setup_home.home, setup_home.home_now, parts=setup_home.PARTS, stands=setup_home.stands),
     Step("wake name", _wake_name, _wake_now, stands=_wake_stands),
     Step("last check", setup_extras.last_check, lambda _: closing_check.now_words(),

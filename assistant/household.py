@@ -107,6 +107,7 @@ ITEMS = (
     "my_day",                                 # adding to their own day's note
     "about_child",                            # asking about a child they look after
     "tell_grown_up",                          # a child's own way to reach theirs: always there, and nobody else's
+    "location",                               # asking where somebody is (location_tool.py)
 )
 # What no phone can ever have, whoever's it is and whatever its file says.
 # Taking one out of here is a change to the walls: it gets its own review.
@@ -114,8 +115,9 @@ CEILING = frozenset({"files", "settings"})
 ALWAYS_ON = frozenset({"reminders", "weather", "screen"})    # the plain things any line needs
 OWNERS_ALWAYS = frozenset({"upkeep", "deep_model", "about_child", "shared_lists"})     # and the owner's own line
 A_CHILDS = "tell_grown_up"                    # goes by who has the line, never by a switch: it's a safety net
+THE_MAP = "location"                          # goes by who said yes on their own phone (location_sharing.py), never by a switch
 # The family tools that only make sense for some, whatever's switched on. Looking after somebody goes one way, down.
-ONLY_FOR = {"my_day": (ADULT, KID), "about_child": (OWNER, ADULT), A_CHILDS: (KID,)}
+ONLY_FOR = {"my_day": (ADULT, KID), "about_child": (OWNER, ADULT), A_CHILDS: (KID,), THE_MAP: (OWNER, ADULT, KID)}
 # What "on" gives a line that belongs to nobody (the Mac: the owner's own
 # things open there only by "mac_use"), or to somebody nobody has answered for.
 BEFORE = frozenset({"shared_lists", "web_search", "house"})
@@ -555,6 +557,9 @@ def may(line_id: str | None, what: str) -> bool:
     owners = here.person.tier == OWNER
     if here.person.tier not in ONLY_FOR.get(what, TIERS):
         return False
+    if what == THE_MAP:
+        from assistant import location_sharing     # it needs this module, so not at the top
+        return location_sharing.asks(here.person.id)
     if what in ALWAYS_ON or what == A_CHILDS or owners and what in OWNERS_ALWAYS:
         return True
     return what in here.on and bool(owners or here.answers.given_as or what in BEFORE)
@@ -703,7 +708,7 @@ def answer(who: str, on: list[str] | None = None, then: str = "", **given) -> Ho
               "that phone's line belongs to somebody else")
         if had is not None or on is not None:
             had = had or {"person": who, "device": "their phone"}
-            ours = (BEFORE if mac else frozenset(ITEMS) - CEILING) - ALWAYS_ON - {HOUSE, A_CHILDS}
+            ours = (BEFORE if mac else frozenset(ITEMS) - CEILING) - ALWAYS_ON - {HOUSE, A_CHILDS, THE_MAP}
             was_on = had.get("on") if isinstance(had.get("on"), list) else []
             kept = [f for f in was_on if f == HOUSE or on is None and (stands or f in BEFORE)]
             lines = {**lines, lid: {**had, "on": kept + [f for f in on or () if f in ours]}}
@@ -889,7 +894,7 @@ def phone_line(person: str, on: list[str] | None = None) -> str:
     def with_it(data: dict) -> dict:
         now = _tiers(data).get(person)
         menu = (PHONE_ITEMS if now == OWNER else
-                {f: False for f in ITEMS if f not in CEILING | ALWAYS_ON | {HOUSE, A_CHILDS} and now in ONLY_FOR.get(f, TIERS)})
+                {f: False for f in ITEMS if f not in CEILING | ALWAYS_ON | {HOUSE, A_CHILDS, THE_MAP} and now in ONLY_FOR.get(f, TIERS)})
         picked = [w for w, ours in menu.items() if (ours if on is None else w in on)]
         lines = data.get("lines") if isinstance(data.get("lines"), dict) else {}
         had = lines.get(lid)

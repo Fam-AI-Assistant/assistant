@@ -21,6 +21,8 @@ of length (the big end first) and that many bytes:
   J   a small JSON object. One of:
         {"heard": words}                  what the message was taken to say
         {"said": words, "n": n}           the next stretch of the answer
+        {"said": words, "n": n, "private": true}    the same, and nobody keeps it: not
+                                          this Mac, and not the phone. "heard" too
         {"sound": n, "rate": hertz}       the S frames after this are stretch n
         {"silent": n}                     no sound is coming for stretch n
         {"ask": {"id", "text", "seconds"}, "n": n}    a question for the person
@@ -45,7 +47,8 @@ keeps no sound.
 
 An answer given to a locked phone outside a conversation (handsfree.py) is
 `private`: its frames stay in memory for two minutes, for a phone that lost
-its signal, and only that it was dealt with is written down.
+its signal, and only that it was dealt with is written down. One with where
+somebody is in it (location_tool.py) goes the same way, all of it.
 """
 from __future__ import annotations
 
@@ -134,6 +137,7 @@ class Reply:
 
     def __init__(self, key: str, frames=(), done: str = "", keep=None, private: bool = False):
         self.key, self.done, self.private = key, done, private
+        self.forget = False                   # something in it is written down nowhere, so none of it is
         self.over = 0.0                       # when it was finished
         self.then = None                      # called with how it ended, once
         self.order = 0                        # among the messages since the program started
@@ -254,7 +258,7 @@ class Replies:
     def _save(self, reply: Reply) -> None:
         kept = False
         try:
-            if reply.private:
+            if reply.private or reply.forget:
                 json_state.write(self._record(reply.key), {"state": reply.done})
                 if time.monotonic() - reply.over < PRIVATE_S:
                     return                    # touch() comes back to it until then

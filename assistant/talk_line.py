@@ -115,6 +115,7 @@ class TalkLine:
         self.task: asyncio.Task | None = None     # a turn being answered, or finished work being told
         self.last_ask: float | None = None        # when somebody last asked something
         self.started = now()
+        self.told: list[str] | None = None        # what the turn under way has said so far, as the conversation keeps it
         self._question: asyncio.Future | None = None
         self._asked_at = 0.0
         self._opening = asyncio.Lock()
@@ -238,7 +239,8 @@ class TalkLine:
         self.screen.state("thinking")
         if not self.mouth.muted:
             self.screen.thinking(True)
-        said, batch, cut = [], [], False
+        said, batch, cut, first = [], [], False, True
+        self.told = said                      # an answer the program gives by itself is counted here (location_tool.py)
         try:
             async with self._opening:         # a conversation being opened finishes first
                 pass
@@ -249,7 +251,8 @@ class TalkLine:
                 if not s:
                     continue
                 said.append(s)
-                if len(said) == 1:
+                if first:
+                    first = False
                     self.mouth.say_chunk(s)   # the first goes alone, so it starts sooner
                     continue
                 batch.append(s)
@@ -274,6 +277,8 @@ class TalkLine:
             said.append("Something went wrong on my side, so that didn't get an answer.")
             self.mouth.say(said[-1])
         finally:
+            if self.told is said:
+                self.told = None
             self.screen.thinking(False)
             # A voice says idle itself once it's done, and whoever cut this
             # off has already said what's happening now.

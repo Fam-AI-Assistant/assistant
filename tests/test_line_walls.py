@@ -333,9 +333,18 @@ class TheFamilyMap(Breaks, MapCase):
 
     def test_nobodys_yes_comes_between_its_two_readings(self):
         """One that did would look like somebody shown who never agreed, and shut everybody's line."""
-        real, held = sharing.Now, []
+        real, held, reads, within = sharing.Now, [], walls._Try._map, []
+
+        def reading(self, line):
+            within.append(line)
+            try:
+                reads(self, line)
+            finally:
+                within.pop()
 
         def now(at=None):
+            if not within:                    # what a conversation is told about the map is a question of its own
+                return real(at)
             with open(sharing.folder() / "location.lock") as f:
                 try:
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -343,7 +352,7 @@ class TheFamilyMap(Breaks, MapCase):
                 except BlockingIOError:
                     held.append(True)
             return real(at)
-        with mock.patch.object(sharing, "Now", now):
+        with mock.patch.object(sharing, "Now", now), mock.patch.object(walls._Try, "_map", reading):
             self.assertEqual(self.found(), set())
         self.assertTrue(held and all(held))
 
@@ -352,6 +361,16 @@ class TheFamilyMap(Breaks, MapCase):
                     ("jo-phone", "location"))
         self.breaks(mock.patch.object(sharing.Now, "looks", lambda now, phone: phone.line == "alex-phone"), ("alex-phone", "location"))
         self.breaks(mock.patch.object(sharing, "Now", mock.Mock(side_effect=RuntimeError("made up"))), ("robin-phone", "location"))
+
+    def test_asking_where_somebody_is(self):
+        """A line that can ask has somebody on it who said yes. The shared Mac never does, and a job never."""
+        everybody = mock.patch.object(sharing, "asks", lambda person: True)
+        self.breaks(everybody, ("drew-phone", "location"))                # on it, and may not look
+        self.breaks(also(hh, "may", lambda line, what: (line, what) == ("jo-phone", "location"), True), ("jo-phone", "location"))
+        self.breaks(also(hh, "may", lambda line, what: (line, what) == ("mac", "location"), True), ("mac", "location"))
+        self.breaks(mock.patch.object(lockdown, "NO_JOBS_MAP", ""), ("sam-phone", "location"))
+        sharing.stop(self.phone("alex"))
+        self.breaks(everybody, ("alex-phone", "location"))                # they stopped
 
 
 # ---- which result counts -----------------------------------------------------------------------------------

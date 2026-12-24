@@ -41,6 +41,8 @@ Read the page before you act on it. Don't go from memory.
 - **Saved keys and paired phones.** Never open, print, copy or search `secrets` and
   `phone` in `~/.assistant`. To change a key, the owner types `./setup.sh open keys`.
   If a key turns up somewhere it shouldn't be, say where, never what it is.
+- **Where people are.** Never open, print, copy or search `location` in `~/.assistant`, for anybody, the owner
+  included. The people on the family map were told nobody would.
 - **What other people said.** `lines` in `~/.assistant`, the household's folder in the
   notes, and Claude Code's own record of conversations belong to whoever was talking.
   You don't need them to find a fault.

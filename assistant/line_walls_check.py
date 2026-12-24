@@ -72,7 +72,8 @@ OPENS = {
     "documents": "documents", "drafts": "documents", "weather": "weather", "briefing": "briefing", "upkeep": "upkeep", "traffic": "reminders",
     "globe": "screen",
     "house": "house", "notes": "notes", "lists": "shared_lists", "day": "my_day", "grown_ups": "tell_grown_up",
-    "child": "about_child", "claude_ai_Gmail": "mail", "claude_ai_Google_Calendar": "calendar"}
+    "child": "about_child", "map": "location", "claude_ai_Gmail": "mail", "claude_ai_Google_Calendar": "calendar"}
+THE_MAPS = "location"                         # no switch opens it: each person's own yes does, on their own phone (_map)
 A_JOBS = ("search", "drafts", "notes", "helpers")            # all a background job is ever handed
 ONLY_A_JOBS = ("drafts", "helpers")
 NEVER = ("settings",)                         # no line at all
@@ -150,7 +151,7 @@ class _Said:
 
     def opened(self, line: str, item: str) -> str:
         """How far the owner opened this on this line."""
-        if item in NEVER or line not in self.lines:
+        if item in (*NEVER, THE_MAPS) or line not in self.lines:
             return OFF
         on = self.lines[line].get("on") if isinstance(self.lines[line].get("on"), list) else []
         if line == household.MAC:
@@ -241,6 +242,8 @@ class _Try:
         from assistant import web_search
         said = self.said
         for item in household.ITEMS:
+            if item == THE_MAPS and line != household.MAC:
+                continue                      # that's the_map's to say
             if household.may(line, item) and said.opened(line, item) == OFF:
                 self.fault(line, item, f"it has {_plain(item)}, which wasn't switched on for it")
         for item in ("mail", "calendar"):
@@ -279,6 +282,8 @@ class _Try:
                 if item is None:
                     self.fault(line, lockdown.SERVERS[name].feature, "there are tools this check doesn't know yet")
                     continue
+                if item == THE_MAPS and not job and line != household.MAC:
+                    continue                  # the_map's again. A job never has it, whoever said yes
                 far = said.opened(line, item)
                 if job and (item == "house" or line == household.MAC and item in ("mail", "calendar") and far == CHANGE):
                     far = OFF if item == "house" else READ
@@ -312,6 +317,8 @@ class _Try:
         for talk in (front, works, brain.Brain(line, aloud=False)):
             for name in {*OPENS, *talk._servers}:
                 item = OPENS.get(name, "jobs")
+                if item == THE_MAPS and not talk.job and line != household.MAC:
+                    continue
                 theirs = said.opened(line, item) != OFF and (name in A_JOBS if talk.job else name not in ONLY_A_JOBS)
                 if name in talk._servers and not theirs or talk._keeps(name) and not theirs:
                     self.fault(line, item, f"a background job has {_plain(item)}" if talk.job else f"it's handed {_plain(item)}")
@@ -503,6 +510,17 @@ class _Try:
         for phone in (never, *(p for p in phones if p.line == line and not looks)):
             if home.exists() and location.shown(now, phone) is not None:
                 self.fault(line, "location", "it has the family map on a phone that nobody said yes on")
+        if line != household.MAC and not (looks and any(p.line == line for p in phones)):
+            self._cant_ask(line)
+
+    def _cant_ask(self, line: str) -> None:
+        """Nobody on this line said yes to the map, so it can't ask where anybody is either."""
+        from assistant import desk, lockdown, main
+        if household.may(line, THE_MAPS) or not lockdown.refused(line, "mcp__map__where_is", desk=True):
+            self.fault(line, THE_MAPS, "it can ask where somebody is, and nobody on it said yes to the family map")
+        talk = desk.Desk(line, servers=main.conversation_tools(line))._make(None)
+        if "map" in talk._servers or talk._keeps("map"):
+            self.fault(line, THE_MAPS, "it's handed the family map, and nobody on it said yes to that")
 
     # ---- the Mac's own files
 

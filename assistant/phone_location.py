@@ -140,6 +140,7 @@ def _how(now: sharing.Now, phone: devices.Phone, person: household.Person) -> di
       "phones"    their other phones, to approve: {"id", "name", "looks"}
       "children"  whose sharing they can stop: {"id", "name"}
       "owner", "helpline"   whose Mac this is, and somebody to talk to
+      "filevault"   whether that Mac's disk is locked while it's off. null: it can't be told
     """
     yes, child = now.yes[person.id], person.tier == household.KID
     card, here = now.card(phone), yes is not None and yes.phone == phone.id
@@ -160,4 +161,5 @@ def _how(now: sharing.Now, phone: devices.Phone, person: household.Person) -> di
         "phones": [{"id": now.me(p), "name": p.name, "looks": now.looks(p)} for p in others] if here else [],
         "children": [{"id": p.id, "name": p.name} for p in now.home.people.values()
                      if now.shares(p.id) and household.looks_after(now.home, person.id, p.id)],
-        "owner": owner.name if owner else "", "helpline": now.home.help.get("helpline", "")}
+        "owner": owner.name if owner else "", "helpline": now.home.help.get("helpline", ""),
+        "filevault": sharing.filevault()}

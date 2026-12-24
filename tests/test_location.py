@@ -43,9 +43,16 @@ class MapCase(House):
         self.phones = {who: self.another(who) for who in EVERYBODY}
         self.tool = Path(private_logs.HOME) / "stand-in-tmutil"
         self.tmutil(0)
-        p = mock.patch.object(sharing, "TMUTIL", str(self.tool))
-        p.start()
-        self.addCleanup(p.stop)
+        self.disk = Path(private_logs.HOME) / "stand-in-fdesetup"
+        self.filevault("true")
+        for name, tool in (("TMUTIL", self.tool), ("FDESETUP", self.disk)):
+            p = mock.patch.object(sharing, name, str(tool))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def filevault(self, says):
+        self.disk.write_text(f'#!/bin/sh\necho "{says}"\n')
+        self.disk.chmod(0o755)
 
     def tmutil(self, ends):
         self.tool.write_text(f'#!/bin/sh\necho "$@" >> "{self.tool}.asked"\nexit {ends}\n')
