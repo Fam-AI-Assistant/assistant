@@ -252,7 +252,8 @@ Mac waits for a typed password, and the whole assistant waits with it.
 is answered by the program itself, in the voice on this Mac, and the map opens. Your Claude
 account, the premium voice, the kept answers and the conversation's own record get nothing
 but "[where Alex was]". It names only the places you saved, and somebody who isn't sharing
-is told of in the same words as somebody who isn't sharing with whoever asked. It needs the
+is told of in the same words as somebody who isn't sharing with whoever asked. "How was my
+drive?" goes the same way, about the asker's own drive only. It needs the
 phone unlocked and the person's own words, so a page, an email, a reminder or a job can't
 ask. At this Mac it's always "That's only on your own phones", and while this Mac is always
 listening the answer is shown on the phone and not said. Without this, where your family is
@@ -264,13 +265,47 @@ it, and nothing keeps that it was said. Nobody is messaged, and the assistant wo
 or why somebody stopped. A child can't stop it by themselves, and is told who can.
 
 **Where people are is kept short, and only here** (`location.py`, `backups.py`,
-`hooks.py`). It keeps each person's latest spot, never where they were before, and deletes
-it after three silent days, or at once when they stop, unless they'd rather it ran out by
-itself. The folder is left out of the assistant's own backups and of Time Machine, and no
+`hooks.py`). It keeps each person's latest spot, and deletes it after three silent days, or
+at once when they stop, unless they'd rather it ran out by itself. Of where they were before
+it keeps two things: drives, only if you share those and only for as many days as their own
+card said, and for one day what an alert told somebody. The folder is left out of the assistant's own backups and of Time Machine, and no
 conversation, job or command may open it. It asks no company for a street or a town. You own
 this Mac, so you could still change the program or its files, and the card they say yes to
 says whose Mac it is. Without this, a backup would hold where everybody was, long after
 they'd stopped sharing.
+
+**An alert about a grown-up takes that grown-up's yes** (`location_alerts.py`). Anybody on
+the map can ask to be told when somebody gets to a saved place, or leaves it. About a child,
+only the grown-ups who look after them can, and the child's own app lists it. About a
+grown-up it stays off until they say yes to that very one, on their own phone, and they can
+end it there. A child is never told anything about anybody. Without this, "tell me when Alex
+leaves home" is a way to keep watch on somebody who only agreed to a dot on a map.
+
+**A child's phone going quiet is told, and never as "they switched it off"**
+(`location_alerts.py`). A child's grown-ups hear when its sharing begins or stops, when the
+battery is low away from a saved place called Home, when the phone says location was
+switched off for the app, and when nothing has come from it for a day. That last one says
+only that, with the battery it had, since a phone can be off, broken or out of signal.
+Without the difference, a child gets blamed for a flat battery.
+
+**What an alert says never leaves the app's own map** (`location_alerts.py`). Messages, a
+push and an email say "There's something on the family map" or less. The rest is read in the
+app, so it's in no backup, no other company's records and nothing Claude is given.
+
+**A child who's afraid of one of their grown-ups** (`family_tools.py`,
+`location_alerts.py`). When a child says so, the map's alerts about that child stop going to
+that grown-up for thirty days, and to none of theirs for a day if it isn't clear who. The
+child is told if that grown-up can still see where the phone is. The dot isn't taken away,
+since its going would show something was said. Nothing on this Mac says that alerts are being
+held back. It's a file, though, and you own the Mac, so somebody who looks through the files
+could find it. If a child here isn't safe, this isn't what keeps them so: the numbers on
+their card are.
+
+**A drive is told in numbers, never marked** (`live_drive.py`). Drives are kept only if you
+choose that in setup, and each person's card says so before they agree. It gives how far, how
+long and the fastest speed, with no score and no word on how it was driven. A phone can't
+tell a driver from a passenger. Nobody sees a drive from before that person agreed to be
+seen by them. Without this, it's a judge in the car, and one that's often wrong.
 
 **A second phone in somebody's name is told to them** (`phone_pair.py`). When another
 phone is added for somebody who has one already, they hear about it there. Without it,

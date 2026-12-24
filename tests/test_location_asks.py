@@ -349,7 +349,7 @@ class Talking(PhoneCase):
     def where_is(self, who):
         """What Claude does in the middle of an answer: it calls the tool, and gets its words back."""
         async def call():
-            [where_is] = Talker.made[-1].options.mcp_servers["map"]
+            where_is, _ = Talker.made[-1].options.mcp_servers["map"]
             self.got.append((await where_is.handler({"who": who}))["content"][0]["text"])
         return call
 

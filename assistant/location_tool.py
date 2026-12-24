@@ -18,6 +18,9 @@ a page or an email asked for never get here. At the shared Mac it's always
 "That's only on your own phones." While that Mac is always listening the answer
 is shown and not said, since the Mac would hear it.
 
+"How was my drive?" goes the same way, where the house shares drives: how far,
+how long and how fast, of their own newest one. It never says how it was driven.
+
 "Stop sharing my location" is the program's too (console.py, phone_turns.py),
 and works on a locked phone: it only ever shares less. Starting is on the
 person's own phone, never out loud. Nobody is messaged when somebody stops, and
@@ -29,11 +32,11 @@ import asyncio
 import re
 import time
 
-from assistant import config, devices, household, json_state, location, location_sharing as sharing, lockdown, vault_scope
+from assistant import config, devices, household, json_state, live_drive, location, location_sharing as sharing, lockdown, vault_scope, weather_here
 from assistant.household import GUEST, KID, OWNER
 from assistant.vlog import log
 
-TOOL = "mcp__map__where_is"
+TOOL, DRIVE_TOOL = "mcp__map__where_is", "mcp__map__my_drive"
 NOT_AT_THE_MAC = "That's only on your own phones."
 ME, EVERYBODY = "me", "everybody"
 
@@ -42,6 +45,7 @@ ANSWERED = ("Answered. The program told them itself, and you don't have what it 
             "nothing more about it, and nothing at all if that was all they asked.")
 NOT_HERE = "Not done: the family map isn't on this line. Say so plainly, and don't look for another way to it."
 NOBODY_ASKED = "Not done: they didn't ask where anybody is in what they just said. If they want to know, they'll ask."
+NO_DRIVE_ASKED = "Not done: they didn't ask about a drive of their own in what they just said."
 NO_NAME = "Not done: that name isn't in what they just said. Ask who they mean, by name, and stop there."
 WHICH = "Not done: more than one person here goes by that. Ask which one, by their whole name, and stop there."
 LOCKED = "Not done: their phone is locked. Say it needs unlocking first, and to ask again then."
@@ -64,6 +68,7 @@ _ASKING = re.compile(r"\b(?:where\w*|location|map|track(?:er|ing)?|home|house|sc
 _JUST_A_NAME = re.compile(r"\W*(?:(?:i mean|i meant|um|uh|no|sorry|please|the)\b\W*)*", re.I)       # what can be around one, said back
 SAID_BACK_S = 300                             # how long "which one?" waits for its answer
 _ABOUT_ME = re.compile(r"\b(?:i|i'm|im|me|my|mine|we|us)\b", re.I)
+_ABOUT_A_DRIVE = re.compile(r"\b(?:driv(?:e|es|ing)|drove|trip|ride|commute|journey|mile(?:s|age)?|kilomet(?:er|re)s?|speed|fast(?:est)?)\b", re.I)
 _ABOUT_ALL = re.compile(r"\b(?:every(?:body|one)|(?:any|some)(?:body|one)|all|family|map|kids|children|they|people|who|who's)\b", re.I)
 
 
@@ -185,6 +190,30 @@ def ask(line: str, who, words: str, phone, tell, unlocked: bool, at: float | Non
     return ANSWERED
 
 
+def drive(line: str, words: str, phone, tell, unlocked: bool, at: float | None = None) -> str:
+    """Tells the person how their own newest drive was, the way ask() does."""
+    if lockdown.refused(line, DRIVE_TOOL):
+        return NOT_HERE
+    words = str(words or "").replace("\u2019", "'")
+    if not (_ABOUT_A_DRIVE.search(words) and _ABOUT_ME.search(words)):
+        return NO_DRIVE_ASKED
+    hand = phone.phone() if phone else None
+    if tell is None or hand is None or hand.line != line:
+        return NO_TURN
+    if not unlocked:
+        return LOCKED
+    try:
+        with sharing.held():
+            now = sharing.Now(at)
+            if now.damaged:
+                return TROUBLE
+            said = live_drive.words(now, hand.person, weather_here.celsius(), since) if now.looks(hand) else NOT_THIS_PHONE
+    except (OSError, devices.Damaged) as e:
+        log(f"[map] a question couldn't be answered ({type(e).__name__})")
+        return TROUBLE
+    return ANSWERED if tell(said, "[how their drive was]", not overheard()) else NO_TURN
+
+
 # ---- stopping --------------------------------------------------------------------------------------------------
 
 def stop(phone: devices.Phone) -> str:
@@ -207,7 +236,8 @@ def stop(phone: devices.Phone) -> str:
 
 def about(line: str | None) -> str:
     """What the conversation is told about the map. "" while the house has none."""
-    if not sharing.house().on:
+    house = sharing.house()
+    if not house.on:
         return ""
     if line == household.MAC:
         return f"If anybody here asks where somebody is, or about the family map, say exactly: \"{NOT_AT_THE_MAC}\" Never guess it from anything else."
@@ -218,6 +248,8 @@ def about(line: str | None) -> str:
         return ("They're on the family map. When they ask where somebody is, or where they are themselves, call where_is once for each person "
                 "they named. The program looks it up, tells them itself and opens the map: you never have the answer, so never guess it, from a "
                 "note or a calendar or anything else, and say nothing about it afterwards. If they ask again, call it again. "
+                + ("my_drive does the same when they ask how their own drive was, how far or how fast: never say how well anybody drives. "
+                   if house.size == sharing.DRIVES else "")
                 + ("Who can see them is on their phone, and it's their grown-ups' to change."
                    if tier == KID else
                    "Turning sharing on, and choosing who sees them, is in the app, and never yours to do. \"Stop sharing my location\", said on "
@@ -251,4 +283,11 @@ def servers(line: str, turn, phone, privately, unlocked) -> dict:
             which[0] = time.monotonic() if said != ANSWERED else float("-inf")
         return {"content": [{"type": "text", "text": said}]}
 
-    return {"map": create_sdk_mcp_server(name="map", version="1.0.0", tools=[where_is])}
+    @tool("my_drive", "How the person's own newest drive was: how far, how long, how fast. The program tells them itself; you only hear "
+          "that it's answered.", {"type": "object", "properties": {}})
+    async def my_drive(given):
+        tell = privately() if privately else None
+        words, ready = str(turn()[0] or ""), bool(unlocked())
+        return {"content": [{"type": "text", "text": await asyncio.to_thread(drive, line, words, phone, tell, ready)}]}
+
+    return {"map": create_sdk_mcp_server(name="map", version="1.0.0", tools=[where_is, my_drive])}

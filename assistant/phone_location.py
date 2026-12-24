@@ -36,17 +36,29 @@ What a phone sends:
                                 phone, which is for the app to say
   {"do": "add_place", "name", "lat", "lon", "radius"}
   {"do": "drop_place", "place"}
+  {"do": "lost"}                location was switched off for the app, in iOS's
+                                own settings. Sent again and again is once
+  {"do": "alerts"}              who's told what, and what they were told
+                                (location_alerts.listing). "look" and "how"
+                                say how many of those are new, in "news"
+  {"do": "add_alert", "about", "place", "when"}      "came" or "left"
+  {"do": "yes_alert", "alert", "said", "signature"}  a grown-up says yes to one
+                                about themselves (location_alerts.py has what it signs)
+  {"do": "end_alert", "alert"}  off again, by either of them
+  {"do": "seen", "news": [ids]}
+  {"do": "drives", "who"}       somebody's drives that are over (live_drive.past)
+  {"do": "drive", "who", "drive"}   one of them, with its line
 
 With the map off, or for somebody it isn't offered to, the answer is "stop" to
 all of it. Stopping works even while the wall check has everything shut.
 """
 from __future__ import annotations
 
-from assistant import devices, household, line_walls_check, location, location_sharing as sharing, phone_door, phone_turns
+from assistant import devices, household, line_walls_check, live_drive, location, location_alerts, location_sharing as sharing, phone_door, phone_turns
 from assistant.vlog import log
 
 NAME = "map"
-ENDS = ("not_now", "end", "grown", "end_child")            # these always work
+ENDS = ("not_now", "end", "grown", "end_child", "end_alert")            # these always work
 
 
 def routes() -> tuple[phone_door.Route, ...]:
@@ -89,13 +101,32 @@ def _done(phone: devices.Phone, said: dict, do) -> dict:
             seen = location.view(phone)
             if seen is None and now.yes[person.id] and now.yes[person.id].phone == phone.id:
                 return {"do": "no", "why": "not offered"}                # a child who may not look still shares
-            return {"do": location.STOP} if seen is None else {"do": location.GO, **seen}
+            return {"do": location.STOP} if seen is None else {
+                "do": location.GO, **seen, "news": location_alerts.unread(now, person.id)}
         if do == "add_place":
             location.add_place(phone, *(said.get(k) for k in ("name", "lat", "lon")), said.get("radius", 150))
             return {"do": location.GO}
         if do == "drop_place":
             location.drop_place(phone, said.get("place"))
             return {"do": location.GO}
+        if do == "lost":
+            location_alerts.lost(phone)
+            return {"do": location.GO}
+        if do == "add_alert":
+            location_alerts.add(phone, *(said.get(k) for k in ("about", "place", "when")))
+            return {"do": location.GO, **location_alerts.listing(phone)}
+        if do == "yes_alert":
+            location_alerts.agree(phone, *(said.get(k) for k in ("alert", "said", "signature")))
+            return {"do": location.GO, **location_alerts.listing(phone)}
+        if do == "seen":
+            location_alerts.seen(phone, said.get("news"))
+            return {"do": location.GO}
+        if do == "alerts":
+            return {"do": location.GO, **location_alerts.listing(phone)}
+        if do == "drives":
+            return {"do": location.GO, "drives": live_drive.past(phone, said.get("who"))}
+        if do == "drive":
+            return {"do": location.GO, "drive": live_drive.one(phone, said.get("who"), said.get("drive"))}
     except sharing.No as e:
         return {"do": "no", "why": str(e)}
     raise ValueError("that isn't one of them")
@@ -112,6 +143,8 @@ def _ended(phone: devices.Phone, said: dict, do: str) -> dict:
             sharing.not_now(phone)
     elif do == "end_child":
         theirs = sharing.stop_child(phone, str(said.get("child")))
+    elif do == "end_alert":
+        theirs = location_alerts.end(phone, said.get("alert"))
     elif do == "grown":
         theirs = sharing.is_an_adult(phone)
     else:
@@ -139,6 +172,7 @@ def _how(now: sharing.Now, phone: devices.Phone, person: household.Person) -> di
                   sharing stops if it isn't opened. 0 when there's none
       "phones"    their other phones, to approve: {"id", "name", "looks"}
       "children"  whose sharing they can stop: {"id", "name"}
+      "news"      how many things they were told about others and haven't looked at
       "owner", "helpline"   whose Mac this is, and somebody to talk to
       "filevault"   whether that Mac's disk is locked while it's off. null: it can't be told
     """
@@ -161,5 +195,6 @@ def _how(now: sharing.Now, phone: devices.Phone, person: household.Person) -> di
         "phones": [{"id": now.me(p), "name": p.name, "looks": now.looks(p)} for p in others] if here else [],
         "children": [{"id": p.id, "name": p.name} for p in now.home.people.values()
                      if now.shares(p.id) and household.looks_after(now.home, person.id, p.id)],
+        "news": location_alerts.unread(now, person.id) if now.looks(phone) else 0,
         "owner": owner.name if owner else "", "helpline": now.home.help.get("helpline", ""),
         "filevault": sharing.filevault()}

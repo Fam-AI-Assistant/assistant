@@ -16,7 +16,7 @@ from tests.test_reminders import EMAIL, NOW, Shown
 
 from assistant import (
     alert_outbox, alerts, apns, config, credentials, devices, family_tools as ft, flight_recorder, ha_events, house_rules,
-    household as hh, json_state, messages, notes_tool, phone_feed, private_logs, reminders, upkeep)
+    household as hh, json_state, location_sharing, messages, notes_tool, phone_feed, private_logs, reminders, upkeep)
 
 FOLK = ("sam", "alex", "kim", "robin", "drew", "jo")
 AT = {"alex": "alex@example.com", "kim": "kim@example.com"}
@@ -38,7 +38,8 @@ class Hears(House):
         super().setUp()
         self.shown, self.pushed, self.mails, self.takes, self.mail_goes = Shown(), [], [], set(FOLK), True
         for where, name, does in (
-                (alerts, "notify", self.shown), (alerts, "_send_email", self._mail), (apns, "ready", lambda: True),
+                (alerts, "notify", self.shown), (location_sharing, "_out_of_time_machine", lambda: None),
+                (alerts, "_send_email", self._mail), (apns, "ready", lambda: True),
                 (apns, "message", self._push), (alerts, "can_push", lambda line: str(line).removesuffix("-phone") in self.takes)):
             p = mock.patch.object(where, name, does)
             p.start()

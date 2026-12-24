@@ -17,8 +17,8 @@ from tests.test_lines import HN, NAMES, House
 from claude_agent_sdk import PermissionResultAllow
 
 from assistant import (
-    alerts, apns, brain, deferred, desk, devices, family_tools as ft, household as hh, json_state, lockdown, messages, notes_tool, phone_home,
-    private_logs, reminders, transcript, usage_log, usage_view, vault_scope, web_guard, web_search)
+    alerts, apns, brain, deferred, desk, devices, family_tools as ft, household as hh, json_state, location_sharing, lockdown, messages, notes_tool,
+    phone_home, private_logs, reminders, transcript, usage_log, usage_view, vault_scope, web_guard, web_search)
 
 EVERYBODY = ("mac", "sam-phone", "alex-phone", "kim-phone", "robin-phone", "drew-phone", "jo-phone")
 NOW = time.time()
@@ -33,6 +33,9 @@ class Family(House):
     def setUp(self):
         super().setUp()
         (self.notes / LISTS / "Food.md").unlink()
+        p = mock.patch.object(location_sharing, "_out_of_time_machine")
+        p.start()
+        self.addCleanup(p.stop)
 
     def file(self, name):
         return self.notes / HN / name

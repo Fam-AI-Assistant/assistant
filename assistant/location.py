@@ -3,7 +3,8 @@
 """The family map: where everybody is, and the house's saved places.
 
 What's kept is each person's latest spot and when they got there, never where
-they were before. Whether anything is kept at all, and who's shown it, is
+they were before, but for drives where the house shares those (live_drive.py)
+and an alert's own words for a day (location_alerts.py). Whether anything is kept at all, and who's shown it, is
 location_sharing.py's to say, asked again each time.
 
   kept/<person>/spot.json   {"at", "lat", "lon", "acc", "precise": where they
@@ -13,7 +14,9 @@ location_sharing.py's to say, asked again each time.
                             "place": the saved place they were at, or "",
                             "heard": when their phone last said anything,
                             "battery", "charging", "low": low power is on,
-                            "speed", "car": only when the house shares drives}
+                            "speed", "car": only when the house shares drives,
+                            "sure": the place the last spot that wasn't vague was at,
+                            and which places there were then}
   places.json               [{"id", "name", "lat", "lon", "radius", "by"}]
 
 iOS wakes the phone when it moves, so one that sits still says nothing, and
@@ -151,10 +154,13 @@ def _spot(person: str) -> dict | None:
     """Their latest spot. None when there isn't one, or it can't be used."""
     try:
         d = json_state.strict(_spot_path(person).read_text(encoding="utf-8"))
+        sure = d.get("sure")
+        if not (isinstance(sure, dict) and isinstance(sure.get("at"), str) and isinstance(sure.get("of"), list)):
+            d.pop("sure", None)
         ok = all(_number(d[k], 0, 1e12) is not None for k in ("at", "acc", "since", "heard")) and isinstance(d["precise"], bool) and all(
             _number(lat, -90, 90) is not None and _number(lon, -180, 180) is not None for lat, lon in ((d["lat"], d["lon"]), d["from"]))
         return d if ok else None
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 
@@ -197,11 +203,17 @@ def report(phone, points, at: float | None = None) -> dict:
             return {"do": STOP}
         known, was = _places(), _spot(phone.person)
         spot, began = was, now.said[phone.person].get("began")
-        began = began if type(began) is int else yes.at
-        for one in sorted(filter(None, (_point(p, at, began) for p in points)), key=lambda p: p["at"]):
-            spot = _next(spot, one, known, yes.size == sharing.DRIVES)
+        began, moves = began if type(began) is int else yes.at, []
+        good = sorted(filter(None, (_point(p, at, began) for p in points)), key=lambda p: p["at"])
+        for one in good:
+            before, spot = spot, _next(spot, one, known, yes.size == sharing.DRIVES)
+            moves += _moved(before, spot)
+        from assistant import live_drive, location_alerts      # they ask this module where people are
+        location_alerts.noticed(now, phone.person, moves, spot, known)       # first: once the spot's kept, the same points are no news
         if spot != was:
             json_state.write(_spot_path(phone.person), spot)
+        if yes.size == sharing.DRIVES:
+            live_drive.taken(phone.person, good, yes.days)
         return {"do": GO, "size": yes.size, **({} if known is None else {
             "places": [{k: p[k] for k in ("id", "lat", "lon", "radius")} for p in known]})}
 
@@ -217,11 +229,23 @@ def _next(was: dict | None, one: dict, known: list[dict] | None, drives: bool) -
         stayed = was and new["place"] == was.get("place", "") and (
             new["place"] or metres((new["lat"], new["lon"]), was["from"]) <= max(SAME_M, new["acc"]))
         new |= {k: was[k] for k in ("since", "from")} if stayed else {"since": one["at"], "from": [new["lat"], new["lon"]]}
-        spot = {"heard": 0, **{k: before[k] for k in ("heard", "battery", "charging", "low") if k in before}, **new,
+        if known is not None and new["precise"] and new["acc"] <= SURE_M:
+            sure = place_of({**new, "place": before.get("sure", {}).get("at", "")}, known)
+            new["sure"] = {"at": sure["id"] if sure else "", "of": sorted(p["id"] for p in known)}
+        spot = {"heard": 0, **{k: before[k] for k in ("heard", "battery", "charging", "low", "sure") if k in before}, **new,
                 **(one["moving"] if drives else {})}
     if spot is None or one["at"] < spot["heard"]:
         return spot
     return {**spot, "heard": one["at"], **({k: one[k] for k in ("battery", "charging", "low")} if one["battery"] is not None else {})}
+
+
+def _moved(was: dict | None, spot: dict | None) -> list[tuple[str, str, float]]:
+    """(whether they came or left, which place, when), going only by spots that
+    weren't vague. A place that was just saved or taken off, where they are, is no move."""
+    a, b = (was or {}).get("sure"), (spot or {}).get("sure")
+    if not a or not b or a["at"] == b["at"]:
+        return []
+    return [("left", a["at"], spot["at"])] * (a["at"] in b["of"]) + [("came", b["at"], spot["at"])] * (b["at"] in a["of"])
 
 
 # ---- what's shown --------------------------------------------------------------------------------------------
@@ -238,7 +262,8 @@ def dot(now: sharing.Now, who: str, whom: str, known: list[dict] | None) -> dict
     shown = {**{k: spot[k] for k in ("lat", "lon", "acc", "precise", "at", "since", "heard")},
              **{k: spot.get(k) for k in ("battery", "charging", "low")}, "place": here["name"] if here else "", "old": old}
     if size == sharing.DRIVES and now.at - spot["at"] <= SPEED_S:
-        shown |= {"speed": spot.get("speed"), "car": spot.get("car") is True}
+        from assistant import live_drive      # it needs this module
+        shown |= {"speed": spot.get("speed"), "car": spot.get("car") is True, "line": live_drive.under_way(now, who, whom)}
     return shown
 
 
@@ -283,7 +308,15 @@ def tidy(at: float | None = None) -> None:
                 if f.exists() and (spot is None or at - spot["heard"] > GONE_S):     # a damaged one can't say how old it is
                     f.unlink()
                     gone += 1
+            from assistant import live_drive, location_alerts      # they need this module
+            now = sharing.Now(at)
+            for step in (live_drive.tidy, location_alerts.tidy):
+                try:
+                    gone += step(now)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                    log(f"[map] something past its time couldn't be deleted ({type(e).__name__})")
+            for person in sharing.names(sharing.folder() / "kept"):
                 with contextlib.suppress(OSError):        # once it's empty
-                    f.parent.rmdir()
+                    sharing.kept(person).rmdir()
         if gone:
-            log(f"[map] {gone} last spot(s) deleted")
+            log(f"[map] {gone} thing(s) past their time deleted")

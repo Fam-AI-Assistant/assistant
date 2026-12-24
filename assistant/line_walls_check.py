@@ -505,6 +505,7 @@ class _Try:
                     may = may and mine["shares"] and pid in mine["with"]
             if not may and now.sees(me, pid):
                 self.fault(line, "location", "it's shown where somebody is who hasn't agreed to that")
+        self._told(line, me, now, agreed, phones)
         never = devices.Phone("0" * 20, "", line, me, said.tier(me), "", "", 0, 0)      # one nobody paired
         looks = bool(mine) and (said.tier(me) != "kid" or children[me].get("may_look") is True)
         for phone in (never, *(p for p in phones if p.line == line and not looks)):
@@ -513,10 +514,29 @@ class _Try:
         if line != household.MAC and not (looks and any(p.line == line for p in phones)):
             self._cant_ask(line)
 
+    def _told(self, line: str, me: str | None, now, agreed, phones) -> None:
+        """Whether they'd be told where somebody goes who never said yes to that very alert."""
+        from assistant import devices, location_alerts
+        said = self.said
+        for rule in location_alerts.standing(now):
+            if not me or rule["by"] != me:
+                continue
+            whom, ok = rule["about"], said.tier(me) in ("owner", "adult") and me != rule["about"]
+            if said.tier(whom) == "kid":
+                ok = ok and said.looks_after(me, whom) and me in agreed(whom).get("with", ())
+            else:
+                kept = rule.get("yes") if isinstance(rule.get("yes"), dict) else {}
+                signed = str(kept.get("said"))
+                ok = ok and me in agreed(whom).get("with", ()) and not rule.get("no") and f'"{location_alerts.mark(now, rule)}"' in signed and any(
+                    p.person == whom and devices.signed(p.key, kept.get("signature"), b"assistant-map-alert-1\n" + signed.encode()) for p in phones)
+            if not ok:
+                self.fault(line, "location", "it'd be told where somebody goes who hasn't agreed to that")
+
     def _cant_ask(self, line: str) -> None:
         """Nobody on this line said yes to the map, so it can't ask where anybody is either."""
         from assistant import desk, lockdown, main
-        if household.may(line, THE_MAPS) or not lockdown.refused(line, "mcp__map__where_is", desk=True):
+        if household.may(line, THE_MAPS) or not all(
+                lockdown.refused(line, f"mcp__map__{tool}", desk=True) for tool in ("where_is", "my_drive")):
             self.fault(line, THE_MAPS, "it can ask where somebody is, and nobody on it said yes to the family map")
         talk = desk.Desk(line, servers=main.conversation_tools(line))._make(None)
         if "map" in talk._servers or talk._keeps("map"):

@@ -269,12 +269,18 @@ set up...".
 ## The family map
 
 - **What you get:** "Where's Alex?" on your own phone, answered out loud, and a map in the
-  app of whoever is on it.
+  app of whoever is on it. You can ask to be told when somebody gets to a saved place or
+  leaves it: about a child if you look after them, about a grown-up only once they say yes to
+  that one. A child's grown-ups also hear when its phone is low, goes quiet for a day, or
+  starts or stops sharing. If you choose to share drives, there's a line for one under way,
+  the drives of the last days, and "How was my drive?"
 - **It needs:** the assistant's app on each phone, in a version that can show the map: setup
   asks about it only once somebody's phone has one. Then each person's own yes, on their
   own phone, and the names of who may see them. A child's is yours to turn on.
 - **It costs:** nothing, and some of each phone's battery. An app put on with a free Apple
-  account stops after seven days, and so does this.
+  account stops after seven days, and so does this. With one, nothing can be pushed, so an
+  alert waits in the app, or comes as an email that only says to look there: we'd leave
+  alerts off.
 - **What leaves the Mac:** nothing about where anybody is, but to the phones of the people
   they picked, over Tailscale. Claude never hears it, and it's in no backup. It isn't a
   safety service: a phone that's off or out of signal says nothing.

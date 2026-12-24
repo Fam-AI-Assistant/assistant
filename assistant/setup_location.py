@@ -19,7 +19,7 @@ unseen. It never says where anybody is.
 """
 from __future__ import annotations
 
-from assistant import alerts, devices, household, location_sharing as sharing, setup_people
+from assistant import alerts, apns, devices, household, location_sharing as sharing, setup_people
 from assistant.household import ADULT, KID, OWNER
 from assistant.setup_engine import ONE_OF, Asking, Now, Part, Pick, Question, Session, card, yes_no
 from assistant.vlog import log
@@ -230,6 +230,10 @@ def family_map(s: Session, part: str) -> Asking:
     s.answers[STEP] = ON
     s.say("The family map is on for this house, and nobody is on it until they say yes in the app on their own phone. That goes for you too. Out "
           "loud, \u201cstop sharing my location\u201d stops it for whoever says it, on their phone.")
+    s.say("In the app, a child's grown-ups can ask to be told when that child gets somewhere or leaves. About a grown-up, only that grown-up can "
+          "say yes to it."
+          + ("" if apns.ready() else " With a free Apple account nothing can be pushed to a phone, so those come only while the app is open, or as an "
+             "email that only says to look in the app. We recommend leaving them off here."))
     return True
 
 

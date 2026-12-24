@@ -32,7 +32,9 @@ isn't told, nothing shows on the Mac, and for a day after nothing of the
 child's goes to them, or into a note, a list or a reminder they could read
 (_afraid). If it's the owner, nothing about it goes by email either, since that
 leaves from their account. When it can't be made out who, nobody is told, and
-the child hears that and who to call.
+the child hears that and who to call. Alerts from the family map about that
+child are held back from the one they named for longer (location_alerts.py), and
+the child is told if that one can still see where their phone is.
 
 A child is told the truth about all of it, in words made here from the
 owner's answers (`about`), so the assistant has no other story to tell.
@@ -44,13 +46,14 @@ import contextlib
 import fcntl
 import os
 import re
+import threading
 import time
 import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
 from assistant import (
-    alerts, apns, devices, household, json_state, lockdown, messages, notes_tool, packets, private_logs, reminders,
+    alerts, apns, devices, household, json_state, location_alerts, lockdown, messages, notes_tool, packets, private_logs, reminders,
     secret_shapes, transcript, usage_view, vault_scope, web_search)
 from assistant.household import ADULT, KID, OWNER
 from assistant.notes_tool import Refused
@@ -60,6 +63,7 @@ THING_MOST, THINGS_AT_ONCE, OPEN_MOST, LISTS_MOST, SHOWN_MOST = 120, 20, 300, 40
 DAY_MOST, NOTE_MOST, TELL_MOST = 2000, 1000, 3000
 TELLS_AN_HOUR, NOTES_A_DAY = 6, 20
 AFRAID_S = 86400
+HOLD_WAIT_S = 5                               # a child's answer waits no longer than this for the family map
 SOMEBODY_ELSE, CANT_TELL = "somebody else", "can't tell who"
 NOT_WRITTEN = ("they've said a grown-up here is who they're afraid of, and a grown-up could read it. Don't write it anywhere else "
                "either")
@@ -446,8 +450,14 @@ def need_grown_up_now(line: str | None, turn, given: dict, now: float | None = N
             _keep_afraid(line, afraid, now)
         except OSError as e:                  # that's no reason to leave them on their own
             log(f"[family] what a child said couldn't be kept ({type(e).__name__})")
+    holding = threading.Thread(target=_hold_back, args=(child.id, afraid, now), daemon=True)
+    if afraid != before or named or unsure:
+        holding.start()                       # beside the rest: it may have to wait, and telling somebody mustn't
+    others = _others(house, mine, child, said, afraid.unsure)
     if afraid.unsure:
+        _wait_for(holding)
         return (f"Nobody was told, because it isn't clear who they're afraid of. Tell them that plainly, and that they should {_help()}. "
+                f"{_still_seen([*mine, *others], child)}"
                 f"If they say who it is, call it again with that name, or with \"{SOMEBODY_ELSE}\" if it's none of their grown-ups.")
     left_out = afraid.who
     hidden, by_mail = bool(left_out or said), not _owners(mine, left_out)
@@ -477,7 +487,42 @@ def need_grown_up_now(line: str | None, turn, given: dict, now: float | None = N
         words.append(f"It did not reach {_names(missed)}.")
     if out:
         words.append(f"{_names(out)} {'was' if len(out) == 1 else 'were'} not told.")
+    if (out or others) and (more := _still_seen([*out, *others], child)):
+        words.append(more.strip())
+    _wait_for(holding)
     return " ".join(words) + f" Tell them exactly that, calmly. If they're in danger this minute, they should {_help()}."
+
+
+def _hold_back(child: str, afraid: Afraid, now: float) -> None:
+    try:
+        location_alerts.hold_back(child, afraid.who, afraid.unsure, now)
+    except Exception as e:                    # that's no reason to leave them on their own
+        log(f"[family] the map's alerts couldn't be held back ({type(e).__name__})")
+
+
+def _wait_for(holding: threading.Thread) -> None:
+    if holding.ident is not None:
+        holding.join(HOLD_WAIT_S)
+
+
+def _others(house: household.Household, mine: list[household.Person], child: household.Person, said: set[str],
+            unsure: bool) -> list[household.Person]:
+    """Who else here they may mean, who isn't one of their grown-ups: the one they
+    named, or anybody when it isn't clear. They may see the child on the family map all the same."""
+    rest = [p for p in house.people.values() if p not in mine and p != child]
+    ids = {vault_scope.key(name) for name in _labels(mine)}
+    found = [reminders._called(w, house) for w in said if w != SOMEBODY_ELSE and vault_scope.key(w) not in ids]
+    if unsure or SOMEBODY_ELSE in said or any(len(them) != 1 for them in found):
+        return rest
+    return [p for p in rest if any(p in them for them in found)]
+
+
+def _still_seen(them: list[household.Person], child: household.Person) -> str:
+    """The truth about the family map, when it's so: which of these can see where the child's phone is."""
+    ids = location_alerts.still_seen_by(child.id, [p.id for p in them])
+    if ids is None:
+        return "Whether anybody can see where this phone is can't be checked just now. "
+    return f"{_names([p for p in them if p.id in ids])} can still see where this phone is. " if ids else ""
 
 
 def _owners(them: list[household.Person], ids: frozenset[str]) -> bool:
@@ -680,6 +725,13 @@ def _who_sees(house: household.Household, me: household.Person) -> str:
         f"their grown-ups here are {_names(mine)}, who can't ask an assistant about their things"
     kept = (f"what they look up is written down and kept {me.answers.log_days} days" if me.answers.log_days else
             "what they look up isn't written down")
+    them = [p for p in house.people.values() if p != me]
+    ids = location_alerts.still_seen_by(me.id, [p.id for p in them])
+    if ids:
+        kept += (f"; {_names([p for p in them if p.id in ids])} can see where their phone is on the family map, and their grown-ups can ask to "
+                 "be told when it gets somewhere or leaves")
+    elif ids is None:
+        kept += "; who can see where their phone is can't be checked just now"
     return (f"{said}; {kept}; what's said here is kept on the Mac for a while, and the owner can open any file on it")
 
 

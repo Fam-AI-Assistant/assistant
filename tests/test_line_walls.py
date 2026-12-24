@@ -22,7 +22,7 @@ from tests.test_walls import MAIL_READ, OWNER
 
 from assistant import (
     alerts, brain, browse_gate, choices, console, deferred, desk, family_tools, hooks, household as hh, line_walls_check as walls, location,
-    location_sharing as sharing, lockdown, main, messages, notes_tool, phone_pair, private_logs, reminders, system_check, talk_line,
+    location_alerts, location_sharing as sharing, lockdown, main, messages, notes_tool, phone_pair, private_logs, reminders, system_check, talk_line,
     vault_scope, web_search)
 
 EVERYBODY_ELSE = ("alex-phone", "kim-phone", "robin-phone", "drew-phone", "jo-phone")
@@ -290,6 +290,14 @@ class TheFamilyMap(Breaks, MapCase):
         self.assertEqual(self.found(), set())
         (sharing.folder() / "house.json").write_text("{oops")
         self.assertEqual(self.found(), set())
+
+    def test_an_alert_nobody_said_yes_to(self):
+        location.add_place(self.phone("sam"), "The old raft", *HERE, 150, self.at)
+        place = location.places()[0]["id"]
+        for who, about in (("alex", "sam"), ("alex", "robin")):
+            location_alerts.add(self.phone(who), about, place, "came", self.at)
+        self.assertEqual(self.found(), set())
+        self.breaks(also(location_alerts, "state", lambda *a: True, "on"), ("alex-phone", "location"))
 
     def test_somebody_nobody_said_they_may_see(self):
         self.shows("alex", "drew")                                        # a child who isn't theirs

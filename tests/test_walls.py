@@ -99,14 +99,15 @@ class Lines(Case):
         self.assertFalse(web_guard.asked_for("screen", "open my messages", "mcp__documents__settle_questions"))
 
     def test_where_people_are_goes_by_who_said_yes_and_never_by_a_switch(self):
-        for line in [OWNER, *OTHERS]:         # every switch is on here, and nobody's phone has said yes
-            for job in (False, True):
-                self.assertTrue(lockdown.refused(line, "mcp__map__where_is", job=job), (line, job))
-        with mock.patch.object(location_sharing, "asks", lambda person: person == "sam"):
-            self.assertEqual(lockdown.refused(OWNER, "mcp__map__where_is"), "")
-            for line in OTHERS:
-                self.assertTrue(lockdown.refused(line, "mcp__map__where_is"), line)
-            self.assertEqual(lockdown.refused(OWNER, "mcp__map__where_is", job=True), lockdown.NO_JOBS_MAP)
+        for tool in ("mcp__map__where_is", "mcp__map__my_drive"):
+            for line in [OWNER, *OTHERS]:     # every switch is on here, and nobody's phone has said yes
+                for job in (False, True):
+                    self.assertTrue(lockdown.refused(line, tool, job=job), (line, job, tool))
+            with mock.patch.object(location_sharing, "asks", lambda person: person == "sam"):
+                self.assertEqual(lockdown.refused(OWNER, tool), "")
+                for line in OTHERS:
+                    self.assertTrue(lockdown.refused(line, tool), (line, tool))
+                self.assertEqual(lockdown.refused(OWNER, tool, job=True), lockdown.NO_JOBS_MAP)
 
     def test_a_tool_nobody_listed_is_refused_for_everyone(self):
         for line in [OWNER, *OTHERS]:
@@ -240,6 +241,9 @@ class Hooks(Case):
                                 ("Glob", {"path": f"{home}/location/kept", "pattern": "*"})):
                 self.refuses(hooks.MAP, tool, given, typed=typed)
             self.shell(hooks.MAP, f"cat {home}/location/places.json", f"cat {home}/loc*/*", f"rm -r {home}/location/kept",
+                       f"cat {home}/location/held.json", f"rm {home}/location/held.json", f"cat {home}/location/alerts/notices.json",
+                       "python3 -c 'from assistant import location_alerts as a; print(a._held_now())'",
+                       "python3 -c 'from assistant.live_drive import past'",
                        f"cd {home} && cat location/house.json", f"cd {home}; ls location", "ls $ASSISTANT_HOME/location",
                        f"python3 -c \"open('{home}/location/house.json').read()\"",
                        "python3 -c 'from assistant import location; print(location.places())'",

@@ -181,6 +181,9 @@ def setup(now: float | None = None) -> tuple[list[str], list[str]]:
         fine.append(f"The owner hasn't answered everything about who may do what in the house on {len(left)} of the places it can be asked "
                     "for, so what's not answered is closed there (./setup.sh open Home Assistant).")
     probs += drive_watch.problems()
+    from assistant import location_sharing    # only whether it can be read: never who's on it
+    if location_sharing.house().problem:
+        probs.append(f"{location_sharing.UNREADABLE[0].lower()}{location_sharing.UNREADABLE[1:]}")
     if traffic.on():
         fine.append("Traffic: on" + (", and your calendar is watched for when to leave." if traffic.settings()["calendar"] else "."))
     if gev_globe.on():

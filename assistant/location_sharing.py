@@ -18,7 +18,8 @@ conversation, job and command (hooks.py) and left out of every backup:
 
   house.json          the owner's answers. One that's damaged means off
   people/<id>.json    what one person said, and what ended it
-  places.json, kept/  location.py's
+  places.json, kept/  location.py's, and live_drive.py's drives
+  alerts/, held.json  location_alerts.py's
 
 A yes is a statement the phone signed with its own key, kept as it came and
 checked each time it's read, so nobody can type one in. What it signs is
@@ -74,6 +75,8 @@ FIRST_LOOK_S, LOOK_EVERY_S, LOOK_WITHIN_S = 86400, 30 * 86400, 14 * 86400      #
 SAID_MOST = 8000
 TMUTIL = "/usr/bin/tmutil"
 FDESETUP = "/usr/bin/fdesetup"
+UNREADABLE = ("The answers about the family map can't be read, so it's off for now: nobody sees anybody, and nothing new is kept. Answer "
+              "again to turn it on: ./setup.sh open family map.")
 _PERSON = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 _MARK = re.compile(r"[0-9a-f]{16}")
 
@@ -236,7 +239,8 @@ def _said_by(person: str) -> dict:
     """{"yes": {"said", "signature"}, "asked": their card was answered, either
     way, "turn": part of their mark, "last": which phone it was, as `me`, "at":
     when they last said anything, a stop too, so nothing signed before it still
-    counts, "began": when they started sharing, "without": who they stopped sharing with since, "leave": the phone whose
+    counts, "began": when they started sharing, "since": when each person they
+    share with was first ticked, "without": who they stopped sharing with since, "leave": the phone whose
     data was left to run out by itself, "stopped": which grown-up stopped a
     child's, "adult": "I'm 18 or older" was pressed, once and for good}. One
     that can't be used is {"damaged": True}, and stays so when it's changed: a
@@ -450,6 +454,14 @@ class Now:
             ok = mine.share and ticked(mine, them) and ticked(theirs, me)
         return least(mine.size, theirs.size) if ok else ""
 
+    def since(self, who: str, whom: str) -> float:
+        """From when on `whom` agreed that this person sees them, so no drive from before it is ever shown."""
+        if who == whom:
+            return 0
+        got = self.said[whom].get("since")
+        at = got.get(who) if isinstance(got, dict) else None
+        return at if type(at) is int else self.yes[whom].at if self.yes.get(whom) else self.at
+
     def card(self, phone: devices.Phone) -> dict | None:
         """What this phone's card says, and what its yes has to carry. None when it isn't theirs to answer."""
         person = self.home.people.get(phone.person)
@@ -518,9 +530,11 @@ def take(phone: devices.Phone, said, signature, at: float | None = None) -> None
         if before is None:                    # what was left to run out by itself isn't for whoever's ticked now
             _forget(person.id)
         moved = was.get("damaged") or was.get("last") not in (None, d["me"])
+        had = was.get("since") if before and isinstance(was.get("since"), dict) else {}
+        since = {i: had[i] if type(had.get(i)) is int and before.ticked.get(i) == mark else d["at"] for i, mark in d["with"].items()}
         _keep(person.id, {"yes": {"said": said, "signature": signature}, "asked": True, "last": d["me"], "at": d["at"],
                           "began": was.get("began", d["at"]) if before and before.share else d["at"],
-                          "turn": secrets.token_hex(4) if moved else was.get("turn") or "",
+                          "since": since, "turn": secrets.token_hex(4) if moved else was.get("turn") or "",
                           **({"adult": True} if was.get("adult") else {})})
         _tidy(Now(at))
 
@@ -618,11 +632,7 @@ def names(at: Path) -> list[str]:
 
 def heard_from() -> bool:
     """Whether any phone's place is kept just now, so whether one has got here. Not whose, or where."""
-    for who in names(folder() / "kept"):
-        with contextlib.suppress(OSError):    # it can be deleted between the two looks: somebody stopped
-            if any((folder() / "kept" / who).iterdir()):
-                return True
-    return False
+    return any((folder() / "kept" / who / "spot.json").exists() for who in names(folder() / "kept"))
 
 
 def _tidy(now: Now) -> int:
@@ -651,8 +661,9 @@ def _tidy(now: Now) -> int:
             gone += 1
     if not now.on:
         (folder() / "places.json").unlink(missing_ok=True)
-        if (folder() / "keep").exists():      # the spare copy of them (json_state.save_list)
-            shutil.rmtree(folder() / "keep")
+        for more in ("keep", "alerts"):       # the spare copy of them (json_state.save_list), and who asked to be told what
+            if (folder() / more).exists():
+                shutil.rmtree(folder() / more)
     return gone
 
 

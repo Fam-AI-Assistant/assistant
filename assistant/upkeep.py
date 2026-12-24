@@ -18,6 +18,9 @@ Once a minute (main starts it, like the other loops):
     one isn't working, again after a week, and gets a quiet note once it is;
   * the restart the owner said they'd make to end setup, if they did
     (closing_check.py): whether everything came back by itself;
+  * the family map's own alerts (location_alerts.py): what changed with a
+    child's phone, and what's waiting to be told. The owner hears once if their
+    answers about the map can't be read, since nobody sees anybody then;
   * the alerts still on their way (alert_outbox.py), each tried again when
     it's due;
   * the app on the owner's phone, when it's about to run out (phone_feed.py);
@@ -36,8 +39,8 @@ import asyncio
 import contextlib
 import time
 
-from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, household, json_state, line_walls_check, location, packets
-from assistant import phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
+from assistant import alert_outbox, alerts, backups, closing_check, heartbeat, household, json_state, line_walls_check, location
+from assistant import location_alerts, location_sharing, packets, phone_feed, private_logs, signin_expiry, system_check, tailscale_watch, vendor_status
 from assistant.vlog import log
 
 TICK_S = 60
@@ -45,7 +48,7 @@ SIGNIN_EVERY_S = 3600
 DISK_EVERY_S = 3600
 LOW_GB, CLEAR_GB, DANGER_GB, STEP_GB = 20.0, 25.0, 8.0, 5.0
 LOW_AGAIN_S = 24 * 3600
-DISK_TAG, WATCH_TAG = "disk", "watchdog-watch"
+DISK_TAG, WATCH_TAG, MAP_TAG = "disk", "watchdog-watch", "family-map-answers"
 BACKUPS_EVERY_S = 3600
 BACKUP_AGAIN_S = 7 * 86400
 TAILSCALE_EVERY_S = 3600
@@ -129,6 +132,23 @@ def check_watchdog(now: float, st: dict) -> str | None:
     return None
 
 
+# ---- the family map ------------------------------------------------------------------------------------------
+
+def check_map(now: float, st: dict) -> str | None:
+    """Whether the owner's answers about it can be read. It says nothing of who's on it."""
+    if location_sharing.house().problem:
+        if not st.get("map_told"):
+            text = location_sharing.UNREADABLE
+            if alerts.in_hand(alerts.owner("The family map is off", text, tag=MAP_TAG, kind=household.TROUBLE,
+                                           packet=_packet(text, "upkeep checks"))):
+                st["map_told"] = now
+        return "damaged"
+    if st.pop("map_told", None):
+        _quiet("The family map can be read again", "The answers about the family map can be read again.", MAP_TAG, "upkeep checks")
+        return "back"
+    return None
+
+
 # ---- the backups -----------------------------------------------------------------------------------------
 
 def check_backups(now: float, st: dict) -> dict:
@@ -174,7 +194,8 @@ def tick(now: float | None = None) -> dict:
         st["tailscale_at"] = now
         steps.append(("tailscale", lambda: tailscale_watch.look(now)))
     # last, since a mail server that doesn't answer can take a while
-    steps += [("phone app", lambda: phone_feed.look(now)), ("alerts waiting", lambda: alert_outbox.flush(now))]
+    steps += [("map's answers", lambda: check_map(now, st)), ("map alerts", lambda: location_alerts.look(now)),
+              ("phone app", lambda: phone_feed.look(now)), ("alerts waiting", lambda: alert_outbox.flush(now))]
     for name, step in steps:
         try:
             did[name] = step()
