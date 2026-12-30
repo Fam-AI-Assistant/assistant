@@ -4,7 +4,7 @@ It runs on a Mac you own, with your own Claude plan. You talk to it out loud
 (hold a key, talk, let go) or type to it on a page in your browser, and it
 answers out loud, on that page, or both.
 
-**This version is based on the one I use, but it hasn't been tested in the real
+**This version is based on the one I use, but I haven't tested this version in the real
 world.** It has passed its automatic tests, and it has been installed, set up,
 updated and restored twice on a virtual Mac, with stand-ins answering for Claude,
 GitHub and Home Assistant. No person has yet installed it from this page, talked
@@ -48,7 +48,7 @@ each is where it stands, as of 2026-12-23.
 - **It understands English only.**
 - **At the Mac it can't tell who's talking.** Anybody in the room can use what
   you've opened there. A line that's one person's alone is the one on their phone.
-- **Everyone shares your one Claude plan.** When it's used up, the assistant waits
+- **Use your Claude plan.** When it's used up, the assistant waits
   until the plan starts over. Claude's sign-in also runs out about once a month,
   and you sign in again.
 - **It can get things wrong,** and text it reads, like a web page or an email, can
